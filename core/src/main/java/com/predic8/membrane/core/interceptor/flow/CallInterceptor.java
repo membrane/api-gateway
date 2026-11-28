@@ -62,8 +62,9 @@ import static java.util.stream.Collectors.toUnmodifiableSet;
  * fields it names, <code>Keep-Alive</code>, <code>Proxy-Connection</code>, <code>TE</code>,
  * <code>Trailer</code> and <code>Upgrade</code>. <code>Server</code>, <code>Content-Length</code>,
  * <code>Content-Encoding</code> and <code>Transfer-Encoding</code> are not copied either; the message
- * gets a <code>Content-Length</code> for its new body. A body with a content coding the gateway does
- * not decode, such as stacked codings, is sent or set unchanged, together with its
+ * gets a <code>Content-Length</code> for its new body. A message body is sent as it is, together with
+ * its <code>Content-Encoding</code>. A body from the endpoint with a content coding the gateway does
+ * not decode, such as stacked codings, is set unchanged, together with its
  * <code>Content-Encoding</code>. An XOP/MTOM package is set with its parts, as it came. Placed
  * directly in a flow, it runs in both the request and the response flow. The <code>url</code> may
  * contain <code>${...}</code> expressions that are evaluated against the current message before each
@@ -223,7 +224,7 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
         setRequestBody(builder, message);
         final var request = builder.build();
         if (methodShouldHaveBody(method))
-            keepUndecodedContentCodings(message, request);
+            keepContentCodings(message, request);
         return request;
     }
 
@@ -235,14 +236,15 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
     }
 
     /**
-     * Sends the body decoded: <code>Request.Builder.body()</code> removes <code>Content-Encoding</code>.
-     * A coding Membrane does not decode stays applied; see {@link #keepUndecodedContentCodings}.
+     * Sends the body as it is, like the request to the target: nothing is decoded on the way out.
+     * <code>Request.Builder.body()</code> removes <code>Content-Encoding</code>; {@link #keepContentCodings} adds it
+     * again.
      */
     private void setRequestBody(Request.Builder builder, Message message) {
         if (!methodShouldHaveBody(method)) {
             return;
         }
-        builder.body(MessageUtil.getContent(message));
+        builder.body(message.getBody().getContent());
     }
 
     private static boolean methodShouldHaveBody(String method) {
@@ -310,10 +312,18 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
      * removed <code>Content-Encoding</code>.
      */
     private static void keepUndecodedContentCodings(final Message source, final Message target) {
+        if (!source.isContentEncodingDecoded())
+            keepContentCodings(source, target);
+    }
+
+    /**
+     * Labels the target's body with the source's content codings, which it still carries:
+     * <code>setBodyContent()</code> has removed <code>Content-Encoding</code>.
+     */
+    private static void keepContentCodings(final Message source, final Message target) {
         final var codings = source.getHeader().getContentCodings();
-        if (codings.isEmpty() || source.isContentEncodingDecoded())
-            return;
-        target.getHeader().setValue(CONTENT_ENCODING, String.join(", ", codings));
+        if (!codings.isEmpty())
+            target.getHeader().setValue(CONTENT_ENCODING, String.join(", ", codings));
     }
 
     /**
@@ -349,7 +359,8 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
 
     /**
      * @description HTTP method used for the call. With <code>POST</code>, <code>PUT</code> or
-     * <code>PATCH</code> the current message body is sent, decoded; other methods are sent without a body.
+     * <code>PATCH</code> the current message body is sent as it is, together with its
+     * <code>Content-Encoding</code>; other methods are sent without a body.
      * @default GET
      * @example POST
      */

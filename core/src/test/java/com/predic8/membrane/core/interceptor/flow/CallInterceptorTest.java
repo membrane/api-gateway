@@ -277,23 +277,28 @@ class CallInterceptorTest {
         assertEquals("callout", exchange.getRequest().getBodyAsStringDecoded());
     }
 
+    /**
+     * Like the request to the target, the body is sent as it came: nothing is decoded on the way out.
+     */
     @Test
-    void calloutReceivesDecodedBody() throws Exception {
+    void calloutReceivesBodyWithItsCoding() throws Exception {
         final var received = new AtomicReference<ReceivedRequest>();
         final var port = freePort();
         router.add(recordingCallout(port, received));
         router.start();
+        final var body = gzip("{\"name\":\"Apricot\"}");
         // body() removes Content-Encoding, so it has to come first
         final var exchange = post("/foo")
-                .body(gzip("{\"name\":\"Apricot\"}"))
+                .body(body)
                 .header(CONTENT_TYPE, APPLICATION_JSON)
                 .header(CONTENT_ENCODING, "gzip")
                 .buildExchange();
 
         call("POST", "http://localhost:" + port + "/").handleRequest(exchange);
 
-        assertNull(received.get().header().getFirstValue(CONTENT_ENCODING));
-        assertEquals("{\"name\":\"Apricot\"}", received.get().body());
+        assertEquals("gzip", received.get().header().getFirstValue(CONTENT_ENCODING));
+        assertEquals(body.length, received.get().header().getContentLength());
+        assertEquals(new String(body, UTF_8), received.get().body());
     }
 
     /**
