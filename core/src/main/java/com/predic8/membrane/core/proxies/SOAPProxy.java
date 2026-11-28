@@ -41,9 +41,9 @@ import java.net.MalformedURLException;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.interceptor.InterceptorUtil.moveToFirstPosition;
+import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
 
 /**
  * @description The <code>soapProxy</code> auto-configures itself from a WSDL:
@@ -204,7 +204,8 @@ public class SOAPProxy extends AbstractServiceProxy {
             return;
 
         var ri = new RewriteInterceptor();
-        ri.setMappings(Lists.newArrayList(new Mapping("^" + Pattern.quote(key.getPath()), Matcher.quoteReplacement(targetPath), "rewrite")));
+        // Same spellings as routing, so duplicate slashes or path parameters do not skip the rewrite
+        ri.setMappings(Lists.newArrayList(new Mapping(routingPathPrefixRegex(key.getPath()), Matcher.quoteReplacement(targetPath), "rewrite")));
         interceptors.addFirst(ri);
     }
 

@@ -37,6 +37,13 @@ public class URIUtil {
     private static final Pattern driveLetterPattern = Pattern.compile("^(\\w)[/:|].*");
     private static final Pattern URI_SCHEME_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");
     private static final Pattern MULTIPLE_SLASHES = Pattern.compile("/{2,}");
+
+    /**
+     * One slash of a routing path as it may appear in a request target: further slashes and empty segments with
+     * path parameters may follow it, like in "/;x//".
+     */
+    private static final String ROUTING_PATH_SLASH = "/(?:/|;[^/?]*/)*";
+    private static final String OPTIONAL_PATH_PARAMETERS = "(?:;[^/?]*)?";
     private static final Pattern ENCODED_DELIMITER = Pattern.compile("%(3[bB]|2[fF]|5[cC])");
 
     /**
@@ -192,6 +199,33 @@ public class URIUtil {
      */
     public static String toRoutingPath(String uri) {
         return mergeSlashes(removePathParameters(uri));
+    }
+
+    /**
+     * Returns a regular expression that matches the start of a request target whose routing path, see
+     * {@link #toRoutingPath(String)}, starts with the routing path of <code>path</code>. E.g. for "/eu//soap" it
+     * matches "/eu/soap", "//eu/soap" and "/eu;x=1/soap". So a rewrite of that prefix covers every request target
+     * that routing sends to an API with this path.
+     * Path parameters of the last segment are not part of the match, so they stay in a request target whose matched
+     * part is replaced: "/eu/soap;jsessionid=1" matches up to "soap".
+     * For other forms than origin-form, <code>path</code> is matched literally.
+     */
+    public static String routingPathPrefixRegex(String path) {
+        final var routingPath = toRoutingPath(path);
+        if (!routingPath.startsWith("/"))
+            return "^" + Pattern.quote(routingPath);
+
+        // A routing path has no empty segments, only the last one is empty if it ends with a slash
+        final var segments = routingPath.substring(1).split("/", -1);
+        final var regex = new StringBuilder("^");
+        for (var i = 0; i < segments.length; i++) {
+            regex.append(ROUTING_PATH_SLASH);
+            if (!segments[i].isEmpty())
+                regex.append(Pattern.quote(segments[i]));
+            if (i < segments.length - 1)
+                regex.append(OPTIONAL_PATH_PARAMETERS);
+        }
+        return regex.toString();
     }
 
     /**
