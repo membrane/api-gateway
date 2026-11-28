@@ -15,6 +15,8 @@ package com.predic8.membrane.core.interceptor.flow;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
+import com.predic8.membrane.core.http.HeaderField;
+import com.predic8.membrane.core.http.HeaderName;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -147,6 +149,49 @@ class CallInterceptorTest {
         assertEquals("42", header.getFirstValue("X-End-To-End"));
         assertAll(Stream.of(CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE, "X-Hop")
                 .map(name -> () -> assertNull(header.getFirstValue(name), name)));
+    }
+
+    /**
+     * Cookies cannot be combined into one field, and those of the message are kept.
+     */
+    @Test
+    void calloutCookiesAreAddedToTheMessagesCookies() {
+        final var response = Response.ok().header(SET_COOKIE, "session=abc; HttpOnly").build();
+
+        copyHeaders(Response.ok()
+                .header(SET_COOKIE, "tracking=t1")
+                .header(SET_COOKIE, "consent=yes")
+                .build(), response);
+
+        assertEquals(List.of("session=abc; HttpOnly", "tracking=t1", "consent=yes"), values(response.getHeader(), SET_COOKIE));
+    }
+
+    @Test
+    void repeatedCalloutFieldReplacesTheMessagesField() {
+        final var response = Response.ok().header(VARY, "Origin").build();
+
+        copyHeaders(Response.ok()
+                .header(VARY, ACCEPT)
+                .header(VARY, ACCEPT_ENCODING)
+                .build(), response);
+
+        assertEquals(List.of(ACCEPT, ACCEPT_ENCODING), values(response.getHeader(), VARY));
+    }
+
+    /**
+     * The message's <code>Content-Length</code> describes its new body and must survive the callout's.
+     */
+    @Test
+    void fieldsThatAreNotCopiedLeaveTheMessagesFieldsAlone() {
+        final var response = Response.ok("backend").header(KEEP_ALIVE, "timeout=60").build();
+
+        copyHeaders(Response.ok()
+                .header(CONTENT_LENGTH, "99")
+                .header(KEEP_ALIVE, "timeout=5")
+                .build(), response);
+
+        assertEquals(List.of("7"), values(response.getHeader(), CONTENT_LENGTH));
+        assertEquals(List.of("timeout=60"), values(response.getHeader(), KEEP_ALIVE));
     }
 
     @Test
@@ -550,6 +595,10 @@ class CallInterceptorTest {
                 .contentType(APPLICATION_JSON)
                 .header(CONTENT_ENCODING, "gzip")
                 .build();
+    }
+
+    private static List<String> values(final Header header, final String name) {
+        return header.getValues(new HeaderName(name)).stream().map(HeaderField::getValue).toList();
     }
 
     private static byte[] gzip(final String content) {

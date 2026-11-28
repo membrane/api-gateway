@@ -56,7 +56,8 @@ import static java.util.stream.Collectors.toUnmodifiableSet;
  * @description Calls an external HTTP endpoint and merges its response into the current message: the
  * request in the request flow, the response in the response flow. The header fields of the current
  * message are sent to the endpoint. The endpoint's decoded response body replaces the message body,
- * and its header fields are copied onto the message; the status code of a response is kept. Fields
+ * and its header fields replace the message's fields of the same name, except <code>Set-Cookie</code>
+ * fields, which are added to those of the message; the status code of a response is kept. Fields
  * that apply to one connection only are neither sent nor copied: <code>Connection</code> and the
  * fields it names, <code>Keep-Alive</code>, <code>Proxy-Connection</code>, <code>TE</code>,
  * <code>Trailer</code> and <code>Upgrade</code>. <code>Server</code>, <code>Content-Length</code>,
@@ -272,20 +273,33 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
     }
 
     /**
-     * Copies the header fields of the called resource's response onto the current message.
+     * Copies the header fields of the called resource's response onto the current message, each with all its
+     * occurrences. They replace the message's fields of the same name, except <code>Set-Cookie</code>, which cannot
+     * be combined into one field: those are added, so the cookies the message already sets are kept.
+     * <p>
+     * Only the names that are copied are removed from the message: the message's <code>Content-Length</code>, for
+     * example, describes its new body and must stay.
      */
     static void copyHeaders(final Response source, final Message target) {
         final var hopByHopHeaders = getHopByHopHeaders(source.getHeader());
-        Arrays.stream(source.getHeader().getAllHeaderFields()).forEach(headerField -> {
-            // Filter out, what is definitely not needed like Server:
-            for (String rmHeader : REMOVE_HEADERS) {
-                if (headerField.getHeaderName().getName().equalsIgnoreCase(rmHeader))
-                    return;
-            }
-            if (isHopByHop(headerField, hopByHopHeaders))
-                return;
-            target.getHeader().setValue(headerField.getHeaderName().getName(), headerField.getValue());
-        });
+        final var copied = Arrays.stream(source.getHeader().getAllHeaderFields())
+                .filter(field -> !isRemoved(field) && !isHopByHop(field, hopByHopHeaders))
+                .toList();
+        final var header = target.getHeader();
+        // Remove before adding, or a second occurrence of a name would remove the first one again
+        copied.stream()
+                .map(field -> field.getHeaderName().getName())
+                .filter(name -> !name.equalsIgnoreCase(SET_COOKIE))
+                .forEach(header::removeFields);
+        // Not using a reference on purpose
+        copied.forEach(field -> header.add(field.getHeaderName().getName(), field.getValue()));
+    }
+
+    /**
+     * Filters out what is definitely not needed, like <code>Server</code>.
+     */
+    private static boolean isRemoved(final HeaderField field) {
+        return REMOVE_HEADERS.stream().anyMatch(name -> field.getHeaderName().hasName(name));
     }
 
     /**
