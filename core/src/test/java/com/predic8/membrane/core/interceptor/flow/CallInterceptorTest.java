@@ -63,6 +63,28 @@ class CallInterceptorTest {
 
     private static final String CALLOUT_BODY = "{\"items\":[%s\"end\"]}".formatted("\"abcdefghij\",".repeat(50));
 
+    private static final String XOP_CONTENT_TYPE = "multipart/related; type=\"application/xop+xml\"; " +
+            "boundary=\"MIME_boundary\"; start=\"<root@example.com>\"; start-info=\"text/xml\"";
+
+    /**
+     * A SOAP message whose binary content, "0123456789", is a part of its own.
+     */
+    private static final String XOP_PACKAGE = """
+            --MIME_boundary\r
+            Content-Type: application/xop+xml; charset=UTF-8; type="text/xml"\r
+            Content-ID: <root@example.com>\r
+            \r
+            <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><data>\
+            <xop:Include xmlns:xop="http://www.w3.org/2004/08/xop/include" href="cid:bin@example.com"/>\
+            </data></s:Body></s:Envelope>\r
+            --MIME_boundary\r
+            Content-Type: application/octet-stream\r
+            Content-ID: <bin@example.com>\r
+            \r
+            0123456789\r
+            --MIME_boundary--\r
+            """;
+
     private Exchange exc;
     private Router router;
 
@@ -365,6 +387,29 @@ class CallInterceptorTest {
 
         assertEquals("/response", received.get().uri());
         assertEquals("response body", received.get().body());
+    }
+
+    /**
+     * The package must still match the <code>multipart/related</code> Content-Type copied from the endpoint.
+     * Reading the message decoded still reassembles it.
+     */
+    @Test
+    void calloutXopPackageIsSetWithItsParts() throws Exception {
+        final var port = freePort();
+        // body() sets the Content-Length
+        router.add(calloutEndpoint(port, () -> Response.ok().body(XOP_PACKAGE).header(CONTENT_TYPE, XOP_CONTENT_TYPE).build()));
+        router.start();
+        exc.setResponse(Response.ok("backend").build());
+
+        call("GET", "http://localhost:" + port + "/").handleResponse(exc);
+
+        final var response = exc.getResponse();
+        assertEquals(XOP_CONTENT_TYPE, response.getHeader().getContentType());
+        assertEquals(XOP_PACKAGE, new String(response.getBody().getContent(), UTF_8));
+        try (final var decoded = response.getBodyAsStreamDecoded()) {
+            // base64 of "0123456789"
+            assertTrue(new String(decoded.readAllBytes(), UTF_8).contains("MDEyMzQ1Njc4OQ=="));
+        }
     }
 
     @Test

@@ -64,11 +64,12 @@ import static java.util.stream.Collectors.toUnmodifiableSet;
  * <code>Content-Encoding</code> and <code>Transfer-Encoding</code> are not copied either; the message
  * gets a <code>Content-Length</code> for its new body. A body with a content coding the gateway does
  * not decode, such as stacked codings, is sent or set unchanged, together with its
- * <code>Content-Encoding</code>. Placed directly in a flow, it runs in both the request and the
- * response flow. The <code>url</code> may contain <code>${...}</code> expressions that are evaluated
- * against the current message before each call; a URL without a template marker is used verbatim. On
- * an unknown host or a failed call the exchange is aborted with a Problem Details response. See the
- * tutorials under tutorials/orchestration.
+ * <code>Content-Encoding</code>. An XOP/MTOM package is set with its parts, as it came. Placed
+ * directly in a flow, it runs in both the request and the response flow. The <code>url</code> may
+ * contain <code>${...}</code> expressions that are evaluated against the current message before each
+ * call; a URL without a template marker is used verbatim. On an unknown host or a failed call the
+ * exchange is aborted with a Problem Details response. See the tutorials under
+ * tutorials/orchestration.
  * @topic 1. Proxies and Flow
  * @yaml <pre><code>
  * api:
@@ -180,10 +181,11 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
 
         try {
             /**
-             * The content is copied from the response with decoding. The response headers transfer-encoding
-             * and content-encoding are removed by the setBodyContent method.
+             * The content is copied from the response with its content coding removed. An XOP package keeps its
+             * parts, so it still matches the multipart Content-Type that copyHeaders() copies. The response
+             * headers transfer-encoding and content-encoding are removed by the setBodyContent method.
              */
-            try (final var body = newExc.getResponse().getBodyAsStreamDecoded()) {
+            try (final var body = MessageUtil.getContentAsStream(newExc.getResponse())) {
                 message.setBodyContent(body.readAllBytes());
             }
             copyHeaders(newExc.getResponse(), message);
