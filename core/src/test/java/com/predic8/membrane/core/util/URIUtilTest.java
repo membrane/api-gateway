@@ -269,11 +269,12 @@ public class URIUtilTest {
 
     @Test
     void routingPathPrefixRegexMatchesWhatRoutingMatches() {
-        for (var configured : List.of("/eu/soap", "/eu//soap", "/eu;v=1/soap", "//eu/soap/")) {
+        for (var configured : List.of("/eu/soap", "/eu//soap", "/eu;v=1/soap", "//eu/soap/", "/eu/soap?q=/", "/eu/soap/?q")) {
             var regex = Pattern.compile(routingPathPrefixRegex(configured));
             for (var target : List.of("/eu/soap", "/eu//soap", "//eu/soap", "/eu;x=1/soap", "/eu/;x/soap",
                     "/eu/soap/", "/eu/soap//orders", "/eu/soap;j=1/", "/eu/soap?q", "/eu/soa", "/eu/so;x/ap",
-                    "/eux/soap", "/x/eu/soap", "/eu/soap%2f", "/EU/soap")) {
+                    "/eux/soap", "/x/eu/soap", "/eu/soap%2f", "/EU/soap", "/eu/soap?q=//orders", "/eu/soap?q=;a/",
+                    "/eu/soap;j=1?q=/x", "/eu/soap?q", "/eu/soap//?q", "/eu/soap/;x?q")) {
                 assertEquals(toRoutingPath(target).startsWith(toRoutingPath(configured)), regex.matcher(target).find(),
                         "configured %s, request %s".formatted(configured, target));
             }
@@ -287,6 +288,7 @@ public class URIUtilTest {
         assertEquals("/b", regex.matcher("/eu;x=1/soap").replaceFirst("/b"));
         assertEquals("/b;jsessionid=1?q", regex.matcher("/eu/soap;jsessionid=1?q").replaceFirst("/b"));
         assertEquals("/b//orders", regex.matcher("/eu/soap//orders").replaceFirst("/b"));
+        assertEquals("/b/orders", Pattern.compile(routingPathPrefixRegex("/eu/soap?q=/")).matcher("/eu/soap?q=//orders").replaceFirst("/b"));
         assertEquals("/b/;x", Pattern.compile(routingPathPrefixRegex("/eu/soap/")).matcher("/eu//soap//;x").replaceFirst("/b/"));
     }
 

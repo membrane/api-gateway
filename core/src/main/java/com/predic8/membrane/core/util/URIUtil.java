@@ -208,6 +208,7 @@ public class URIUtil {
      * that routing sends to an API with this path.
      * Path parameters of the last segment are not part of the match, so they stay in a request target whose matched
      * part is replaced: "/eu/soap;jsessionid=1" matches up to "soap".
+     * A query in <code>path</code> is matched literally, like routing compares it.
      * For other forms than origin-form, <code>path</code> is matched literally.
      */
     public static String routingPathPrefixRegex(String path) {
@@ -215,16 +216,24 @@ public class URIUtil {
         if (!routingPath.startsWith("/"))
             return "^" + Pattern.quote(routingPath);
 
+        // Routing leaves the query as it is, so only the path is split into segments
+        final var queryStart = routingPath.indexOf('?');
+        final var hasQuery = queryStart != -1;
+        final var routingPathWithoutQuery = hasQuery ? routingPath.substring(0, queryStart) : routingPath;
+
         // A routing path has no empty segments, only the last one is empty if it ends with a slash
-        final var segments = routingPath.substring(1).split("/", -1);
+        final var segments = routingPathWithoutQuery.substring(1).split("/", -1);
         final var regex = new StringBuilder("^");
         for (var i = 0; i < segments.length; i++) {
             regex.append(ROUTING_PATH_SLASH);
             if (!segments[i].isEmpty())
                 regex.append(Pattern.quote(segments[i]));
-            if (i < segments.length - 1)
+            // Before a configured query, path parameters of the last segment are part of the match too
+            if (i < segments.length - 1 || hasQuery)
                 regex.append(OPTIONAL_PATH_PARAMETERS);
         }
+        if (hasQuery)
+            regex.append(Pattern.quote(routingPath.substring(queryStart)));
         return regex.toString();
     }
 
