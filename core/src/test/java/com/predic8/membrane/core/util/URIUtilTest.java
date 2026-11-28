@@ -300,6 +300,14 @@ public class URIUtilTest {
     }
 
     @Test
+    void routingPathPrefixRegexMatchesLongRunsWithoutRecursion() {
+        final var regex = Pattern.compile(routingPathPrefixRegex("/eu/soap"));
+        assertEquals("/b", regex.matcher("/eu" + "/".repeat(100_000) + "soap").replaceFirst("/b"));
+        assertEquals("/b", regex.matcher("/eu" + "/;".repeat(100_000) + "/soap").replaceFirst("/b"));
+        assertEquals("/b", regex.matcher("/eu" + "/;x".repeat(100_000) + "/soap").replaceFirst("/b"));
+    }
+
+    @Test
     void toDecodedDelimiterRoutingPathTest() {
         assertEquals(Set.of("/api/admin"), toDecodedDelimiterRoutingPaths("/api%3bx=1/admin"));
         assertEquals(Set.of("/api/admin"), toDecodedDelimiterRoutingPaths("/api%3Bx=1/admin"));

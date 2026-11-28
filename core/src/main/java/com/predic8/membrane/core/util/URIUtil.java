@@ -41,8 +41,12 @@ public class URIUtil {
     /**
      * One slash of a routing path as it may appear in a request target: further slashes and empty segments with
      * path parameters may follow it, like in "/;x//".
+     * <p>
+     * The quantifiers are possessive, so the matcher does not recurse once per repetition and long runs within the
+     * request line limit can't overflow the stack. Giving back never helps a match: what follows is a segment, which
+     * starts with neither "/" nor ";", a query or the end of the regex.
      */
-    private static final String ROUTING_PATH_SLASH = "/(?:/|;[^/?]*/)*";
+    private static final String ROUTING_PATH_SLASH = "/+(?:;[^/?]*+/+)*+";
     private static final String OPTIONAL_PATH_PARAMETERS = "(?:;[^/?]*)?";
     private static final Pattern ENCODED_DELIMITER = Pattern.compile("%(3[bB]|2[fF]|5[cC])");
 
