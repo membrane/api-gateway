@@ -30,4 +30,5 @@ git commit -s
 
 This adds `Signed-off-by: Your Name <you@example.com>` to the commit message. Use your real
 name. If you used AI tools, you are still responsible for the change and its sign-off.
-Forgot to sign off? Run `git rebase --signoff master` and force-push.
+Forgot to sign off? Run `git rebase --signoff HEAD~N`, where N is the number of your commits,
+and force-push.
