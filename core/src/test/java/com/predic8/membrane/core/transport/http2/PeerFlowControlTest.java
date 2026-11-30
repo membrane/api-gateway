@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.lang.management.ManagementFactory;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -28,6 +29,7 @@ import static com.predic8.membrane.core.transport.http2.frame.Frame.TYPE_DATA;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class PeerFlowControlTest {
 
@@ -76,8 +78,10 @@ class PeerFlowControlTest {
         final var data = new Frame();
         data.fill(TYPE_DATA, 0, 1, new byte[1], 0, 1);
         sender.sendData(data);
-        final var blocked = reserveAsync(flowControl, new AtomicReference<>());
-        assertThrows(TimeoutException.class, () -> blocked.get(200, TimeUnit.MILLISECONDS));
+        final var thread = new AtomicReference<Thread>();
+        final var blocked = reserveAsync(flowControl, thread);
+        // Reset only once the writer waits: before that, it would take the window given back and not wait at all.
+        awaitWaitingOn(flowControl, thread);
 
         stream.sendRstStream();
 
@@ -126,6 +130,19 @@ class PeerFlowControlTest {
         final var flowControl = new PeerFlowControl(0, sender, settings);
         flowControl.reserve(settings.getInitialWindowSize(), stream);
         return flowControl;
+    }
+
+    private static void awaitWaitingOn(Object monitor, AtomicReference<Thread> thread) throws InterruptedException {
+        final var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < deadline) {
+            final var t = thread.get();
+            final var info = t == null ? null : ManagementFactory.getThreadMXBean().getThreadInfo(t.threadId());
+            if (info != null && info.getThreadState() == Thread.State.WAITING && info.getLockInfo() != null
+                    && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor))
+                return;
+            Thread.sleep(10);
+        }
+        fail("The reservation did not start waiting for window.");
     }
 
     private CompletableFuture<Integer> reserveAsync(PeerFlowControl flowControl, AtomicReference<Thread> thread) {
