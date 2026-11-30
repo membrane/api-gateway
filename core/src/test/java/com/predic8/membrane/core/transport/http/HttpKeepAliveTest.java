@@ -393,6 +393,7 @@ public class HttpKeepAliveTest {
 	void tooLongRequestLineIsRejected() throws Exception {
 		final var response = sendRaw("GET /" + "a".repeat(9_000) + " HTTP/1.1\r\nHost: localhost:2003\r\nConnection: close\r\n\r\n");
 		assertTrue(response.startsWith("HTTP/1.1 414 "), response);
+		assertTrue(response.contains("Connection: close"), response);
 	}
 
 	/**
@@ -402,6 +403,7 @@ public class HttpKeepAliveTest {
 	void tooLongHeaderLineIsRejected() throws Exception {
 		final var response = sendRaw("GET /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(9_000) + "\r\nConnection: close\r\n\r\n");
 		assertTrue(response.startsWith("HTTP/1.1 431 "), response);
+		assertTrue(response.contains("Connection: close"), response);
 	}
 
 	/**
