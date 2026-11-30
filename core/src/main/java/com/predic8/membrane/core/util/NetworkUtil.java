@@ -18,11 +18,14 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.net.UnknownHostException;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import static java.lang.Integer.parseInt;
+import static java.lang.Long.parseLong;
 import static java.net.InetAddress.getByAddress;
 
 public class NetworkUtil {
@@ -100,6 +103,39 @@ public class NetworkUtil {
      */
     public static boolean isIpLiteral(String host) {
         return host.contains(":") || isIpv4Literal(host) || IPV4_SHORT_LITERAL.matcher(host).matches();
+    }
+
+    /**
+     * Parses an IP literal as {@link #isIpLiteral} recognizes it. Unlike <code>InetAddress.getByName</code>,
+     * it never falls back to a DNS lookup, so a host name or an invalid literal gives an empty result.
+     */
+    public static Optional<InetAddress> parseIpLiteral(String host) {
+        final var unbracketed = removeBracketsIfPresent(host);
+        // In brackets, Java parses an IPv6 literal only.
+        if (unbracketed.contains(":"))
+            return getByLiteral("[" + unbracketed + "]");
+        // Java resolves an IPv4-shaped value with a part out of range, like "999.0.0.1", via DNS.
+        if (isIpLiteral(host) && ipv4PartsInRange(host))
+            return getByLiteral(host);
+        return Optional.empty();
+    }
+
+    private static boolean ipv4PartsInRange(String host) {
+        final var parts = host.split("\\.");
+        for (var i = 0; i < parts.length; i++) {
+            final var max = i < parts.length - 1 ? 0xFF : (1L << 8 * (5 - parts.length)) - 1;
+            if (parseLong(parts[i]) > max)
+                return false;
+        }
+        return true;
+    }
+
+    private static Optional<InetAddress> getByLiteral(String literal) {
+        try {
+            return Optional.of(InetAddress.getByName(literal));
+        } catch (UnknownHostException e) {
+            return Optional.empty();
+        }
     }
 
 

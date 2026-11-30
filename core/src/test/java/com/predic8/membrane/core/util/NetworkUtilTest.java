@@ -70,6 +70,27 @@ class NetworkUtilTest {
         assertFalse(isIpLiteral(host));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "10.0.0.1,           10.0.0.1",
+            "10.1,               10.0.0.1",
+            "10.0.65535,         10.0.255.255",
+            "10,                 0.0.0.10",
+            "4294967295,         255.255.255.255",
+            "'::1',              0:0:0:0:0:0:0:1",
+            "'[2001:db8::1]',    2001:db8:0:0:0:0:0:1",
+            "'::ffff:10.0.0.1',  10.0.0.1"
+    })
+    void parseIpLiteral_parses_ip_literals(String host, String expected) {
+        assertEquals(expected, parseIpLiteral(host).orElseThrow().getHostAddress());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"zz:1", "internal.corp:x", "host:8080", "999.0.0.1", "10.0.65536", "10.16777216", "4294967296", "example.com", "localhost", "[10.0.0.1]", "[example.com]"})
+    void parseIpLiteral_rejects_non_literals(String host) {
+        assertTrue(parseIpLiteral(host).isEmpty());
+    }
+
     @Test
     void isIpv4Literal_rejects_ipv6() {
         assertFalse(isIpv4Literal("::ffff:10.0.0.1"));
