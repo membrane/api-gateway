@@ -96,6 +96,10 @@ public class PeerFlowControl {
                 throw new InterruptedIOException("Interrupted while stream %d waited for flow-control window".formatted(streamId));
             }
         }
+        // Woken by window that the closed stream's dropped DATA gave back. A writer that did not wait goes on, as a
+        // response may have arrived before the reset (RFC 9113 §8.1).
+        if (warned && streamInfo.isClosed())
+            throw new IOException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
 
         final var length = (int) Math.min(wantLength, available());
         used(length);

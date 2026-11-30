@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.transport.http2;
 
+import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.twitter.hpack.Encoder;
 import org.junit.jupiter.api.Test;
 
@@ -23,6 +24,7 @@ import java.io.InterruptedIOException;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.predic8.membrane.core.transport.http2.frame.Frame.TYPE_DATA;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -30,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class PeerFlowControlTest {
 
     private final Settings settings = new Settings();
-    private final FrameSender sender = new FrameSender(new ByteArrayOutputStream(), new Encoder(4096), settings, new ConcurrentHashMap<>(), "test");
+    private final ConcurrentHashMap<Integer, StreamInfo> streams = new ConcurrentHashMap<>();
+    private final FrameSender sender = new FrameSender(new ByteArrayOutputStream(), new Encoder(4096), settings, streams, "test");
     private final StreamInfo stream = new StreamInfo(1, sender, settings, settings);
 
     @Test
@@ -54,6 +57,28 @@ class PeerFlowControlTest {
         assertThrows(TimeoutException.class, () -> blocked.get(200, TimeUnit.MILLISECONDS));
 
         stream.sendHeaders();
+        stream.sendRstStream();
+
+        final var e = assertThrows(ExecutionException.class, () -> blocked.get(2, TimeUnit.SECONDS));
+        assertInstanceOf(IOException.class, e.getCause().getCause());
+    }
+
+    /**
+     * Closing the stream drops its buffered DATA, which gives connection window back and wakes the waiting writer.
+     * That window must not be reserved for the closed stream.
+     */
+    @Test
+    void streamCloseFailsReserveWokenByDroppedData() throws Exception {
+        streams.put(1, stream);
+        stream.sendHeaders();
+        final var flowControl = sender.getConnectionFlowControl();
+        flowControl.reserve(settings.getInitialWindowSize(), stream);
+        final var data = new Frame();
+        data.fill(TYPE_DATA, 0, 1, new byte[1], 0, 1);
+        sender.sendData(data);
+        final var blocked = reserveAsync(flowControl, new AtomicReference<>());
+        assertThrows(TimeoutException.class, () -> blocked.get(200, TimeUnit.MILLISECONDS));
+
         stream.sendRstStream();
 
         final var e = assertThrows(ExecutionException.class, () -> blocked.get(2, TimeUnit.SECONDS));

@@ -260,10 +260,11 @@ public class StreamInfo {
         // detach message, since no trailers can follow, once the CLOSED state has been reached
         if (state == StreamState.CLOSED) {
             message = null;
+            // Before the buffered DATA is dropped: that gives window back and wakes writers, which must see the close.
+            closed = true;
             // Within the synchronized transition, so whoever sees CLOSED also sees the stream removed.
             sender.streamClosed(this);
             // The peer grants no more window for a closed stream: writers waiting for it would wait forever.
-            closed = true;
             if (peerFlowControl != null)
                 peerFlowControl.streamClosed();
             sender.getConnectionFlowControl().streamClosed();
