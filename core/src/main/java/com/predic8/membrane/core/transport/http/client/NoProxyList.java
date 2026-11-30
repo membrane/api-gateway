@@ -21,14 +21,13 @@ import com.predic8.membrane.core.interceptor.acl.targets.Target;
 import com.predic8.membrane.core.util.ConfigurationException;
 
 import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 import static com.predic8.membrane.core.util.NetworkUtil.isIpLiteral;
 import static com.predic8.membrane.core.util.NetworkUtil.isIpv4Literal;
+import static com.predic8.membrane.core.util.NetworkUtil.parseIpLiteral;
 import static com.predic8.membrane.core.util.NetworkUtil.removeBracketsIfPresent;
 import static java.util.Locale.ROOT;
 
@@ -100,9 +99,12 @@ public final class NoProxyList {
     private static Optional<Target> parseIpRange(String entry) {
         if (isIpv4Literal(entry.split("/")[0]))
             return Optional.of(Ipv4Target.tryCreate(entry).orElseThrow(() -> invalidEntry(entry)));
-        // Ipv6Target would resolve anything that is not an IPv6 literal via DNS, so only hand it entries with a colon.
-        if (entry.contains(":"))
+        if (entry.contains(":")) {
+            // Ipv6Target would resolve anything that is not an IPv6 literal via DNS, e.g. "host:8080".
+            if (parseIpLiteral(entry.split("/")[0]).isEmpty())
+                throw invalidEntry(entry);
             return Optional.of(Ipv6Target.tryCreate(entry).orElseThrow(() -> invalidEntry(entry)));
+        }
         return Optional.empty();
     }
 
@@ -114,7 +116,7 @@ public final class NoProxyList {
         if (!entry.contains(":"))
             return Optional.empty();
         final var parts = entry.split("/", 2);
-        if (!(parseIpv6Literal(parts[0]) instanceof Inet4Address ipv4))
+        if (!(parseIpLiteral(parts[0]).orElse(null) instanceof Inet4Address ipv4))
             return Optional.empty();
         if (parts.length == 2 && !parts[1].matches("\\d{1,3}"))
             throw invalidEntry(entry);
@@ -124,15 +126,6 @@ public final class NoProxyList {
             throw invalidEntry(entry);
         return Optional.of(Ipv4Target.tryCreate("%s/%d".formatted(ipv4.getHostAddress(), cidr - 96))
                 .orElseThrow(() -> invalidEntry(entry)));
-    }
-
-    private static InetAddress parseIpv6Literal(String address) {
-        try {
-            // The brackets make Java parse a literal only, never fall back to a DNS lookup.
-            return InetAddress.getByName("[" + removeBracketsIfPresent(address) + "]");
-        } catch (UnknownHostException e) {
-            return null;
-        }
     }
 
     private static String toDomain(String entry) {
@@ -146,12 +139,12 @@ public final class NoProxyList {
     }
 
     private boolean matchesIpRange(String host) {
-        final IpAddress address;
-        try {
-            address = IpAddress.parse(host);
-        } catch (IllegalArgumentException e) {
+        if (ipRanges.isEmpty() && ipv4MappedRanges.isEmpty())
             return false;
-        }
+        final var literal = parseIpLiteral(host);
+        if (literal.isEmpty())
+            return false;
+        final var address = IpAddress.of(literal.get());
         if (ipRanges.stream().anyMatch(range -> range.peerMatches(address)))
             return true;
         // A mapped host parses to an IPv4 address as well, so only its colon tells it apart from a plain IPv4 host.

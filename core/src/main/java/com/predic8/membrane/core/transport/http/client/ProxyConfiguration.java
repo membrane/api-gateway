@@ -30,8 +30,7 @@ import static com.predic8.membrane.core.util.security.BasicAuthenticationUtil.cr
  * @description <p>Configuration for an outbound HTTP proxy used by the HTTP client.
  *              </p>
  *              <p>Defines the proxy endpoint, optional authentication, and TLS settings.
- *              When configured, all outgoing requests are routed through the proxy, except
- *              those to the hosts listed in <code>noProxy</code>.
+ *              When configured, all outgoing requests are routed through the proxy.
  *              </p>
  *              <p>
  *              This element is typically used as a child of <code>httpClientConfig</code>.

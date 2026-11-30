@@ -286,13 +286,15 @@ class HttpClientTest {
         TestRouter proxy;
         HttpClient proxiedClient;
         int backendPort;
+        int tlsBackendPort;
         int proxyPort;
 
         @BeforeEach
         void setUp() throws Exception {
-            final var ports = freePorts(2);
+            final var ports = freePorts(3);
             backendPort = ports[0];
-            proxyPort = ports[1];
+            tlsBackendPort = ports[1];
+            proxyPort = ports[2];
 
             backend = new TestRouter();
             final var sp = new ServiceProxy(new ServiceProxyKey(backendPort), null, 0);
@@ -305,6 +307,9 @@ class HttpClientTest {
                 }
             });
             backend.add(sp);
+            final var tlsBackend = ProxyAuthorization.createEchoProxyAuthorizationBackend(tlsBackendPort);
+            tlsBackend.setSslInboundParser(ProxyAuthorization.keyStoreParser());
+            backend.add(tlsBackend);
             backend.start();
 
             proxy = new TestRouter();
@@ -335,6 +340,8 @@ class HttpClientTest {
             pc.setNoProxy(List.of(noProxy));
             final var hcc = new HttpClientConfiguration();
             hcc.setProxy(pc);
+            hcc.setSslParser(ProxyAuthorization.trustStoreParser());
+            hcc.setBaseLocation("");
             return new HttpClient(hcc);
         }
 
@@ -372,6 +379,16 @@ class HttpClientTest {
             assertEquals(200, exc.getResponse().getStatusCode());
             assertEquals(1, proxyRequests.get());
             assertEquals(PROXY_CREDENTIALS, exc.getResponse().getBodyAsStringDecoded());
+        }
+
+        @Test
+        void bypassedHttpsHostIsCalledDirectlyOverTls() throws Exception {
+            final var exc = get("https://localhost:%d/foo".formatted(tlsBackendPort)).buildExchange();
+            proxiedClient.call(exc);
+
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals(0, proxyRequests.get());
+            assertEquals("", exc.getResponse().getBodyAsStringDecoded());
         }
 
         @Test
