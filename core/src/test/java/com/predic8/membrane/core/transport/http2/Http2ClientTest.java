@@ -333,6 +333,16 @@ class Http2ClientTest {
         });
     }
 
+    /** A refused stream was not processed (RFC 9113 §8.7), so the call may be retried even for a POST. */
+    @Test
+    void refusedStreamFailsBlockedUploadAsNotProcessed() throws Exception {
+        final var e = assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RST_STREAM_1_REFUSED_STREAM);
+            peer.getOutputStream().flush();
+        });
+        assertInstanceOf(StreamNotProcessedException.class, e);
+    }
+
     @Test
     void peerResetFailsUploadBlockedByConnectionWindow() throws Exception {
         assertBlockedUploadFails((client, peer) -> {
@@ -1051,7 +1061,7 @@ class Http2ClientTest {
         }
     }
 
-    private static void assertBlockedUploadFails(Termination termination) throws Exception {
+    private static Throwable assertBlockedUploadFails(Termination termination) throws Exception {
         final var router = new DefaultRouter();
         try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             backend.setSoTimeout(2000);
@@ -1069,7 +1079,7 @@ class Http2ClientTest {
                 readDataBytes(in, INITIAL_WINDOW_SIZE / MAX_FRAME_SIZE * MAX_FRAME_SIZE);
                 termination.terminate(client, peer);
 
-                assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                return assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS)).getCause().getCause();
             }
         } finally {
             router.stop();
