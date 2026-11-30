@@ -14,7 +14,9 @@
 package com.predic8.membrane.core;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.exchangestore.ExchangeStore;
 import com.predic8.membrane.core.exchangestore.FileExchangeStore;
+import com.predic8.membrane.core.exchangestore.LokiExchangeStore;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
@@ -165,9 +167,32 @@ public class RuleManagerTest {
 		assertSame(replacement, manager.getRules().get(1));
 	}
 
+	@Test
+	void removeRuleWithLokiExchangeStore() {
+		useExchangeStore(new LokiExchangeStore());
+
+		manager.removeRule(forwardBlz);
+
+		assertFalse(manager.getRules().contains(forwardBlz));
+	}
+
+	@Test
+	void replaceRuleWithLokiExchangeStore() {
+		useExchangeStore(new LokiExchangeStore());
+		final var replacement = new ServiceProxy(new ServiceProxyKey("localhost", "*", ".*", 3014), "thomas-bayer.com", 80);
+
+		manager.replaceRule(forwardBlz, replacement);
+
+		assertSame(replacement, manager.getRules().get(1));
+	}
+
 	private void useFileExchangeStore(Path dir) {
 		final var store = new FileExchangeStore();
 		store.setDir(dir.toString());
+		useExchangeStore(store);
+	}
+
+	private void useExchangeStore(ExchangeStore store) {
 		((TestRouter) router).setExchangeStore(store);
 	}
 

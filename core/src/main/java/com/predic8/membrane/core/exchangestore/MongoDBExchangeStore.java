@@ -54,6 +54,7 @@ public class MongoDBExchangeStore extends AbstractPersistentExchangeStore {
     private static final ObjectMapper objectMapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+    // Needed for the configuration, which instantiates the store by reflection.
     public MongoDBExchangeStore() {
     }
 
