@@ -113,10 +113,10 @@ class FrameSenderTest {
 
         // Buffered frames are dropped by closing the stream, the waiting one after it wakes up.
         while (streamInfo.getBufferedDataFrames().availablePermits() > 0)
-            reserveAndSendData(sender);
+            reserveAndSendData(sender, streamInfo);
         final var blocked = CompletableFuture.runAsync(() -> {
             try {
-                reserveAndSendData(sender);
+                reserveAndSendData(sender, streamInfo);
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }
@@ -126,7 +126,7 @@ class FrameSenderTest {
         streamInfo.receivedRstStream(ERROR_CANCEL);
         blocked.get(2, TimeUnit.SECONDS);
         // Dropped right away, as the stream is gone.
-        reserveAndSendData(sender);
+        reserveAndSendData(sender, streamInfo);
 
         assertEquals(initialWindow, availableWindow(connectionFlowControl));
     }
@@ -326,9 +326,9 @@ class FrameSenderTest {
     /**
      * Reserves the connection window for a DATA frame and queues it, like the body writer does.
      */
-    private static void reserveAndSendData(FrameSender sender) throws IOException {
+    private static void reserveAndSendData(FrameSender sender, StreamInfo streamInfo) throws IOException {
         final var frame = dataFrame();
-        sender.getConnectionFlowControl().reserve(frame.getLength(), frame.getStreamId());
+        sender.getConnectionFlowControl().reserve(frame.getLength(), streamInfo);
         sender.sendData(frame);
     }
 

@@ -72,14 +72,19 @@ public class PeerFlowControl {
      * Reserves up to {@code wantLength} bytes of the window, waiting only while none is available. The peer grants
      * more window only for DATA it received, so waiting until all of {@code wantLength} fits could wait forever.
      *
+     * @param streamInfo the stream that wants to send, which may differ from this window's stream for the connection window
      * @return the number of bytes reserved, between 1 and {@code wantLength}
-     * @throws IOException if the frame sender stops while waiting, as the peer will not grant more window then
+     * @throws IOException if the frame sender stops or the stream is closed while waiting, as the peer will not grant
+     *                     more window then
      */
-    public synchronized int reserve(int wantLength, int streamId) throws IOException {
+    public synchronized int reserve(int wantLength, StreamInfo streamInfo) throws IOException {
+        final var streamId = streamInfo.getStreamId();
         boolean warned = false;
         while (available() <= 0) {
             if (sender.isStopped())
                 throw new IOException("HTTP/2 frame sender stopped while stream %d waited for flow-control window".formatted(streamId));
+            if (streamInfo.isClosed())
+                throw new IOException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
             if (!warned) {
                 log.warn("stream " + streamId + " blocked because of flow control on stream " + this.streamId + ".");
                 warned = true;
@@ -97,14 +102,19 @@ public class PeerFlowControl {
         return length;
     }
 
-    /** Returns window reserved by {@link #reserve(int, int)} that will not be used. */
+    /** Returns window reserved by {@link #reserve(int, StreamInfo)} that will not be used. */
     public synchronized void unreserve(int length) {
         used(-length);
         notifyAll();
     }
 
-    /** Wakes writers waiting in {@link #reserve(int, int)}, so they notice that the frame sender stopped. */
+    /** Wakes writers waiting in {@link #reserve(int, StreamInfo)}, so they notice that the frame sender stopped. */
     synchronized void senderStopped() {
+        notifyAll();
+    }
+
+    /** Wakes writers waiting in {@link #reserve(int, StreamInfo)}, so they notice that their stream was closed. */
+    synchronized void streamClosed() {
         notifyAll();
     }
 

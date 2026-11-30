@@ -73,6 +73,9 @@ class Http2ClientTest {
     /** WINDOW_UPDATE frame on stream 1 with an increment of 1. */
     private static final byte[] WINDOW_UPDATE_1 = {0, 0, 4, 0x8, 0, 0, 0, 0, 1, 0, 0, 0, 1};
 
+    /** WINDOW_UPDATE frame on stream 1 with an increment of 65535, the initial window size. */
+    private static final byte[] WINDOW_UPDATE_1_INITIAL_WINDOW_SIZE = {0, 0, 4, 0x8, 0, 0, 0, 0, 1, 0, 0, (byte) 0xff, (byte) 0xff};
+
     /** HEADERS frame on stream 1 with END_HEADERS only, HPACK-encoded ":status: 200", so a body has to follow. */
     private static final byte[] RESPONSE_HEADERS_200 = {0, 0, 1, 0x1, 0x4, 0, 0, 0, 1, (byte) 0x88};
 
@@ -320,6 +323,27 @@ class Http2ClientTest {
     @Test
     void peerDisconnectFailsUploadBlockedByFlowControl() throws Exception {
         assertBlockedUploadFails((client, peer) -> peer.close());
+    }
+
+    @Test
+    void peerResetFailsUploadBlockedByStreamWindow() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RST_STREAM_1_CANCEL);
+            peer.getOutputStream().flush();
+        });
+    }
+
+    @Test
+    void peerResetFailsUploadBlockedByConnectionWindow() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            // More stream window moves the wait to the connection window.
+            peer.getOutputStream().write(WINDOW_UPDATE_1_INITIAL_WINDOW_SIZE);
+            peer.getOutputStream().flush();
+            // Read the whole connection window: a DATA frame dropped on close would give window back and wake the writer.
+            readDataBytes(peer.getInputStream(), INITIAL_WINDOW_SIZE % MAX_FRAME_SIZE);
+            peer.getOutputStream().write(RST_STREAM_1_CANCEL);
+            peer.getOutputStream().flush();
+        });
     }
 
     @Test

@@ -31,6 +31,7 @@ class PeerFlowControlTest {
 
     private final Settings settings = new Settings();
     private final FrameSender sender = new FrameSender(new ByteArrayOutputStream(), new Encoder(4096), settings, new ConcurrentHashMap<>(), "test");
+    private final StreamInfo stream = new StreamInfo(1, sender, settings, settings);
 
     @Test
     void senderStopFailsReserveWaitingForWindow() throws Exception {
@@ -40,6 +41,20 @@ class PeerFlowControlTest {
 
         sender.stop();
         flowControl.senderStopped();
+
+        final var e = assertThrows(ExecutionException.class, () -> blocked.get(2, TimeUnit.SECONDS));
+        assertInstanceOf(IOException.class, e.getCause().getCause());
+    }
+
+    @Test
+    void streamCloseFailsReserveWaitingForConnectionWindow() throws Exception {
+        final var flowControl = sender.getConnectionFlowControl();
+        flowControl.reserve(settings.getInitialWindowSize(), stream);
+        final var blocked = reserveAsync(flowControl, new AtomicReference<>());
+        assertThrows(TimeoutException.class, () -> blocked.get(200, TimeUnit.MILLISECONDS));
+
+        stream.sendHeaders();
+        stream.sendRstStream();
 
         final var e = assertThrows(ExecutionException.class, () -> blocked.get(2, TimeUnit.SECONDS));
         assertInstanceOf(IOException.class, e.getCause().getCause());
@@ -61,14 +76,14 @@ class PeerFlowControlTest {
     @Test
     void reserveGetsOnlyTheAvailableWindow() throws Exception {
         final var flowControl = new PeerFlowControl(0, sender, settings);
-        flowControl.reserve(settings.getInitialWindowSize() - 3, 1);
+        flowControl.reserve(settings.getInitialWindowSize() - 3, stream);
 
-        assertEquals(3, flowControl.reserve(10, 1));
+        assertEquals(3, flowControl.reserve(10, stream));
     }
 
     @Test
     void reserveGetsAtMostTheWantedLength() throws Exception {
-        assertEquals(10, new PeerFlowControl(0, sender, settings).reserve(10, 1));
+        assertEquals(10, new PeerFlowControl(0, sender, settings).reserve(10, stream));
     }
 
     @Test
@@ -84,15 +99,15 @@ class PeerFlowControlTest {
 
     private PeerFlowControl exhaustedConnectionFlowControl() throws IOException {
         final var flowControl = new PeerFlowControl(0, sender, settings);
-        flowControl.reserve(settings.getInitialWindowSize(), 1);
+        flowControl.reserve(settings.getInitialWindowSize(), stream);
         return flowControl;
     }
 
-    private static CompletableFuture<Integer> reserveAsync(PeerFlowControl flowControl, AtomicReference<Thread> thread) {
+    private CompletableFuture<Integer> reserveAsync(PeerFlowControl flowControl, AtomicReference<Thread> thread) {
         return CompletableFuture.supplyAsync(() -> {
             thread.set(Thread.currentThread());
             try {
-                return flowControl.reserve(1, 1);
+                return flowControl.reserve(1, stream);
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }

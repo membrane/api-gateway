@@ -46,6 +46,8 @@ public class StreamInfo {
     private final LinkedTransferQueue<Frame> dataFramesToBeSent = new LinkedTransferQueue<>();
     private final Semaphore bufferedDataFrames = new Semaphore(4);
     private StreamState state = StreamState.IDLE;
+    /** Mirrors reaching CLOSED, for writers waiting for window: they hold its monitor, so they must not lock this. */
+    private volatile boolean closed;
     private Message message;
     private boolean isTrailer;
     private volatile IOException abortCause;
@@ -202,6 +204,10 @@ public class StreamInfo {
         return streamId;
     }
 
+    boolean isClosed() {
+        return closed;
+    }
+
     public synchronized void receivedRstStream(int errorCode) {
         if (state == StreamState.IDLE)
             return;
@@ -256,6 +262,11 @@ public class StreamInfo {
             message = null;
             // Within the synchronized transition, so whoever sees CLOSED also sees the stream removed.
             sender.streamClosed(this);
+            // The peer grants no more window for a closed stream: writers waiting for it would wait forever.
+            closed = true;
+            if (peerFlowControl != null)
+                peerFlowControl.streamClosed();
+            sender.getConnectionFlowControl().streamClosed();
         }
 
         log.debug("streamId=" + streamId + " changed state to " + state);

@@ -223,8 +223,8 @@ public class Http2ExchangeHandler implements Runnable {
 
                     // as we do not send padding, the frame is as long as the window both the stream and the
                     // connection grant. The stream comes first: the connection window is shared with other streams.
-                    final var streamLength = streamInfo.getPeerFlowControl().reserve(wantLength, streamId);
-                    final var mLength = peerFlowControl.reserve(streamLength, streamId);
+                    final var streamLength = streamInfo.getPeerFlowControl().reserve(wantLength, streamInfo);
+                    final var mLength = peerFlowControl.reserve(streamLength, streamInfo);
                     if (mLength < streamLength)
                         streamInfo.getPeerFlowControl().unreserve(streamLength - mLength);
 
