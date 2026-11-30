@@ -41,6 +41,7 @@ import static java.util.stream.Stream.empty;
  * If no case matches, an optional trailing {@link Otherwise} is executed.
  * The "otherwise" element must be the last element of the list.
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/advanced/70-Choose.yaml">tutorials/advanced/70-Choose.yaml</a>.</p>
+ * @topic 1. Proxies and Flow
  * @yaml <pre><code>
  * api:
  *   port: 2000

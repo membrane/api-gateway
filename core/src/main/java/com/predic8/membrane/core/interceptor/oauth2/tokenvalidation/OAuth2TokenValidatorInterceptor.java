@@ -32,6 +32,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.*;
  * GET to an external validation endpoint; the request continues only if that endpoint responds with
  * HTTP 200, otherwise it is rejected with 400 Bad Request.
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/oauth2/10-OAuth2-Basics.yaml">tutorials/oauth2/10-OAuth2-Basics.yaml</a>.</p>
+ * @topic 3. Security and Validation
  * @yaml
  * <pre><code>
  * api:
