@@ -35,7 +35,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 
 /**
- * @description Gateway in front of an LLM provider's chat API (OpenAI, Anthropic/Claude, or Google Gemini). It can
+ * @description Gateway in front of an LLM provider's chat API (OpenAI, Anthropic/Claude, Google Gemini, or any service with an OpenAI compatible Chat Completions API). It can
  * share a single provider API key among many clients, authenticate clients and enforce per-user token limits through a
  * store, apply usage policies, and inject a system prompt; token usage is recorded when the response returns. Place it
  * in the flow of an api whose target is the provider's API. Without a store the gateway is stateless and just forwards
@@ -43,7 +43,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
  * <pre>
  * llmGateway:
  *   [ apiKey: &lt;provider-key&gt; ]
- *   claude | openai | google              # the provider (required)
+ *   claude | openai | google | chatCompletions  # the provider (required)
  *   [ policies: ... ]                     # token limits, model rules
  *   [ systemPrompt: ... ]
  *   [ simpleStore ]                       # per-user auth and limits

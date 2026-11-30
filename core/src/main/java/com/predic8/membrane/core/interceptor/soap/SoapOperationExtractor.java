@@ -35,6 +35,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
  * stores them in the exchange properties <code>XSLT_SOAP_OPERATION</code> and
  * <code>XSLT_SOAP_OPERATION_NS</code>, for use by downstream interceptors, such as an XSLT
  * stylesheet, that branch on the operation. Non-SOAP or empty request bodies pass through unchanged.
+ * @topic 6. Web Services with SOAP and WSDL
  */
 @MCElement(name="soapOperationExtractor")
 public class SoapOperationExtractor extends AbstractInterceptor {

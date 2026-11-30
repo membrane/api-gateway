@@ -34,7 +34,7 @@ public abstract class AbstractLanguageInterceptor extends AbstractInterceptor im
     }
 
     /**
-     * @description Scripting language used to evaluate the value expression.
+     * @description Language of the plugin's expressions.
      * @default SpEL
      * @example SpEL | groovy | jsonpath | xpath
      */
@@ -44,7 +44,7 @@ public abstract class AbstractLanguageInterceptor extends AbstractInterceptor im
     }
 
     /**
-     * @description XML namespace declarations for XPath expressions in the value.
+     * @description XML namespace declarations for the plugin's XPath expressions.
      */
     @Override
     @MCChildElement(allowForeign = true,order = 10)
