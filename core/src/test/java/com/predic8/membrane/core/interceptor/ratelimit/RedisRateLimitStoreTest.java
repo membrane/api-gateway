@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.interceptor.ratelimit;
 
 import com.predic8.membrane.core.util.*;
+import com.predic8.membrane.test.TestAppender;
 import org.junit.jupiter.api.*;
 import redis.clients.jedis.*;
 import redis.clients.jedis.exceptions.*;
@@ -22,6 +23,7 @@ import redis.clients.jedis.exceptions.*;
 import java.time.*;
 import java.util.*;
 
+import static com.predic8.membrane.test.TestAppender.captureLog;
 import static java.time.Duration.ofMinutes;
 import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 import static org.junit.jupiter.api.Assertions.*;
@@ -116,6 +118,44 @@ class RedisRateLimitStoreTest {
 		when(jedis.multi()).thenThrow(new JedisConnectionException("Connection refused"));
 
 		assertThrows(RateLimitStoreException.class, () -> store.countRequest("ip:192.0.2.1", ofMinutes(1)));
+	}
+
+	@Test
+	void outageIsLoggedWithStackTraceOnlyOnce() throws Exception {
+		when(jedis.multi()).thenThrow(new JedisConnectionException("Connection refused"));
+
+		final var log = captureLog(() -> {
+			countFails();
+			countFails();
+			return null;
+		});
+
+		assertEquals(1, stackTraces(log));
+	}
+
+	@Test
+	void nextOutageIsLoggedWithStackTraceAgain() throws Exception {
+		final var count = countIs(1L);
+		when(transaction.incr(anyString())).thenReturn(count);
+		when(jedis.multi()).thenThrow(new JedisConnectionException("Connection refused")).thenReturn(transaction)
+				.thenThrow(new JedisConnectionException("Connection refused"));
+
+		final var log = captureLog(() -> {
+			countFails();
+			store.countRequest("ip:192.0.2.1", ofMinutes(1));
+			countFails();
+			return null;
+		});
+
+		assertEquals(2, stackTraces(log));
+	}
+
+	private void countFails() {
+		assertThrows(RateLimitStoreException.class, () -> store.countRequest("ip:192.0.2.1", ofMinutes(1)));
+	}
+
+	private static long stackTraces(TestAppender log) {
+		return log.eventsContaining("Cannot count request in Redis").stream().filter(event -> event.getThrown() != null).count();
 	}
 
 	@SuppressWarnings("unchecked")

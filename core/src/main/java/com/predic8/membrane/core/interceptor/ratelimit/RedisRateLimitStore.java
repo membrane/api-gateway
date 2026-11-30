@@ -16,10 +16,12 @@ package com.predic8.membrane.core.interceptor.ratelimit;
 
 import com.predic8.membrane.annot.*;
 import com.predic8.membrane.core.util.*;
+import org.slf4j.*;
 import redis.clients.jedis.exceptions.*;
 
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.atomic.*;
 
 import static java.time.Instant.ofEpochMilli;
 import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
@@ -29,6 +31,7 @@ import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
  * using the same Redis share one limit. Without it, every instance counts on its own.</p>
  * <p>The periods start at multiples of the duration since 1970-01-01 UTC, so all instances agree on when the counts
  * are reset. Keep the clocks of the instances in sync, e.g. with NTP.</p>
+ * <p>See tutorials/rate-limiting/50-Distributed-Limit-Redis-A.yaml.</p>
  * @yaml
  * <pre><code>
  * components:
@@ -51,6 +54,8 @@ import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 @MCElement(name = "redisRateLimitStore")
 public class RedisRateLimitStore implements RateLimitStore {
 
+	private static final Logger log = LoggerFactory.getLogger(RedisRateLimitStore.class);
+
 	/**
 	 * Keeps a key a while after its period, so that requests reaching Redis late, e.g. after waiting for a connection
 	 * or from an instance whose clock is slightly behind, are still counted in it instead of in a new, deleted key.
@@ -58,6 +63,9 @@ public class RedisRateLimitStore implements RateLimitStore {
 	private static final long EXPIRY_GRACE_MILLIS = 60_000;
 
 	private final Clock clock;
+
+	// During an outage, only the first failure is logged with its stack trace
+	private final AtomicBoolean failing = new AtomicBoolean();
 
 	private RedisConnector connector;
 	private String prefix = "membrane:ratelimit";
@@ -79,8 +87,14 @@ public class RedisRateLimitStore implements RateLimitStore {
 		try {
 			// The key may be a credential, e.g. an API key, which must not be readable in Redis
 			final var count = increment(String.format(Locale.ROOT, "%s:%d:%d:%s", prefix, periodMillis, periodStart, sha256Hex(key)), periodEnd + EXPIRY_GRACE_MILLIS);
+			if (failing.compareAndSet(true, false))
+				log.info("Counting requests in Redis works again.");
 			return new RequestCount((int) Math.min(count, Integer.MAX_VALUE), ofEpochMilli(periodEnd));
 		} catch (JedisException e) {
+			if (failing.compareAndSet(false, true))
+				log.warn("Cannot count request in Redis. Further failures are logged at debug level until counting works again.", e);
+			else
+				log.debug("Cannot count request in Redis: {}", e.getMessage());
 			throw new RateLimitStoreException("Cannot count request in Redis.", e);
 		}
 	}
@@ -118,8 +132,10 @@ public class RedisRateLimitStore implements RateLimitStore {
 	}
 
 	/**
-	 * @description Prefix of the Redis keys. Give limiters that share a Redis but should count separately
-	 * different prefixes, and use the same prefix for a limiter on all instances.
+	 * @description Prefix of the Redis keys. Limiters with the same prefix and <code>requestLimitDuration</code> share
+	 * their counts: use the same prefix for a limiter on all instances, or for several APIs that share one limit.
+	 * Limiters that a request passes one after the other, e.g. a global one and one in the API, need different
+	 * prefixes, or the request is counted twice.
 	 * @default membrane:ratelimit
 	 * @example membrane:ratelimit:orders
 	 */

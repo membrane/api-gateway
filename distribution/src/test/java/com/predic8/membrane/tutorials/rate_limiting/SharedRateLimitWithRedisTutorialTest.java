@@ -12,10 +12,9 @@
    See the License for the specific language governing permissions and
    limitations under the License. */
 
-package com.predic8.membrane.tutorials.rate_limiting.redis;
+package com.predic8.membrane.tutorials.rate_limiting;
 
 import com.predic8.membrane.examples.util.Process2;
-import com.predic8.membrane.tutorials.AbstractMembraneTutorialTest;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -26,21 +25,16 @@ import static io.restassured.RestAssured.given;
  * Starts both instances of the tutorial as separate processes, with {@link FakeRedisServer} on a free port instead of
  * a real Redis on 6379.
  */
-class SharedRateLimitWithRedisTutorialTest extends AbstractMembraneTutorialTest {
+class SharedRateLimitWithRedisTutorialTest extends AbstractRateLimitingTutorialTest {
 
-    private static final String INSTANCE_B_YAML = "instance-b.yaml";
+    private static final String INSTANCE_B_YAML = "50-Distributed-Limit-Redis-B.yaml";
 
     private FakeRedisServer redis;
     private Process2 instanceB;
 
     @Override
-    protected String getTutorialDir() {
-        return "rate-limiting/redis";
-    }
-
-    @Override
     protected String getTutorialYaml() {
-        return "instance-a.yaml";
+        return "50-Distributed-Limit-Redis-A.yaml";
     }
 
     @Override
@@ -48,6 +42,9 @@ class SharedRateLimitWithRedisTutorialTest extends AbstractMembraneTutorialTest 
         redis = new FakeRedisServer();
         replaceInFile2(getTutorialYaml(), "port: 6379", "port: " + redis.getPort());
         replaceInFile2(INSTANCE_B_YAML, "port: 6379", "port: " + redis.getPort());
+        // A period boundary between the requests would reset the counts
+        replaceInFile2(getTutorialYaml(), "requestLimitDuration: PT3M", "requestLimitDuration: PT1H");
+        replaceInFile2(INSTANCE_B_YAML, "requestLimitDuration: PT3M", "requestLimitDuration: PT1H");
         super.startMembrane();
         instanceB = new Process2.Builder().in(baseDir).script("membrane").withParameters("-c " + INSTANCE_B_YAML)
                 .withEnv(getEnvs()).waitForMembrane().start();

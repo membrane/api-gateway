@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://www.membrane-api.io/v7.8.1.json
 #
-# Second instance of the tutorial in instance-a.yaml. Follow the steps there.
+# Second instance of the tutorial in 50-Distributed-Limit-Redis-A.yaml.
+# Follow the steps there.
 
 components:
   redis:
@@ -15,7 +16,7 @@ api:
   flow:
     - rateLimiter:
         requestLimit: 3
-        requestLimitDuration: PT1M
+        requestLimitDuration: PT3M
         redisRateLimitStore:
           connector: '#/components/redis'
     - static:

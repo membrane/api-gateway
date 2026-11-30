@@ -191,12 +191,11 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
     }
 
     private Outcome handleStoreFailure(Exchange exc, RateLimitStoreException e) {
+        // The store logs the failure itself, so an outage does not log a stack trace for every request
         if (failOpen) {
-            log.warn("Cannot count request, letting it pass without rate limit: {}", e.getMessage(), e);
+            log.debug("Cannot count request, letting it pass without rate limit: {}", e.getMessage());
             return CONTINUE;
         }
-        log.warn("Cannot count request, rejecting it: {}", e.getMessage(), e);
-        // TODO
         internal(router.getConfiguration().isProduction(), getDisplayName())
                 .status(503)
                 .title("Rate limit cannot be checked.")

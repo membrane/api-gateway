@@ -32,7 +32,7 @@ public interface RateLimitStore {
 	 *
 	 * @param period length of the period the requests are counted in
 	 * @return number of requests for the key in the current period, including this one, and the end of that period
-	 * @throws RateLimitStoreException if the store cannot be reached
+	 * @throws RateLimitStoreException if the store cannot be reached. The store logs the failure, the caller does not.
 	 */
 	RequestCount countRequest(String key, Duration period);
 

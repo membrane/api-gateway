@@ -12,7 +12,7 @@
    See the License for the specific language governing permissions and
    limitations under the License. */
 
-package com.predic8.membrane.tutorials.rate_limiting.redis;
+package com.predic8.membrane.tutorials.rate_limiting;
 
 import java.io.*;
 import java.net.*;
