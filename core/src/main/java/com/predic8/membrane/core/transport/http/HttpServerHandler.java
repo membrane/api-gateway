@@ -44,6 +44,7 @@ import static com.predic8.membrane.core.http.Response.notImplemented;
 import static com.predic8.membrane.core.transport.http.ByteStreamLogging.*;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.RequestProcessingResult.*;
 import static com.predic8.membrane.core.transport.http.HttpServerThreadFactory.DEFAULT_THREAD_NAME;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.StompUtil.isSTOMPConnectFrame;
 import static com.predic8.membrane.core.util.StompUtil.isTunneledWithoutResponse;
 import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCharacters;
@@ -56,6 +57,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     private static final Logger log = LoggerFactory.getLogger(HttpServerHandler.class);
 
     private static final int BUFFER_SIZE = 2048;
+
+    private static final long LINGER_MILLIS = 2000;
 
     private static final AtomicInteger counter = new AtomicInteger();
 
@@ -190,22 +193,30 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         } catch (NoResponseException e) {
             log.debug("No response received. Maybe increase the keep-alive timeout on the server.");
         } catch (EOFWhileReadingFirstLineException e) {
-            log.debug("Client connection terminated before first line was read. Line so far: {}", getLineMaskedAndTruncated(e));
+            log.debug("Client connection terminated before first line was read. Line so far: {}", getLineMaskedAndTruncated(e.getLineSoFar()));
         } catch (EOFWhileReadingLineException e) {
-            log.debug("Client connection terminated while reading header line: {}", getLineMaskedAndTruncated(e));
+            log.debug("Client connection terminated while reading header line: {}", getLineMaskedAndTruncated(e.getLineSoFar()));
+        } catch (RequestLineTooLongException e) {
+            // RFC 9112 §3
+            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            respondAndClose(414, "URI Too Long", "uri-too-long", lineTooLongDetail());
+        } catch (LineTooLongException e) {
+            // RFC 6585 §5
+            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", lineTooLongDetail());
         } catch (UnsupportedTransferCodingException e) {
             // RFC 9112 §6.1: a transfer coding the server does not understand SHOULD be answered with 501.
             log.debug("Rejecting request with unsupported transfer coding: {}", e.getMessage());
-            respondWithNotImplementedAndClose(e.getMessage());
+            respondAndClose(501, "Not Implemented", "unsupported-transfer-coding", e.getMessage());
         } catch (UnsupportedHttpVersionException e) {
             // RFC 9110 §15.6.6
             log.debug("Rejecting request with unsupported HTTP version.");
-            respondWithVersionNotSupportedAndClose(e.getMessage());
+            respondAndClose(505, "HTTP Version Not Supported", "unsupported-http-version", e.getMessage());
         } catch (MalformedHeaderException e) {
             // Invalid message framing (e.g. conflicting Content-Length), RFC 9112 §6.3:
             // respond 400 and close the connection to avoid request smuggling.
             log.debug("Rejecting request with invalid framing: {}", e.getMessage());
-            respondWithBadRequestAndClose(e.getMessage());
+            respondAndClose(400, "User error.", "invalid-framing", e.getMessage());
         } catch (ReadingBodyException e) {
             logReadingBodyException(e);
         } catch (WritingBodyException e) {
@@ -233,8 +244,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         }
     }
 
-    private static @NotNull String getLineMaskedAndTruncated(EOFWhileReadingLineException e) {
-        return maskNonPrintableCharacters(truncateAfter(e.getLineSoFar(), 80));
+    private static @NotNull String getLineMaskedAndTruncated(String line) {
+        return maskNonPrintableCharacters(truncateAfter(line, 80));
     }
 
     record RequestProcessingResult(boolean shouldTerminate, Connection boundConnection) {
@@ -348,7 +359,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     private void closeConnections() {
         try {
             if (!sourceSocket.isClosed()) {
-                if (!(sourceSocket instanceof SSLSocket))
+                if (!(sourceSocket instanceof SSLSocket) && !sourceSocket.isOutputShutdown())
                     sourceSocket.shutdownOutput();
                 sourceSocket.close();
             }
@@ -439,50 +450,50 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         currentThread().setName(DEFAULT_THREAD_NAME);
     }
 
-    private void respondWithBadRequestAndClose(String message) {
+    private void respondAndClose(int status, String title, String subSee, String detail) {
         try {
-            Response response = user(getTransport().getRouter().getConfiguration().isProduction(), "http-server-handler")
-                    .addSubSee("invalid-framing")
-                    .detail(message)
+            final var response = user(getTransport().getRouter().getConfiguration().isProduction(), "http-server-handler")
+                    .status(status)
+                    .title(title)
+                    .addSubSee(subSee)
+                    .detail(detail)
                     .build();
             response.getHeader().setConnection(Header.CLOSE);
-            response.write(srcOut, false);
+            // srcReq, not headRequest: the method is known once the request line was parsed, before the request failed
+            if (srcReq != null && srcReq.isHEADRequest())
+                response.writeWithoutBody(srcOut);
+            else
+                response.write(srcOut, false);
             srcOut.flush();
+            discardRemainingInput();
         } catch (Exception e) {
-            log.debug("Could not send 400 response for request with invalid framing.", e);
+            log.debug("Could not send {} response ({}).", status, subSee, e);
         }
     }
 
-    private void respondWithNotImplementedAndClose(String message) {
+    /**
+     * Reads and discards the client's input until it closes the connection, but at most for {@link #LINGER_MILLIS}.
+     * Closing with unread input resets the connection, so a client still sending its request would fail to send
+     * and might not read the response.
+     */
+    private void discardRemainingInput() {
         try {
-            final var response = user(getTransport().getRouter().getConfiguration().isProduction(), "http-server-handler")
-                    .status(501)
-                    .title("Not Implemented")
-                    .addSubSee("unsupported-transfer-coding")
-                    .detail(message)
-                    .build();
-            response.getHeader().setConnection(Header.CLOSE);
-            response.write(srcOut, false);
-            srcOut.flush();
-        } catch (Exception e) {
-            log.debug("Could not send 501 response for request with unsupported transfer coding.", e);
+            if (!(sourceSocket instanceof SSLSocket))
+                sourceSocket.shutdownOutput();
+            final var deadline = System.currentTimeMillis() + LINGER_MILLIS;
+            final var buffer = new byte[BUFFER_SIZE];
+            for (var remaining = LINGER_MILLIS; remaining > 0; remaining = deadline - System.currentTimeMillis()) {
+                sourceSocket.setSoTimeout((int) remaining);
+                if (srcIn.read(buffer) == -1)
+                    return;
+            }
+        } catch (IOException e) {
+            log.debug("Stopped discarding the input of a rejected request.", e);
         }
     }
 
-    private void respondWithVersionNotSupportedAndClose(String message) {
-        try {
-            final var response = user(getTransport().getRouter().getConfiguration().isProduction(), "http-server-handler")
-                    .status(505)
-                    .title("HTTP Version Not Supported")
-                    .addSubSee("unsupported-http-version")
-                    .detail(message)
-                    .build();
-            response.getHeader().setConnection(Header.CLOSE);
-            response.write(srcOut, false);
-            srcOut.flush();
-        } catch (Exception e) {
-            log.debug("Could not send 505 response for request with unsupported HTTP version.", e);
-        }
+    private static String lineTooLongDetail() {
+        return "A line is longer than %d characters.".formatted(MAX_LINE_LENGTH);
     }
 
     /**
