@@ -52,6 +52,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.ratelimit.RateLimitInterceptor.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.JSONPATH;
+import static com.predic8.membrane.test.TestAppender.captureLog;
 import static java.lang.Long.parseLong;
 import static java.lang.Thread.sleep;
 import static java.time.Duration.ofMinutes;
@@ -348,6 +349,26 @@ public class RateLimitInterceptorTest {
 
 		assertEquals(RETURN, limiter.handleRequest(exc));
 		assertEquals(503, exc.getResponse().getStatusCode());
+	}
+
+	@Test
+	void unreachableStoreWithoutFailOpenDoesNotLogStackTracePerRequest() throws Exception {
+		final var router = new DummyTestRouter();
+		router.getConfiguration().setProduction(true);
+		final var limiter = new RateLimitInterceptor(ofMinutes(1), 1);
+		limiter.setStore(unreachableStore());
+		limiter.setFailOpen(false);
+		limiter.init(router);
+
+		final var log = captureLog(() -> range(0, 2).mapToObj(i -> {
+			final var exc = new Request.Builder().buildExchange();
+			exc.setRemoteAddrIp("192.0.2.1");
+			return limiter.handleRequest(exc);
+		}).toList());
+
+		// The log key in the response body must still be resolvable
+		assertEquals(2, log.eventsContaining("message=Cannot count request in Redis.").size(), log.getMessages().toString());
+		assertTrue(log.eventsContaining("").stream().noneMatch(event -> event.getThrown() != null), log.getMessages().toString());
 	}
 
 	@Test

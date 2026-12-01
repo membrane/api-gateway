@@ -202,6 +202,7 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
                 .addSubType("rate-limit")
                 .detail("The store of the rate limiter cannot be reached.")
                 .exception(e)
+                .stacktrace(false)
                 .buildAndSetResponse(exc);
         return RETURN;
     }

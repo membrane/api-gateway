@@ -42,9 +42,10 @@ class SharedRateLimitWithRedisTutorialTest extends AbstractRateLimitingTutorialT
         redis = new FakeRedisServer();
         replaceInFile2(getTutorialYaml(), "port: 6379", "port: " + redis.getPort());
         replaceInFile2(INSTANCE_B_YAML, "port: 6379", "port: " + redis.getPort());
-        // A period boundary between the requests would reset the counts
-        replaceInFile2(getTutorialYaml(), "requestLimitDuration: PT3M", "requestLimitDuration: PT1H");
-        replaceInFile2(INSTANCE_B_YAML, "requestLimitDuration: PT3M", "requestLimitDuration: PT1H");
+        // A period boundary between the requests would reset the counts. Periods are aligned to the epoch, so the
+        // first boundary of a 100-year period is in 2070.
+        replaceInFile2(getTutorialYaml(), "requestLimitDuration: PT3M", "requestLimitDuration: P36500D");
+        replaceInFile2(INSTANCE_B_YAML, "requestLimitDuration: PT3M", "requestLimitDuration: P36500D");
         super.startMembrane();
         instanceB = new Process2.Builder().in(baseDir).script("membrane").withParameters("-c " + INSTANCE_B_YAML)
                 .withEnv(getEnvs()).waitForMembrane().start();
