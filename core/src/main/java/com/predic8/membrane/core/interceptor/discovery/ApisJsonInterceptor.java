@@ -147,29 +147,40 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     }
 
     /**
-     * Whether <code>text/html</code> is among the media types the client prefers most. A crawler
-     * that accepts anything therefore still gets the JSON, and so does a malformed header.
+     * Whether the client accepts HTML with a higher quality than JSON (RFC 9110 §12.5.1). On a
+     * tie JSON wins, so a crawler that accepts anything still gets it, and so does a malformed header.
      */
     private static boolean acceptsHtml(Exchange exc) {
         final var accept = exc.getRequest().getHeader().getAccept();
         if (accept == null)
             return false;
         try {
-            final var types = MimeType.sortMimeTypeByQualityFactorDescending(accept);
+            final var ranges = MediaType.parseMediaTypes(accept);
             // Spring checks the range of a lowercase q only, so an uppercase Q can be NaN, infinite or above 1.
-            if (types.isEmpty() || !types.stream().allMatch(type -> type.getQualityValue() >= 0.0 && type.getQualityValue() <= 1.0))
+            if (!ranges.stream().allMatch(range -> range.getQualityValue() >= 0.0 && range.getQualityValue() <= 1.0))
                 return false;
-            final var preferred = types.getFirst().getQualityValue();
-            if (preferred <= 0.0)
-                return false;
-            return types.stream()
-                    .filter(type -> type.getQualityValue() == preferred)
-                    .anyMatch(MediaType.TEXT_HTML::equalsTypeAndSubtype);
+            final var html = quality(ranges, MediaType.TEXT_HTML);
+            return html > 0.0 && html > quality(ranges, MediaType.APPLICATION_JSON);
         } catch (IllegalArgumentException e) {
             // Also NumberFormatException: Spring validates only a lowercase q, a malformed Q fails on reading.
             log.debug("Ignoring malformed Accept header '{}'.", accept);
             return false;
         }
+    }
+
+    // The most specific media range that matches decides, e.g. application/json;q=0.1 overrides */*.
+    private static double quality(List<MediaType> ranges, MediaType offered) {
+        return ranges.stream()
+                .filter(range -> range.includes(offered))
+                .max(Comparator.comparingInt(ApisJsonInterceptor::specificity))
+                .map(MediaType::getQualityValue)
+                .orElse(0.0);
+    }
+
+    private static int specificity(MediaType range) {
+        if (range.isWildcardType())
+            return 0;
+        return range.isWildcardSubtype() ? 1 : 2;
     }
 
     @Override

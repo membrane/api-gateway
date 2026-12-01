@@ -17,6 +17,8 @@ import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.nio.file.*;
 import java.util.*;
@@ -162,6 +164,34 @@ class ApisJsonInterceptorTest {
         htmlInterceptor().handleRequest(exc);
 
         assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "image/webp, text/html;q=0.9, application/json;q=0.5",
+            "text/*",
+            "*/*, application/json;q=0.1, text/html;q=0.5",
+    })
+    void withHtmlTheRepresentationWithTheHigherEffectiveQualityWins(String accept) throws Exception {
+        assertEquals(TEXT_HTML_UTF8, contentTypeFor(accept));
+    }
+
+    // On a tie JSON wins, as it is the canonical representation.
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "text/html, application/json",
+            "text/html;q=0.5, */*;q=0.5",
+            "text/html;q=0.5, application/*;q=0.9",
+    })
+    void withHtmlJsonWinsWhenItIsAtLeastAsAcceptable(String accept) throws Exception {
+        assertEquals(APPLICATION_JSON, contentTypeFor(accept));
+    }
+
+    private String contentTypeFor(String accept) throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, accept);
+        htmlInterceptor().handleRequest(exc);
+        return exc.getResponse().getHeader().getContentType();
     }
 
     private ApisJsonInterceptor htmlInterceptor() {
