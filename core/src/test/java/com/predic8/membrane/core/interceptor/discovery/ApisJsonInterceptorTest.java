@@ -136,6 +136,16 @@ class ApisJsonInterceptorTest {
         assertEquals("Gateway APIs", body(exc).path("name").asText());
     }
 
+    // Spring validates only a lowercase q while parsing, an uppercase Q fails later when it is read.
+    @Test
+    void withHtmlAMalformedQualityValueGetsTheJson() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=bogus");
+
+        assertEquals(RETURN, htmlInterceptor().handleRequest(exc));
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+    }
+
     private ApisJsonInterceptor htmlInterceptor() {
         final var interceptor = new ApisJsonInterceptor();
         interceptor.setCollectionName("Gateway APIs");

@@ -18,7 +18,6 @@ import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.proxies.*;
 import org.slf4j.*;
-import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 
 import java.io.IOException;
@@ -165,7 +164,8 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
             return types.stream()
                     .filter(type -> type.getQualityValue() == preferred)
                     .anyMatch(MediaType.TEXT_HTML::equalsTypeAndSubtype);
-        } catch (InvalidMediaTypeException e) {
+        } catch (IllegalArgumentException e) {
+            // Also NumberFormatException: Spring validates only a lowercase q, a malformed Q fails on reading.
             log.debug("Ignoring malformed Accept header '{}'.", accept);
             return false;
         }
