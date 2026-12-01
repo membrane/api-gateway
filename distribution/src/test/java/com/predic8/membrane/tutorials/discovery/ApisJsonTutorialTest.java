@@ -80,6 +80,23 @@ public class ApisJsonTutorialTest extends AbstractDiscoveryTutorialTest {
     }
 
     @Test
+    void showsBrowsersAnOverviewPage() {
+        // @formatter:off
+        given()
+            .accept("text/html,application/xhtml+xml,*/*;q=0.8")
+        .when()
+            .get("http://localhost:2000/.well-known/apis.json")
+        .then()
+            .statusCode(200)
+            .contentType(containsString("text/html"))
+            .body(startsWith("<!DOCTYPE html>"))
+            .body(containsString("<h1>Example Shop</h1>"))
+            .body(containsString("<a href=\"http://localhost:2000/api-docs/ui/products-api-v1-0\">Documentation</a>"))
+            .body(not(containsString("Admin API")));
+        // @formatter:on
+    }
+
+    @Test
     void greetingApiAnswers() {
         // @formatter:off
         given()

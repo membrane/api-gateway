@@ -1,0 +1,328 @@
+/* Copyright 2026 predic8 GmbH, www.predic8.com
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License. */
+package com.predic8.membrane.core.interceptor.discovery;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.security.*;
+import java.util.*;
+import java.util.stream.*;
+
+import static com.predic8.membrane.core.http.MimeType.*;
+import static java.nio.charset.StandardCharsets.*;
+import static java.util.stream.Collectors.*;
+import static org.apache.commons.text.StringEscapeUtils.*;
+
+/**
+ * Renders an APIs.json document as an HTML overview for a human in a browser. It reads nothing but
+ * the APIs.json document {@link ApisJsonRenderer} produces, so the page shows exactly what a
+ * crawler gets, and {@link #render(JsonNode)} works for any APIs.json document.
+ * <p>
+ * Names, descriptions and links come from OpenAPI documents the gateway operator did not
+ * necessarily write, so every value is escaped, and only <code>http</code> and <code>https</code>
+ * URLs become links. The page's own filter script is the only one {@link #CONTENT_SECURITY_POLICY}
+ * lets run.
+ */
+public class ApisJsonHtmlRenderer implements CatalogRenderer {
+
+    static final String FORMAT_PARAMETER = "format";
+    static final String JSON_FORMAT = "json";
+
+    // Labels for the property types of the APIs.json specification; any other type is shown as it is.
+    private static final Map<String, String> PROPERTY_LABELS = Map.of(
+            "OpenAPI", "OpenAPI",
+            "Swagger", "OpenAPI",
+            "WSDL", "WSDL",
+            "Documentation", "Documentation",
+            "TermsOfService", "Terms of service",
+            "InterfaceLicense", "License");
+
+    private static final String STYLE = """
+            :root { color-scheme: light dark; --bg: #eeeeee; --box: #ffffff; --text: #1f2328; --muted: #59636e;
+                    --line: #dddddd; --link: #0b5cad; --stripe: #f6f6f6; }
+            @media (prefers-color-scheme: dark) {
+                :root { --bg: #16181c; --box: #22252a; --text: #e6e6e6; --muted: #9aa1a9;
+                        --line: #363a40; --link: #7ab7ff; --stripe: #272a30; }
+            }
+            * { box-sizing: border-box; }
+            body { margin: 0; padding: 1em; background: var(--bg); color: var(--text); font-family: sans-serif; line-height: 1.4; }
+            .box { max-width: 70em; margin: 0 auto 1em; padding: 1em 1.5em; background: var(--box);
+                   border-radius: 10px; box-shadow: 0 0 20px rgba(0, 0, 0, 0.15); }
+            h1, h2 { margin: 0 0 0.4em; overflow-wrap: anywhere; }
+            h2 { font-size: 1.25em; }
+            a { color: var(--link); }
+            dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1em; margin: 0.8em 0 0; }
+            dt { color: var(--muted); }
+            dd { margin: 0; overflow-wrap: anywhere; }
+            .description { white-space: pre-wrap; }
+            .version { font-size: 0.7em; font-weight: normal; padding: 0.15em 0.6em; border-radius: 1em;
+                       border: 1px solid var(--line); vertical-align: middle; }
+            .empty, .matches { color: var(--muted); }
+            .endpoint { overflow-wrap: anywhere; font-family: monospace; }
+            .links a { margin-right: 1em; }
+            .tags { list-style: none; padding: 0; margin: 0.6em 0 0; display: flex; flex-wrap: wrap; gap: 0.4em; }
+            .tags li { background: var(--stripe); border: 1px solid var(--line); border-radius: 1em; padding: 0.1em 0.7em; font-size: 0.85em; }
+            .toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 1em; padding: 0.7em 1.5em; }
+            .toolbar input { flex: 1 1 16em; min-width: 0; font: inherit; color: inherit; padding: 0.45em 0.7em;
+                             background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+            .toolbar :focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+            .matches { font-size: 0.9em; white-space: nowrap; }
+            [hidden] { display: none !important; }
+            """;
+
+    /**
+     * An API is shown when every search term occurs in its name, description, URL or tags.
+     */
+    private static final String SCRIPT = """
+            (() => {
+              const filter = document.getElementById("filter");
+              const matches = document.getElementById("matches");
+              const noMatch = document.getElementById("no-match");
+              const apis = Array.from(document.querySelectorAll("section.api"));
+              function apply() {
+                const terms = filter.value.toLowerCase().split(/\\s+/).filter(Boolean);
+                let count = 0;
+                for (const api of apis) {
+                  api.hidden = !terms.every(term => api.dataset.search.includes(term));
+                  if (!api.hidden) count++;
+                }
+                matches.textContent = terms.length === 0 ? "" : count + " of " + apis.length + " APIs";
+                noMatch.hidden = count > 0;
+              }
+              filter.addEventListener("input", apply);
+              filter.addEventListener("keydown", event => {
+                if (event.key === "Escape") {
+                  filter.value = "";
+                  apply();
+                }
+              });
+              document.getElementById("toolbar").hidden = false;
+            })();
+            """;
+
+    /**
+     * Allows the page's own script by its hash and nothing else, so markup that slipped past the
+     * escaping still cannot run a script.
+     */
+    static final String CONTENT_SECURITY_POLICY =
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-%s'".formatted(sha256(SCRIPT));
+
+    private final ApisJsonRenderer apisJson;
+
+    public ApisJsonHtmlRenderer(ApisJsonRenderer apisJson) {
+        this.apisJson = apisJson;
+    }
+
+    private static String sha256(String text) {
+        try {
+            return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(text.getBytes(UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Every Java platform supports SHA-256.", e);
+        }
+    }
+
+    @Override
+    public String contentType() {
+        return TEXT_HTML_UTF8;
+    }
+
+    @Override
+    public byte[] render(Catalog catalog) {
+        return render(apisJson.toJson(catalog));
+    }
+
+    byte[] render(JsonNode document) {
+        final var name = text(document, "name");
+        final var html = new StringBuilder("""
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <title>%s</title>
+                <style>
+                %s</style>
+                </head>
+                <body>
+                """.formatted(escape(name), STYLE));
+        renderHeader(html, document);
+        final var apis = document.path("apis");
+        if (apis.isEmpty())
+            html.append("<p class=\"box empty\">No APIs are published here.</p>\n");
+        else
+            renderToolbar(html);
+        apis.forEach(api -> renderApi(html, api));
+        if (!apis.isEmpty())
+            html.append("<script>").append(SCRIPT).append("</script>\n");
+        html.append("</body>\n</html>\n");
+        return html.toString().getBytes(UTF_8);
+    }
+
+    private static void renderHeader(StringBuilder html, JsonNode document) {
+        html.append("<header class=\"box\">\n<h1>%s</h1>\n".formatted(escape(text(document, "name"))));
+        if (text(document, "description") != null)
+            html.append("<p class=\"description\">%s</p>\n".formatted(escape(text(document, "description"))));
+        final var details = new StringBuilder();
+        definition(details, "APIs", String.valueOf(document.path("apis").size()));
+        final var maintainers = contacts(document.path("maintainers"));
+        if (!maintainers.isEmpty())
+            definition(details, "Maintainers", maintainers);
+        if (text(document, "modified") != null)
+            definition(details, "Modified", escape(text(document, "modified")));
+        html.append("<dl>\n").append(details).append("</dl>\n");
+        // A browser always prefers HTML, so the JSON is only reachable through the query parameter.
+        html.append("<p class=\"links\"><a href=\"?%s=%s\">View as APIs.json</a></p>\n".formatted(FORMAT_PARAMETER, JSON_FORMAT));
+        html.append("</header>\n");
+    }
+
+    private static void renderToolbar(StringBuilder html) {
+        html.append("""
+                <div class="box toolbar" id="toolbar" hidden>
+                <input type="search" id="filter" placeholder="Filter by name, description, URL or tag" aria-label="Filter APIs" autocomplete="off">
+                <span class="matches" id="matches" aria-live="polite"></span>
+                </div>
+                <p class="box empty" id="no-match" hidden>No API matches the filter.</p>
+                """);
+    }
+
+    private static void renderApi(StringBuilder html, JsonNode api) {
+        final var name = text(api, "name");
+        html.append("<section class=\"box api\" data-search=\"%s\">\n<h2>%s".formatted(escape(searchText(api)), escape(name)));
+        if (text(api, "version") != null)
+            html.append(" <span class=\"version\">%s</span>".formatted(escape(text(api, "version"))));
+        html.append("</h2>\n");
+        // A proxy without a description of its own repeats its name there, which says nothing new.
+        final var description = text(api, "description");
+        if (description != null && !description.equals(name))
+            html.append("<p class=\"description\">%s</p>\n".formatted(escape(description)));
+        final var baseUrl = url(api, "baseURL", "baseUrl");
+        if (baseUrl != null)
+            html.append("<p class=\"endpoint\">%s</p>\n".formatted(link(baseUrl, baseUrl)));
+        renderLinks(html, api);
+        renderTags(html, api.path("tags"));
+        final var contact = contacts(api.path("contact"));
+        if (!contact.isEmpty()) {
+            html.append("<dl>\n");
+            definition(html, "Contact", contact);
+            html.append("</dl>\n");
+        }
+        html.append("</section>\n");
+    }
+
+    private static String searchText(JsonNode api) {
+        return Stream.concat(
+                        Stream.of(text(api, "name"), text(api, "version"), text(api, "description"), url(api, "baseURL", "baseUrl")),
+                        stream(api.path("tags")).map(JsonNode::asText))
+                .filter(Objects::nonNull).collect(joining(" ")).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * The human URL leads, as it is the page a reader most likely wants. A
+     * <code>Documentation</code> property pointing at the same page is not repeated.
+     */
+    private static void renderLinks(StringBuilder html, JsonNode api) {
+        final var links = new ArrayList<String>();
+        final var humanUrl = url(api, "humanURL", "humanUrl");
+        if (isHttpUrl(humanUrl))
+            links.add(link(humanUrl, "Documentation"));
+        for (final var property : api.path("properties")) {
+            final var url = text(property, "url");
+            if (!isHttpUrl(url) || url.equals(humanUrl))
+                continue;
+            links.add(link(url, propertyLabel(property)));
+        }
+        if (!links.isEmpty())
+            html.append("<p class=\"links\">%s</p>\n".formatted(String.join("\n", links)));
+    }
+
+    private static String propertyLabel(JsonNode property) {
+        final var type = text(property, "type");
+        final var label = PROPERTY_LABELS.get(type);
+        if (label != null)
+            return label;
+        final var name = text(property, "name");
+        if (name != null)
+            return name;
+        return type != null ? type : "Link";
+    }
+
+    private static void renderTags(StringBuilder html, JsonNode tags) {
+        if (tags.isEmpty())
+            return;
+        html.append("<ul class=\"tags\">");
+        tags.forEach(tag -> html.append("<li>%s</li>".formatted(escape(tag.asText()))));
+        html.append("</ul>\n");
+    }
+
+    /**
+     * APIs.json contacts are vCards in JSON, of which the name, email and URL are shown.
+     */
+    private static String contacts(JsonNode contacts) {
+        return stream(contacts).map(ApisJsonHtmlRenderer::contact).filter(contact -> !contact.isEmpty()).collect(joining("; "));
+    }
+
+    private static String contact(JsonNode contact) {
+        final var parts = new ArrayList<String>();
+        if (text(contact, "FN") != null)
+            parts.add(escape(text(contact, "FN")));
+        final var email = text(contact, "email");
+        if (email != null)
+            parts.add("<a href=\"mailto:%s\">%s</a>".formatted(escape(email), escape(email)));
+        if (text(contact, "url") != null)
+            parts.add(link(text(contact, "url"), text(contact, "url")));
+        return String.join(", ", parts);
+    }
+
+    private static void definition(StringBuilder html, String term, String renderedValue) {
+        html.append("<dt>%s</dt><dd>%s</dd>\n".formatted(term, renderedValue));
+    }
+
+    /**
+     * The specification spells these members <code>humanUrl</code> and <code>baseUrl</code> in its
+     * field list and <code>humanURL</code> and <code>baseURL</code> in its examples, so both are read.
+     */
+    private static String url(JsonNode node, String name, String alternativeName) {
+        final var url = text(node, name);
+        return url != null ? url : text(node, alternativeName);
+    }
+
+    private static String text(JsonNode node, String name) {
+        final var value = node.path(name);
+        return value.isValueNode() && !value.isNull() ? value.asText() : null;
+    }
+
+    private static Stream<JsonNode> stream(JsonNode array) {
+        return StreamSupport.stream(array.spliterator(), false);
+    }
+
+    /**
+     * A link when the URL is <code>http</code> or <code>https</code>, the escaped text otherwise.
+     */
+    private static String link(String url, String text) {
+        if (!isHttpUrl(url))
+            return escape(text);
+        return "<a href=\"%s\">%s</a>".formatted(escape(url), escape(text));
+    }
+
+    private static boolean isHttpUrl(String url) {
+        if (url == null)
+            return false;
+        final var lower = url.toLowerCase(Locale.ROOT);
+        return lower.startsWith("http://") || lower.startsWith("https://");
+    }
+
+    private static String escape(String text) {
+        return text == null ? "" : escapeHtml4(text);
+    }
+}

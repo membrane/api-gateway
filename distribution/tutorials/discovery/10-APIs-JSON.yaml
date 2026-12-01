@@ -16,6 +16,12 @@
 #     curl localhost:2000/.well-known/apis.json
 #
 #     The Admin API is missing: only APIs tagged public are listed.
+#
+# 3.) Open the same URL in a browser:
+#     http://localhost:2000/.well-known/apis.json
+#
+#     With html: true, browsers get an overview page with links to the
+#     documentation and the OpenAPI documents. Other clients still get JSON.
 
 api:
   port: 2000
@@ -24,6 +30,7 @@ api:
   flow:
     - beautifier: {} # Make JSON pretty for humans
     - apisJson:
+        html: true
         collectionId: shop
         name: Example Shop
         description: Public APIs of the example shop

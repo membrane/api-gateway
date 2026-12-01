@@ -14,12 +14,22 @@
 package com.predic8.membrane.core.interceptor.discovery;
 
 import com.predic8.membrane.annot.*;
+import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.proxies.*;
+import org.slf4j.*;
+import org.springframework.http.InvalidMediaTypeException;
+import org.springframework.http.MediaType;
 
+import java.io.IOException;
+import java.net.URISyntaxException;
 import java.time.*;
 import java.util.*;
 
+import static com.predic8.membrane.core.http.Header.*;
+import static com.predic8.membrane.core.interceptor.discovery.ApisJsonHtmlRenderer.*;
 import static com.predic8.membrane.core.util.DateAndTimeUtil.*;
+import static com.predic8.membrane.core.util.URLParamUtil.*;
 
 /**
  * @description Publishes every API deployed on this gateway as an APIs.json 0.24 document, a
@@ -39,12 +49,17 @@ import static com.predic8.membrane.core.util.DateAndTimeUtil.*;
  * listed APIs become the tags of the collection.
  * </p>
  * <p>
+ * With <code>html</code> enabled, a browser gets an HTML overview of the same document, with
+ * links to the documentation, the OpenAPI documents and the WSDLs of the APIs.
+ * </p>
+ * <p>
  * Answers every request that reaches it and ends the flow, so give it an api of its own. RFC 9727
  * reserves <code>/.well-known/api-catalog</code> for its own format, so that path is refused here.
  * </p>
  * <pre>
  * apisJson:
  *   [ baseUrl: &lt;url&gt; ]
+ *   [ html: true | false ]
  *   [ tags:
  *       - include | exclude: &lt;tag&gt; ]
  *   [ collectionId: &lt;id&gt; ]
@@ -78,6 +93,8 @@ import static com.predic8.membrane.core.util.DateAndTimeUtil.*;
 @MCElement(name = "apisJson")
 public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor {
 
+    private static final Logger log = LoggerFactory.getLogger(ApisJsonInterceptor.class);
+
     public enum CollectionType {
         INDEX("Index"), COLLECTION("Collection"), BLUEPRINT("Blueprint");
 
@@ -94,12 +111,74 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     private LocalDate created = LocalDate.now();
     private LocalDate modified = LocalDate.now();
     private List<ProxyContact> maintainers = List.of();
+    private boolean html;
+
+    private CatalogRenderer htmlRenderer;
 
     @Override
-    protected CatalogRenderer createRenderer() {
+    public void init() {
+        super.init();
+        if (html)
+            htmlRenderer = new ApisJsonHtmlRenderer(createRenderer());
+    }
+
+    @Override
+    protected ApisJsonRenderer createRenderer() {
         return new ApisJsonRenderer(collectionId, collection(), type == null ? null : type.value, kind, created, modified, maintainers.stream()
                 .map(maintainer -> new CatalogEntry.Contact(maintainer.getName(), maintainer.getEmail(), maintainer.getUrl()))
                 .toList());
+    }
+
+    @Override
+    protected CatalogRenderer negotiate(Exchange exc, CatalogRenderer renderer) {
+        if (htmlRenderer == null || asksForJson(exc))
+            return renderer;
+        return acceptsHtml(exc) ? htmlRenderer : renderer;
+    }
+
+    // A browser always prefers HTML, so without this the HTML page could not link to the JSON.
+    private boolean asksForJson(Exchange exc) {
+        try {
+            final var format = getParams(router.getConfiguration().getUriFactory(), exc).get(FORMAT_PARAMETER);
+            return format != null && format.contains(JSON_FORMAT);
+        } catch (URISyntaxException | IOException e) {
+            log.debug("Ignoring the query of the malformed request URI '{}'.", exc.getRequest().getUri());
+            return false;
+        }
+    }
+
+    /**
+     * Whether <code>text/html</code> is among the media types the client prefers most. A crawler
+     * that accepts anything therefore still gets the JSON, and so does a malformed header.
+     */
+    private static boolean acceptsHtml(Exchange exc) {
+        final var accept = exc.getRequest().getHeader().getAccept();
+        if (accept == null)
+            return false;
+        try {
+            final var types = MimeType.sortMimeTypeByQualityFactorDescending(accept);
+            if (types.isEmpty())
+                return false;
+            final var preferred = types.getFirst().getQualityValue();
+            if (preferred <= 0.0)
+                return false;
+            return types.stream()
+                    .filter(type -> type.getQualityValue() == preferred)
+                    .anyMatch(MediaType.TEXT_HTML::equalsTypeAndSubtype);
+        } catch (InvalidMediaTypeException e) {
+            log.debug("Ignoring malformed Accept header '{}'.", accept);
+            return false;
+        }
+    }
+
+    @Override
+    protected void addHeaders(Response.ResponseBuilder response, Catalog catalog, CatalogRenderer negotiated) {
+        if (htmlRenderer == null)
+            return;
+        // The answer is HTML or JSON depending on Accept, so caches must key on it.
+        response.header(VARY, ACCEPT);
+        if (negotiated == htmlRenderer)
+            response.header(Header.CONTENT_SECURITY_POLICY, ApisJsonHtmlRenderer.CONTENT_SECURITY_POLICY);
     }
 
     public String getCollectionId() {
@@ -188,6 +267,22 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     @MCChildElement(order = 1)
     public void setMaintainers(List<ProxyContact> maintainers) {
         this.maintainers = List.copyOf(maintainers);
+    }
+
+    public boolean isHtml() {
+        return html;
+    }
+
+    /**
+     * @description Answers a browser with an HTML overview of the APIs.json document instead of the
+     * document itself. Only clients that prefer <code>text/html</code> get it, every other client
+     * still gets the JSON, and the page links to it.
+     * @default false
+     * @example true
+     */
+    @MCAttribute
+    public void setHtml(boolean html) {
+        this.html = html;
     }
 
     @Override

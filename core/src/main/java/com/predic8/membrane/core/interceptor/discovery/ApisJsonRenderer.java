@@ -78,6 +78,10 @@ public class ApisJsonRenderer implements CatalogRenderer {
 
     @Override
     public byte[] render(Catalog catalog) throws JsonProcessingException {
+        return om.writeValueAsBytes(toJson(catalog));
+    }
+
+    ObjectNode toJson(Catalog catalog) {
         final var collection = om.createObjectNode();
         collection.put("aid", catalog.domain() + ":" + collectionId);
         collection.put("name", this.collection.name());
@@ -99,7 +103,7 @@ public class ApisJsonRenderer implements CatalogRenderer {
             tags.forEach(collection.putArray("tags")::add);
         final var apis = collection.putArray("apis");
         listed.forEach(entry -> apis.add(renderApi(entry)));
-        return om.writeValueAsBytes(collection);
+        return collection;
     }
 
     private ObjectNode renderApi(CatalogEntry entry) {

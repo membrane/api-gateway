@@ -105,6 +105,45 @@ class ApisJsonInterceptorTest {
     }
 
     @Test
+    void withHtmlABrowserGetsTheOverview() throws Exception {
+        final var exc = browserRequest();
+        htmlInterceptor().handleRequest(exc);
+
+        assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+        assertEquals(ACCEPT, header(exc, VARY));
+        assertEquals(ApisJsonHtmlRenderer.CONTENT_SECURITY_POLICY, header(exc, CONTENT_SECURITY_POLICY));
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("<h1>Gateway APIs</h1>"));
+    }
+
+    @Test
+    void withHtmlEveryOtherClientStillGetsTheJson() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "*/*");
+        htmlInterceptor().handleRequest(exc);
+
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+        assertEquals(ACCEPT, header(exc, VARY));
+        assertNull(header(exc, CONTENT_SECURITY_POLICY));
+    }
+
+    @Test
+    void withHtmlABrowserGetsTheJsonWhenItAsksForIt() throws Exception {
+        final var exc = browserRequest();
+        exc.getRequest().setUri("/apis.json?format=json");
+        htmlInterceptor().handleRequest(exc);
+
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+        assertEquals("Gateway APIs", body(exc).path("name").asText());
+    }
+
+    private ApisJsonInterceptor htmlInterceptor() {
+        final var interceptor = new ApisJsonInterceptor();
+        interceptor.setCollectionName("Gateway APIs");
+        interceptor.setHtml(true);
+        return initialized(interceptor, router);
+    }
+
+    @Test
     void typeKindDatesAndContactLoadFromYamlIntoTheDocument(@TempDir Path dir) throws Exception {
         final var file = dir.resolve("apis.yaml");
         Files.writeString(file, """
