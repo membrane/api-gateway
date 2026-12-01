@@ -146,6 +146,24 @@ class ApisJsonInterceptorTest {
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
     }
 
+    @Test
+    void withHtmlAQualityValueOutOfRangeGetsTheJson() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=1.5, application/json");
+        htmlInterceptor().handleRequest(exc);
+
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+    }
+
+    @Test
+    void withHtmlAValidUppercaseQualityValueStillCounts() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=0.9, application/json;q=0.5");
+        htmlInterceptor().handleRequest(exc);
+
+        assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+    }
+
     private ApisJsonInterceptor htmlInterceptor() {
         final var interceptor = new ApisJsonInterceptor();
         interceptor.setCollectionName("Gateway APIs");

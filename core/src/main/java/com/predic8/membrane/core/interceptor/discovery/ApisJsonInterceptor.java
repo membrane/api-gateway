@@ -156,7 +156,8 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
             return false;
         try {
             final var types = MimeType.sortMimeTypeByQualityFactorDescending(accept);
-            if (types.isEmpty())
+            // Spring checks the range of a lowercase q only, so an uppercase Q can be NaN, infinite or above 1.
+            if (types.isEmpty() || !types.stream().allMatch(type -> type.getQualityValue() >= 0.0 && type.getQualityValue() <= 1.0))
                 return false;
             final var preferred = types.getFirst().getQualityValue();
             if (preferred <= 0.0)
