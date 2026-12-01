@@ -30,6 +30,7 @@ import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.HttpClientFactory;
 import com.predic8.membrane.core.transport.http.HttpTransport;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http.client.SystemProxy;
 import com.predic8.membrane.core.transport.http.streampump.Statistics;
 import com.predic8.membrane.core.util.DNSCache;
 import com.predic8.membrane.core.util.TimerManager;
@@ -75,6 +76,7 @@ public class DefaultMainComponents implements MainComponents {
     }
 
     public void init() {
+        initSystemProxy();
         httpClient = httpClientFactory.createClient(getHttpClientConfig());
         resolverMap = new ResolverMap(httpClient, kubernetesClientFactory);
         resolverMap.addRuleResolver(router);
@@ -97,6 +99,21 @@ public class DefaultMainComponents implements MainComponents {
         }
         transport.init(router);
 
+    }
+
+    private void initSystemProxy() {
+        if (!router.getConfiguration().isUseSystemProxy()) {
+            if (SystemProxy.isSetInEnvironment())
+                log.info("An outbound proxy is set in the environment variables, but it is not used. "
+                        + "Set useSystemProxy: true on configuration to route outgoing requests through it.");
+            return;
+        }
+        final var systemProxy = SystemProxy.fromEnvironment();
+        if (systemProxy == null)
+            log.info("useSystemProxy is set, but no outbound proxy is set in the environment variables.");
+        else
+            log.info("Using the outbound proxy from the environment variables: {}", systemProxy);
+        httpClientFactory.setSystemProxy(systemProxy);
     }
 
     public void setRules(Collection<Proxy> proxies) {

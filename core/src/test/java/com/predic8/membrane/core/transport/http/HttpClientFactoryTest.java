@@ -16,6 +16,7 @@ package com.predic8.membrane.core.transport.http;
 
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.transport.http.client.RetryHandler;
+import com.predic8.membrane.core.transport.http.client.SystemProxy;
 import com.predic8.membrane.core.util.TimerManager;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
@@ -25,6 +26,7 @@ import java.lang.ref.WeakReference;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -47,6 +49,18 @@ class HttpClientFactoryTest {
     @Test
     void different() {
         assertNotSame(f.createClient(getConfig(1)), f.createClient(getConfig(2)));
+    }
+
+    @Test
+    void systemProxyReachesClientsCreatedAfterwards() {
+        final var cachedBefore = f.createClient(null);
+        final var systemProxy = SystemProxy.fromEnvironment(Map.of("https_proxy", "https://proxy.example.com:3128"));
+        f.setSystemProxy(systemProxy);
+
+        final var client = f.createClient(null);
+        assertNotSame(cachedBefore, client);
+        assertSame(client, f.createClient(null));
+        assertNotNull(client.getConnectionFactory().getProxySSLContext(systemProxy.getProxies().getFirst()));
     }
 
     @Test
