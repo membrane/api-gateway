@@ -20,11 +20,15 @@ import com.predic8.membrane.core.interceptor.acl.targets.Ipv6Target;
 import com.predic8.membrane.core.interceptor.acl.targets.Target;
 import com.predic8.membrane.core.util.ConfigurationException;
 
+import java.net.Inet4Address;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import static com.predic8.membrane.core.util.NetworkUtil.isIpLiteral;
+import static com.predic8.membrane.core.util.NetworkUtil.isIpv4Literal;
+import static com.predic8.membrane.core.util.NetworkUtil.parseIpLiteral;
 import static com.predic8.membrane.core.util.NetworkUtil.removeBracketsIfPresent;
 import static java.util.Locale.ROOT;
 
@@ -36,13 +40,13 @@ import static java.util.Locale.ROOT;
  */
 public final class NoProxyList {
 
-    private static final Pattern IPV4_LITERAL = Pattern.compile("\\d{1,3}(\\.\\d{1,3}){3}");
     private static final Pattern PORT = Pattern.compile("\\d{1,5}");
     private static final int ANY_PORT = -1;
 
     private final boolean matchAll;
     private final List<Domain> domains;
     private final List<IpRange> ipRanges;
+    private final List<IpRange> ipv4MappedRanges;
 
     private record Domain(String name, int port) {
         boolean matches(String host, int targetPort) {
@@ -58,29 +62,31 @@ public final class NoProxyList {
 
     private record HostAndPort(String host, int port) {}
 
-    private NoProxyList(boolean matchAll, List<Domain> domains, List<IpRange> ipRanges) {
+    private NoProxyList(boolean matchAll, List<Domain> domains, List<IpRange> ipRanges, List<IpRange> ipv4MappedRanges) {
         this.matchAll = matchAll;
         this.domains = List.copyOf(domains);
         this.ipRanges = List.copyOf(ipRanges);
+        this.ipv4MappedRanges = List.copyOf(ipv4MappedRanges);
     }
 
     /**
-     * @param list comma separated entries, e.g. <code>localhost, .example.com, 10.0.0.0/8</code>
+     * @param entries e.g. <code>localhost</code>, <code>.example.com</code>, <code>10.0.0.0/8</code>
      * @throws ConfigurationException if an entry is neither a domain nor an IP address or range
      */
-    public static NoProxyList parse(String list) {
-        return parse(list, "noProxy");
+    public static NoProxyList parse(List<String> entries) {
+        return parse(entries, "noProxy");
     }
 
     /**
      * @param setting where the list comes from, named in the error message
      */
-    public static NoProxyList parse(String list, String setting) {
+    public static NoProxyList parse(List<String> entries, String setting) {
         var matchAll = false;
         final var domains = new ArrayList<Domain>();
         final var ipRanges = new ArrayList<IpRange>();
+        final var ipv4MappedRanges = new ArrayList<IpRange>();
 
-        for (var entry : list.split(",")) {
+        for (var entry : entries) {
             entry = entry.trim().toLowerCase(ROOT);
             if (entry.isEmpty())
                 continue;
@@ -91,14 +97,20 @@ public final class NoProxyList {
             final var hostAndPort = splitPort(entry, setting);
             final var host = hostAndPort.host();
             // The trailing dot of a host name is dropped, but never the one after a CIDR prefix such as 10.0.0.0/8.
-            final var ipRange = parseIpRange(host.contains("/") ? host : normalize(host), setting);
+            final var normalized = host.contains("/") ? host : normalize(host);
+            final var ipv4MappedRange = parseIpv4MappedRange(normalized, setting);
+            if (ipv4MappedRange.isPresent()) {
+                ipv4MappedRanges.add(new IpRange(ipv4MappedRange.get(), hostAndPort.port()));
+                continue;
+            }
+            final var ipRange = parseIpRange(normalized, setting);
             if (ipRange.isPresent()) {
                 ipRanges.add(new IpRange(ipRange.get(), hostAndPort.port()));
                 continue;
             }
             domains.add(new Domain(toDomain(host, setting), hostAndPort.port()));
         }
-        return new NoProxyList(matchAll, domains, ipRanges);
+        return new NoProxyList(matchAll, domains, ipRanges, ipv4MappedRanges);
     }
 
     public boolean matches(String host, int port) {
@@ -140,35 +152,58 @@ public final class NoProxyList {
     }
 
     private static Optional<Target> parseIpRange(String entry, String setting) {
-        if (IPV4_LITERAL.matcher(entry.split("/")[0]).matches())
+        if (isIpv4Literal(entry.split("/")[0]))
             return Optional.of(Ipv4Target.tryCreate(entry).orElseThrow(() -> invalidEntry(entry, setting)));
-        // Ipv6Target would resolve anything that is not an IPv6 literal via DNS, so only hand it entries with a colon.
-        if (entry.contains(":"))
+        if (entry.contains(":")) {
+            // Ipv6Target would resolve anything that is not an IPv6 literal via DNS, e.g. "host:8080".
+            if (parseIpLiteral(entry.split("/")[0]).isEmpty())
+                throw invalidEntry(entry, setting);
             return Optional.of(Ipv6Target.tryCreate(entry).orElseThrow(() -> invalidEntry(entry, setting)));
+        }
         return Optional.empty();
+    }
+
+    /**
+     * Java resolves an IPv4-mapped IPv6 literal like <code>::ffff:10.0.0.1</code> to an <code>Inet4Address</code>,
+     * which <code>Ipv6Target</code> rejects. Such an entry becomes an IPv4 range on the embedded address instead.
+     */
+    private static Optional<Target> parseIpv4MappedRange(String entry, String setting) {
+        if (!entry.contains(":"))
+            return Optional.empty();
+        final var parts = entry.split("/", 2);
+        if (!(parseIpLiteral(parts[0]).orElse(null) instanceof Inet4Address ipv4))
+            return Optional.empty();
+        if (parts.length == 2 && !parts[1].matches("\\d{1,3}"))
+            throw invalidEntry(entry, setting);
+        final var cidr = parts.length == 2 ? Integer.parseInt(parts[1]) : 128;
+        // A shorter prefix also covers addresses outside ::ffff:0:0/96, which an IPv4 range cannot express.
+        if (cidr < 96 || cidr > 128)
+            throw invalidEntry(entry, setting);
+        return Optional.of(Ipv4Target.tryCreate("%s/%d".formatted(ipv4.getHostAddress(), cidr - 96))
+                .orElseThrow(() -> invalidEntry(entry, setting)));
     }
 
     private static String toDomain(String entry, String setting) {
         // "*.example.com" is the http.nonProxyHosts spelling, ".example.com" the NO_PROXY one. Both mean the same here.
         var domain = entry.startsWith("*.") ? entry.substring(2) : entry;
         domain = normalize(domain.startsWith(".") ? domain.substring(1) : domain);
-        if (domain.isEmpty() || domain.contains("*") || domain.contains("/"))
+        // A comma or a space means several hosts were put into one entry, e.g. "localhost, .example.com".
+        if (domain.isEmpty() || domain.contains("*") || domain.contains("/") || domain.contains(",") || domain.contains(" "))
             throw invalidEntry(entry, setting);
         return domain;
     }
 
     private boolean matchesIpRange(String host, int port) {
-        final IpAddress address;
-        try {
-            address = IpAddress.parse(host);
-        } catch (IllegalArgumentException e) {
+        if (ipRanges.isEmpty() && ipv4MappedRanges.isEmpty())
             return false;
-        }
-        return ipRanges.stream().anyMatch(range -> range.matches(address, port));
-    }
-
-    private static boolean isIpLiteral(String host) {
-        return host.contains(":") || IPV4_LITERAL.matcher(host).matches();
+        final var literal = parseIpLiteral(host);
+        if (literal.isEmpty())
+            return false;
+        final var address = IpAddress.of(literal.get());
+        if (ipRanges.stream().anyMatch(range -> range.matches(address, port)))
+            return true;
+        // A mapped host parses to an IPv4 address as well, so only its colon tells it apart from a plain IPv4 host.
+        return host.contains(":") && ipv4MappedRanges.stream().anyMatch(range -> range.matches(address, port));
     }
 
     private static String normalize(String host) {

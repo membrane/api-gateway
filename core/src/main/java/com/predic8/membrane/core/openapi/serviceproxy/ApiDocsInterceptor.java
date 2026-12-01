@@ -26,17 +26,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
-import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIPublisher.PATH;
-import static java.lang.String.valueOf;
 
 /**
  * @description Publishes an overview of all OpenAPI-enabled proxies and serves Swagger UI under /api-docs/ui/*.
+ * @topic 5. OpenAPI
  * @yaml
  * <pre><code>
  *  apiDocs: {}

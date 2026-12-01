@@ -64,6 +64,9 @@ public abstract class AbstractProxy implements Proxy {
         return interceptors;
     }
 
+    /**
+     * @description Plugins that process each request in the given order, and each response in reverse order.
+     */
     @MCChildElement(allowForeign = true, order = 100)
     public void setFlow(List<Interceptor> flow) {
         this.interceptors = flow;

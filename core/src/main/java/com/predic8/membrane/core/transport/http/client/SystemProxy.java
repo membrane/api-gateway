@@ -188,7 +188,7 @@ public final class SystemProxy {
         final var noProxy = getenv(env, "no_proxy");
         if (noProxy == null)
             return new SystemProxy("environment variables", httpProxy, httpsProxy, target -> false);
-        final var noProxyList = NoProxyList.parse(noProxy, "the environment variable no_proxy");
+        final var noProxyList = NoProxyList.parse(List.of(noProxy.split(",")), "the environment variable no_proxy");
         return new SystemProxy("environment variables", httpProxy, httpsProxy,
                 target -> noProxyList.matches(target.host(), target.port()));
     }

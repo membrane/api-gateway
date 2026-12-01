@@ -23,6 +23,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
  * @description Puts the current API proxy's name into the logging <code>ThreadContext</code> under
  * the key <code>api</code> for the duration of the exchange, so it can be included in log output
  * (e.g. via a pattern layout); the entry is removed once the exchange finishes or aborts.
+ * @topic 4. Monitoring, Logging and Statistics
  */
 @MCElement(name="logContext")
 public class LoggingContextInterceptor extends AbstractInterceptor{

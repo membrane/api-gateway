@@ -14,6 +14,7 @@
 package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.core.http.DecodingException;
+import com.predic8.membrane.core.http.EmptyBody;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import org.brotli.dec.BrotliInputStream;
@@ -39,6 +40,8 @@ public class MessageUtil {
 	 */
 	public static InputStream getContentAsStream(Message msg) {
 		try {
+			if (isBodyless(msg))
+				return msg.getBodyAsStream();
 			if (msg.isGzip()) {
 				return associateDecodingFailures(new GZIPInputStream(msg.getBodyAsStream()), msg);
 			}
@@ -62,6 +65,8 @@ public class MessageUtil {
 	 */
 	public static byte[] getContent(Message msg) {
 		try {
+			if (isBodyless(msg))
+				return msg.getBody().getContent();
 			if (msg.isGzip()) {
 				try (var is = msg.getBodyAsStream();
 					 var decoded = new GZIPInputStream(is)) {
@@ -86,15 +91,23 @@ public class MessageUtil {
 	}
 
 	/**
+	 * A message without content, e.g. a 304 or a HEAD response, may still carry Content-Encoding as
+	 * metadata (RFC 9110 8.4, 15.4.5). Empty content that was announced as encoded is still decoded and rejected.
+	 */
+	private static boolean isBodyless(Message msg) {
+		return msg.getBody() instanceof EmptyBody;
+	}
+
+	/**
 	 * Associates a read failure with the message it happened on, naming the Content-Encoding when the
 	 * message carries one. A body the sender did not label is not a decoding problem, so it keeps the
 	 * plain wrapping: {@link #getContentAsStream} reads an unencoded body through the same try block.
 	 */
 	private static ReadingBodyException decodingFailure(Message message, IOException e) {
-		final String contentEncoding = message.getHeader().getContentEncoding();
-		if (contentEncoding == null)
+		final var codings = message.getHeader().getContentCodings();
+		if (codings.isEmpty())
 			return new ReadingBodyException(e, message);
-		return new ReadingBodyException(new DecodingException(contentEncoding, e), message);
+		return new ReadingBodyException(new DecodingException(String.join(", ", codings), e), message);
 	}
 
 	/**
@@ -116,7 +129,7 @@ public class MessageUtil {
 	 * The cost is that a {@code catch (IOException)} around a read of this stream does not fire.
 	 * Callers that handle a decoding failure themselves have to catch {@link ReadingBodyException}
 	 * too, and describe it with
-	 * {@link com.predic8.membrane.core.exceptions.ProblemDetails#bodyFailure} rather than deciding a
+	 * {@link com.predic8.membrane.core.exceptions.BodyFailureProblems#bodyFailure} rather than deciding a
 	 * status of their own; everything else lets it travel to the flow controller, which does the same.
 	 */
 	private static InputStream associateDecodingFailures(InputStream decoded, Message message) {

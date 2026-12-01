@@ -37,6 +37,7 @@ import static java.util.concurrent.Executors.newCachedThreadPool;
 
 /**
  * @description Clones incoming requests and sends them asynchronously to one or more shadow targets (main exchange continues unchanged).
+ * @topic 1. Proxies and Flow
  * @yaml
  * <pre><code>
  *  shadowing:

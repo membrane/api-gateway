@@ -18,16 +18,23 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.net.UnknownHostException;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import static java.lang.Integer.parseInt;
+import static java.lang.Long.parseLong;
 import static java.net.InetAddress.getByAddress;
 
 public class NetworkUtil {
 
     private static final Pattern BRACKETED_HOST_PORT_SUFFIX = Pattern.compile(":\\d*");
+    // InetAddress ignores any number of leading zeros in each part, e.g. "0127.0.0.0001".
+    private static final Pattern IPV4_LITERAL = Pattern.compile("0*\\d{1,3}(\\.0*\\d{1,3}){3}");
+    // InetAddress also parses "a.b.c" (16-bit last part), "a.b" (24-bit last part) and "a" (32-bit) as IPv4.
+    private static final Pattern IPV4_SHORT_LITERAL = Pattern.compile("0*\\d{1,3}(\\.0*\\d{1,3})?\\.0*\\d{1,8}|0*\\d{1,10}");
 
     public static Pair<byte[], Integer> readUpTo1KbOfDataFrom(Socket sourceSocket, byte[] buffer) throws IOException {
         int available = sourceSocket.getInputStream().available();
@@ -81,6 +88,54 @@ public class NetworkUtil {
         if (!suffix.isEmpty() && !BRACKETED_HOST_PORT_SUFFIX.matcher(suffix).matches())
             return null;
         return hostHeader.substring(0, closingBracket + 1);
+    }
+
+    /**
+     * Tells a dotted-quad IPv4 literal from a host name by its shape only, so octets above 255 still count.
+     */
+    public static boolean isIpv4Literal(String host) {
+        return IPV4_LITERAL.matcher(host).matches();
+    }
+
+    /**
+     * Tells an IP literal from a host name without a DNS lookup. Any value containing a colon counts as an IPv6
+     * literal, since host names cannot contain one. IPv4 includes the one-, two- and three-part forms Java accepts, like "10" or "10.1".
+     */
+    public static boolean isIpLiteral(String host) {
+        return host.contains(":") || isIpv4Literal(host) || IPV4_SHORT_LITERAL.matcher(host).matches();
+    }
+
+    /**
+     * Parses an IP literal as {@link #isIpLiteral} recognizes it. Unlike <code>InetAddress.getByName</code>,
+     * it never falls back to a DNS lookup, so a host name or an invalid literal gives an empty result.
+     */
+    public static Optional<InetAddress> parseIpLiteral(String host) {
+        final var unbracketed = removeBracketsIfPresent(host);
+        // In brackets, Java parses an IPv6 literal only.
+        if (unbracketed.contains(":"))
+            return getByLiteral("[" + unbracketed + "]");
+        // Java resolves an IPv4-shaped value with a part out of range, like "999.0.0.1", via DNS.
+        if (isIpLiteral(host) && ipv4PartsInRange(host))
+            return getByLiteral(host);
+        return Optional.empty();
+    }
+
+    private static boolean ipv4PartsInRange(String host) {
+        final var parts = host.split("\\.");
+        for (var i = 0; i < parts.length; i++) {
+            final var max = i < parts.length - 1 ? 0xFF : (1L << 8 * (5 - parts.length)) - 1;
+            if (parseLong(parts[i]) > max)
+                return false;
+        }
+        return true;
+    }
+
+    private static Optional<InetAddress> getByLiteral(String literal) {
+        try {
+            return Optional.of(InetAddress.getByName(literal));
+        } catch (UnknownHostException e) {
+            return Optional.empty();
+        }
     }
 
 

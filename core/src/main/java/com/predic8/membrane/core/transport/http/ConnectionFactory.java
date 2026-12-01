@@ -194,13 +194,6 @@ public class ConnectionFactory {
         return proxy != null ? proxySSLContexts.get(proxy) : null;
     }
 
-    /**
-     * @return every proxy this factory may route a connection through
-     */
-    public List<ProxyConfiguration> getProxies() {
-        return proxies;
-    }
-
     public Http2ClientPool getHttp2ClientPool() {
         return http2ClientPool;
     }

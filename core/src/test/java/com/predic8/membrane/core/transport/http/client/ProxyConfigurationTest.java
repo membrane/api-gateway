@@ -18,6 +18,8 @@ import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class ProxyConfigurationTest {
@@ -68,7 +70,7 @@ class ProxyConfigurationTest {
 
     @Test
     void hostsInNoProxyAreBypassed() {
-        proxy.setNoProxy("localhost, .internal.example.com");
+        proxy.setNoProxy(List.of("localhost", ".internal.example.com"));
 
         assertTrue(proxy.isBypassed("localhost", 80));
         assertTrue(proxy.isBypassed("orders.internal.example.com", 80));
@@ -77,7 +79,7 @@ class ProxyConfigurationTest {
 
     @Test
     void noProxyEntryWithPortBypassesOnlyThatPort() {
-        proxy.setNoProxy("internal.example.com:8080");
+        proxy.setNoProxy(List.of("internal.example.com:8080"));
 
         assertTrue(proxy.isBypassed("internal.example.com", 8080));
         assertFalse(proxy.isBypassed("internal.example.com", 443));
@@ -85,15 +87,15 @@ class ProxyConfigurationTest {
 
     @Test
     void invalidNoProxyIsRejected() {
-        assertThrows(ConfigurationException.class, () -> proxy.setNoProxy("10.0.0.0/33"));
+        assertThrows(ConfigurationException.class, () -> proxy.setNoProxy(List.of("10.0.0.0/33")));
     }
 
     @Test
     void invalidNoProxyKeepsPreviousValue() {
-        proxy.setNoProxy("localhost");
-        assertThrows(ConfigurationException.class, () -> proxy.setNoProxy("10.0.0.0/33"));
+        proxy.setNoProxy(List.of("localhost"));
+        assertThrows(ConfigurationException.class, () -> proxy.setNoProxy(List.of("10.0.0.0/33")));
 
-        assertEquals("localhost", proxy.getNoProxy());
+        assertEquals(List.of("localhost"), proxy.getNoProxy());
         assertTrue(proxy.isBypassed("localhost", 80));
     }
 }

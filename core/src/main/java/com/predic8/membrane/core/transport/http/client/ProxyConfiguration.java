@@ -20,6 +20,7 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.util.ConfigurationException;
 
+import java.util.List;
 import java.util.Objects;
 
 import static com.predic8.membrane.core.transport.http.client.NoProxyList.parse;
@@ -29,8 +30,7 @@ import static com.predic8.membrane.core.util.security.BasicAuthenticationUtil.cr
  * @description <p>Configuration for an outbound HTTP proxy used by the HTTP client.
  *              </p>
  *              <p>Defines the proxy endpoint, optional authentication, and TLS settings.
- *              When configured, all outgoing requests are routed through the proxy, except
- *              those to the hosts listed in <code>noProxy</code>.
+ *              When configured, all outgoing requests are routed through the proxy.
  *              </p>
  *              <p>
  *              This element is typically used as a child of <code>httpClientConfig</code>. To use the proxy
@@ -47,7 +47,10 @@ import static com.predic8.membrane.core.util.security.BasicAuthenticationUtil.cr
  *       authentication: true
  *       username: alice
  *       password: secret
- *       noProxy: localhost, .internal.example.com, 10.0.0.0/8
+ *       noProxy:
+ *         - localhost
+ *         - .internal.example.com
+ *         - 10.0.0.0/8
  * </code></pre>
  */
 @MCElement(name="proxy", component =false, id="proxy-configuration")
@@ -65,7 +68,7 @@ public class ProxyConfiguration {
 
 	private SSLParser sslParser;
 
-	private String noProxy;
+	private List<String> noProxy;
 
 	private NoProxyList noProxyList;
 
@@ -153,6 +156,15 @@ public class ProxyConfiguration {
 	/**
 	 * @description Whether to send a Basic Authentication header with proxy requests.
 	 *              If set to true, &lt;username&gt; and &lt;password&gt; must be provided.
+	 *              For a plain HTTP target, the credentials are sent in the <code>Proxy-Authorization</code>
+	 *              header of the request and replace a <code>Proxy-Authorization</code> header sent by the client.
+	 *              For an HTTPS target, they are sent only with the <code>CONNECT</code> request that opens the tunnel,
+	 *              and the request inside the tunnel carries the client's original header, if any.
+	 *              After a plain HTTP attempt through the proxy, the client's original header is restored,
+	 *              so a retry through an HTTPS tunnel or without the proxy does not carry the credentials,
+	 *              and after the call the request holds the client's original header.
+	 *              Whether a plain HTTP proxy removes the <code>Proxy-Authorization</code> header before
+	 *              forwarding the request is up to the proxy.
 	 * @default false
 	 */
 	@MCAttribute
@@ -173,12 +185,12 @@ public class ProxyConfiguration {
 		this.sslParser = sslParser;
 	}
 
-	public String getNoProxy() {
+	public List<String> getNoProxy() {
 		return noProxy;
 	}
 
 	/**
-	 * @description Comma-separated list of hosts that are connected to directly instead of through the proxy,
+	 * @description Hosts that are connected to directly instead of through the proxy,
 	 *              with the semantics of the <code>NO_PROXY</code> environment variable. A host name such as
 	 *              <code>example.com</code>, <code>.example.com</code> or <code>*.example.com</code> matches
 	 *              the domain and all of its subdomains. An IPv4 or IPv6 address, optionally with a CIDR prefix,
@@ -186,12 +198,12 @@ public class ProxyConfiguration {
 	 *              <code>*</code> bypasses the proxy for every host. An entry followed by a port, such as
 	 *              <code>internal.example.com:8080</code> or <code>[::1]:8080</code>, applies to that port only.
 	 * @default (not set)
-	 * @example localhost, .internal.example.com, 10.0.0.0/8
+	 * @example [localhost, .internal.example.com, 10.0.0.0/8]
 	 */
-	@MCAttribute
-	public void setNoProxy(String noProxy) {
+	@MCChildElement(allowForeign = true, order = 1)
+	public void setNoProxy(List<String> noProxy) {
 		final var parsed = noProxy != null ? parse(noProxy) : null;
-		this.noProxy = noProxy;
+		this.noProxy = noProxy != null ? List.copyOf(noProxy) : null;
 		this.noProxyList = parsed;
 	}
 
