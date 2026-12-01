@@ -234,8 +234,6 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         } catch (Exception e) {
             log.error("", e);
         } finally {
-            endpointListener.setOpenStatus(rawSourceSocket);
-
             if (boundConnection != null)
                 try {
                     boundConnection.close();
@@ -243,7 +241,12 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
                     log.debug("Closing bound connection.", e);
                 }
 
-            closeConnections();
+            try {
+                closeConnections();
+            } finally {
+                // after the close, so a connection that drains its input still counts toward the limit per client
+                endpointListener.setOpenStatus(rawSourceSocket);
+            }
 
             // the target connection is orphaned when an exception skipped determineConnectionContinuation()
             exchange.closeTargetConnection();
@@ -396,7 +399,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * drain to end.
      * <p>
      * Stops at the end of the input, after {@link #DRAIN_TIME_LIMIT_MILLIS} or after {@link #DRAIN_BYTE_LIMIT}
-     * bytes. The connection counts as idle meanwhile, so a reload or shutdown closes it instead of waiting.
+     * bytes. Over TLS, a read returns only once a whole TLS record has arrived, so the time limit bounds each read
+     * from the socket, not the whole drain, as when the request is read. The connection counts as idle meanwhile, so
+     * a reload or shutdown closes it instead of waiting.
      */
     private void halfCloseAndDrainInput() {
         try {
