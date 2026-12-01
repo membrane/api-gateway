@@ -410,6 +410,25 @@ public class HttpKeepAliveTest {
 	}
 
 	/**
+	 * RFC 9110 9.3.2: a response to HEAD has no content, also when the request is rejected while it is read.
+	 */
+	@ParameterizedTest
+	@MethodSource("rejectedHeadRequests")
+	void rejectedHeadRequestIsAnsweredWithoutBody(String request) throws Exception {
+		final var response = sendRaw(request);
+		assertTrue(response.startsWith("HTTP/1.1 4") || response.startsWith("HTTP/1.1 5"), response);
+		assertTrue(response.endsWith("\r\n\r\n"), response);
+	}
+
+	static List<String> rejectedHeadRequests() {
+		return List.of(
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH - 7),
+				"HEAD /foo HTTP/2.0\r\nHost: localhost:2003\r\n\r\n",
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n");
+	}
+
+	/**
 	 * Sends the bytes without closing the output, so a server that waits for more input times out the read.
 	 */
 	private static String sendRaw(String request) throws IOException {

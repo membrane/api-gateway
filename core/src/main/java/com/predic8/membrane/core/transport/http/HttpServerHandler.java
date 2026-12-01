@@ -457,7 +457,11 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
                     .detail(detail)
                     .build();
             response.getHeader().setConnection(Header.CLOSE);
-            response.write(srcOut, false);
+            // srcReq, not headRequest: the method is known once the request line was parsed, before the request failed
+            if (srcReq != null && srcReq.isHEADRequest())
+                response.writeWithoutBody(srcOut);
+            else
+                response.write(srcOut, false);
             srcOut.flush();
         } catch (Exception e) {
             log.debug("Could not send {} response ({}).", status, subSee, e);
