@@ -1,6 +1,13 @@
-# yaml-language-server: $schema=https://www.membrane-api.io/v7.7.1.json
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.9.0.json
 #
 # Tutorial: APIs.json
+#
+# Developers, API portals and crawlers need to find out which APIs a gateway
+# offers and where their documentation lives. APIs.json is a machine readable
+# index for exactly that. Membrane builds it from the running configuration, so
+# the index never goes stale, and tags decide which APIs it makes public.
+#
+# Specification: https://apisjson.org/format/apisjson_0.24.txt
 #
 # 1.) Start Membrane:
 #     ./membrane.sh -c 10-APIs-JSON.yaml
@@ -9,13 +16,28 @@
 #     curl localhost:2000/.well-known/apis.json
 #
 #     The Admin API is missing: only APIs tagged public are listed.
-#
-# 3.) Open the documentation link of the Products API in the browser:
-#     http://localhost:2000/api-docs/ui/products-api-v1-0
-#
-# 4.) Call the listed APIs:
-#     curl localhost:2000/shop/v2/products
-#     curl localhost:2000/greeting
+
+api:
+  port: 2000
+  path:
+    uri: /.well-known/apis.json
+  flow:
+    - beautifier: {} # Make JSON pretty for humans
+    - apisJson:
+        collectionId: shop
+        name: Example Shop
+        description: Public APIs of the example shop
+        type: collection
+        tags:
+          # Untagged APIs are left out as well.
+          - include: public
+        maintainers:
+          - name: API Team
+            email: api-team@example.com
+
+---
+
+# The following APIs are there to populate the list of APIs.
 
 api:
   port: 2000
@@ -58,22 +80,3 @@ api:
   flow:
     - return:
         status: 200
-
----
-
-api:
-  port: 2000
-  path:
-    uri: /.well-known/apis.json
-  flow:
-    - apisJson:
-        collectionId: shop
-        name: Example Shop
-        description: Public APIs of the example shop
-        type: collection
-        tags:
-          # Untagged APIs are left out as well.
-          - include: public
-        maintainers:
-          - name: API Team
-            email: api-team@example.com

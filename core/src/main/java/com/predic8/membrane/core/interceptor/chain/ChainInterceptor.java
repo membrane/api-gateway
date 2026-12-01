@@ -25,6 +25,7 @@ import java.util.*;
 
 /**
  * @description A Chain groups multiple interceptors into reusable components, reducing redundancy in API configurations.
+ * @topic 1. Proxies and Flow
  *  @yaml <pre><code>
  *  components:
  *    my-chain:

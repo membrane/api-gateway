@@ -25,6 +25,11 @@ If your APIs use XML as input or output, this tutorial provides useful configura
 Learn how to use Membrane in more advanced scenarios. Topics include path rewriting, scripting, conditions and more.
 
 
+## [Scripting](scripting)
+
+Extend Membrane with Groovy scripts, e.g. to sign messages with an HMAC and verify the signature.
+
+
 ## [Routing](routing)
 
 Route API traffic with Membrane, e.g. as an outgoing API gateway that controls which headers
@@ -43,6 +48,12 @@ Use Membrane as a classic HTTP forward proxy that forwards to whatever host the 
 own request names, including tunneling HTTPS traffic to a TLS-protected backend.
 
 
+## [Orchestration](orchestration)
+
+Combine several API calls in one flow: loop over JSON arrays, call other APIs, authenticate
+against a login API, and call APIs periodically with a scheduler.
+
+
 ## [Logging](logging)
 
 Configure Membrane's log output, e.g. as JSON for log aggregators, and write access logs.
@@ -51,6 +62,12 @@ Configure Membrane's log output, e.g. as JSON for log aggregators, and write acc
 ## [Operation](operation)
 
 Run and observe Membrane in production. 
+
+
+## [Docker](docker)
+
+Run Membrane in Docker with your own configuration: mount it into the official image, start it
+with Docker Compose, build your own image, and configure it with environment variables.
 
 
 ## [Server-Sent Events](sse)
@@ -95,13 +112,19 @@ origins, methods and headers.
 
 ## [JWT](jwt)
 
-Issue signed JSON Web Tokens and protect an API by validating them. Covers Bearer tokens and signature/expiry/audience checks.
+Issue signed JSON Web Tokens and protect an API by validating them. Covers Bearer tokens, signature/expiry/audience checks, and enforcing scopes from an OpenAPI document.
 
 
 ## [API Keys](api-keys)
 
 Secure an API with API keys. Covers simple key validation, scope-based access control, deriving
 key requirements from an OpenAPI document, and storing keys in PostgreSQL or MongoDB.
+
+
+## [Rate Limiting](rate-limiting)
+
+Limit how many requests a client may send per time period. Covers limits per client IP, API key or
+JSON field, a global limit for all APIs, and different limits per scope.
 
 
 ## [OAuth2](oauth2)
@@ -138,7 +161,7 @@ Secure SOAP messages with WS-Security: add and validate a `wsse:UsernameToken`, 
 ## [OpenAPI](openapi)
 
 Serve an OpenAPI description, validate requests against it, rewrite the server URLs it advertises
-at `/api-docs` (automatically, pinned, or for a deployment behind a reverse proxy), and learn the
+at `/api-docs` (automatically, or with explicit values for a deployment behind a reverse proxy), and learn the
 features added in OpenAPI 3.2, such as the QUERY method.
 
 ## [API Discovery](discovery)

@@ -59,7 +59,7 @@ jobs:
           cd ..
       - name: Create Pull Request for next Snapshot
         id: cpr
-        uses: peter-evans/create-pull-request@v8
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           commit-message: "Snapshot version"
           title: "Snapshot version"
@@ -85,21 +85,39 @@ jobs:
             -Pcentral \
             -Dgpg.passphrase=${{ secrets.OSSRH_GPG_SECRET_KEY_PASSWORD }} \
             clean verify
-      - name: Ensure release files exist
+      - name: Ensure release notes exist
         run: |
           touch distribution/release-notes/${{ steps.get_version.outputs.VERSION }}.md
-          touch distribution/target/membrane-api-gateway-${{ steps.get_version.outputs.VERSION }}.zip.asc
+      # A release must not go out with a missing, empty or wrong signature.
+      - name: Verify the signature of the release zip
+        env:
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+        run: |
+          ZIP="distribution/target/membrane-api-gateway-$VERSION.zip"
+          test -s "$ZIP.asc" || { echo "::error::$ZIP.asc is missing or empty"; exit 1; }
+          gpg --batch --verify "$ZIP.asc" "$ZIP"
+      # Created as a draft and published once all assets are uploaded: with release immutability enabled,
+      # no asset can be added to a published release.
       - name: Create Release v${{ steps.get_version.outputs.VERSION }}
-        uses: ncipollo/release-action@v1
+        id: create-release
+        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
         with:
           name: v${{ steps.get_version.outputs.VERSION }}
           tag: ${{ github.head_ref }}
           commit: ${{ github.event.pull_request.merge_commit_sha }}
+          draft: true
           prerelease: true
 #          makeLatest: true
           bodyFile: "distribution/release-notes/${{ steps.get_version.outputs.VERSION }}.md"
           artifacts: "core/target/classes/com/predic8/membrane/core/config/json/membrane.schema.json,distribution/target/membrane-api-gateway-${{ steps.get_version.outputs.VERSION }}.zip,distribution/target/membrane-api-gateway-${{ steps.get_version.outputs.VERSION }}.zip.asc"
+          artifactErrorsFailBuild: true
           token: ${{ github.token }}
+      - name: Publish Release v${{ steps.get_version.outputs.VERSION }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.create-release.outputs.id }}
+        run: gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false --jq '.html_url'
 
   trigger-website:
     needs: build-release
@@ -122,6 +140,9 @@ jobs:
   # docker-publish.yml predates the 'tag' input the API rejects it with 422 --
   # must not fail the release itself or block the jobs beside it. It also keeps
   # 'actions: write' off the Maven steps in build-release.
+  #
+  # Only a release cut from master moves the 'latest' Docker tag; a patch release
+  # on an older line (7.7.x, 6.x, ...) must not.
   trigger-docker:
     needs: build-release
     runs-on: ubuntu-latest
@@ -138,8 +159,36 @@ jobs:
           RELEASE_TAG: ${{ github.head_ref }}
         run: |
           set -euo pipefail
+          LATEST=false
+          if [ "$BASE_REF" = "master" ]; then
+            LATEST=true
+          fi
           gh workflow run docker-publish.yml \
             --repo "$REPO" \
             --ref "$BASE_REF" \
             --field tag="$RELEASE_TAG" \
-            --field latest=false
+            --field latest="$LATEST"
+
+  # Same reason and setup as trigger-docker: 'release: published' does not fire
+  # for a release created with GITHUB_TOKEN, so maven-publish.yml is dispatched
+  # on the base branch with the release tag as input.
+  trigger-maven-central:
+    needs: build-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Trigger Maven Central publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ github.base_ref }}
+          RELEASE_TAG: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          gh workflow run maven-publish.yml \
+            --repo "$REPO" \
+            --ref "$BASE_REF" \
+            --field tag="$RELEASE_TAG"

@@ -42,14 +42,36 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Type.*;
 import static com.predic8.membrane.core.util.URIFactory.ALLOW_ILLEGAL_CHARACTERS_URI_FACTORY;
+import static com.predic8.membrane.core.util.URLUtil.getSchemeAndAuthority;
 import static com.predic8.membrane.core.util.text.TextUtil.capitalizeFirstCharacter;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.toEnglishList;
 import static java.util.Locale.US;
 
 /**
- * @description <p>
- * Rewrites or redirects the path of incoming requests based on a mapping.
- * </p>
+ * @description <p>Rewrites the path and query of requests, or answers them with a redirect. Acts on requests only.</p>
+ * <p>The mappings are checked in order against the path and query, and the first one that matches is applied.
+ * Requests that match no mapping pass unchanged.</p>
+ * <p>A rewrite does not change the call to a target URL with a path such as <code>https://api.example.com/orders</code>:
+ * that URL is sent as it is. Redirects work with any target.</p>
+ * <p>See tutorials/routing/10-Rewrite-and-Redirect.yaml.</p>
+ * <h3>Security Hint</h3>
+ * <p>The expressions run on the request path. Overlapping quantifiers such as <code>(.*)/(.*)</code> can take
+ * a long time on crafted paths. See
+ * <a href="https://www.membrane-api.io/security/membrane-redos-protection.html">ReDoS Protection</a>.</p>
+ * @yaml <pre><code>
+ * api:
+ *   port: 2000
+ *   flow:
+ *     - rewriter:
+ *         - from: ^/store/(.*)
+ *           to: /shop/v2/$1
+ *         - from: ^/v1/(.*)
+ *           to: /store/$1
+ *           do: redirect_permanent
+ *   target:
+ *     url: https://api.predic8.de
+ * </code></pre>
  * @topic 9. Misc
  */
 @MCElement(name = "rewriter", noEnvelope = true, component = false)
@@ -90,7 +112,7 @@ public class RewriteInterceptor extends AbstractInterceptor {
 
         private Type parseDo(String do_) {
             if (do_ == null || do_.isEmpty())
-                return getDo();
+                return null;
 
             String what = do_.toLowerCase(US);
             return switch (what) {
@@ -110,8 +132,9 @@ public class RewriteInterceptor extends AbstractInterceptor {
         }
 
         /**
-         * @description Java Regular expression
-         * @example ^/bank/(.*)
+         * @description Java regular expression searched in the path and query of the request. It is not anchored:
+         * use <code>^</code> to match from the start of the path.
+         * @example ^/store/(.*)
          */
         @Required
         @MCAttribute
@@ -128,8 +151,14 @@ public class RewriteInterceptor extends AbstractInterceptor {
         }
 
         /**
-         * @description Replacement string. Can contain references to matching groups.
-         * @example /axis2/$1
+         * @description Replacement for the matched part. <code>$1</code>, <code>$2</code>, ... insert the groups
+         * captured by <code>from</code>. An absolute URL such as <code>https://example.com/$1</code> redirects by
+         * default; with <code>do: rewrite</code> it replaces the backend instead, if the target URL has no path or
+         * only <code>/</code>. A target URL with a longer path is always called as configured. A redirect goes to
+         * the host of the request or to the scheme and host written in <code>to</code>: a request whose captured
+         * groups, or the part of the path in front of a match without <code>^</code>, would change them, e.g. into
+         * <code>//example.com/</code>, is answered with 400.
+         * @example /shop/v2/$1
          */
         @Required
         @MCAttribute
@@ -139,14 +168,15 @@ public class RewriteInterceptor extends AbstractInterceptor {
 
         public Type getDo() {
             if (do_ == null)
-                do_ = isAbsoluteUrl(to) ? REDIRECT_TEMPORARY : REWRITE;
+                return isAbsoluteUrl(to) ? REDIRECT_TEMPORARY : REWRITE;
             return do_;
         }
 
         /**
-         * @description What to do: "rewrite", "redirect_temporary" or "redirect_permanent".
-         * @default rewrite (default) or redirect_temporary (if "to" is an absolute URL like "https://...")
-         * @example redirect_temporary
+         * @description <code>rewrite</code> changes the request and passes it on. <code>redirect_temporary</code>
+         * (307) and <code>redirect_permanent</code> (301) answer with the new location without calling the backend.
+         * @default rewrite, or redirect_temporary if <code>to</code> is an absolute URL
+         * @example redirect_permanent
          */
         @MCAttribute
         public void setDo(Type do_) {
@@ -166,13 +196,58 @@ public class RewriteInterceptor extends AbstractInterceptor {
 
         logMappings();
 
+        // The URI factory escapes e.g. a backslash, which a browser would turn into a host in '/\evil.example'.
+        // A URI parser takes a leading "//" as the start of an authority, so "//x/old" would lose "x".
+        // The request target is a path, so it is parsed behind a dummy authority.
+        final var requestUri = exc.getRequest().getUri();
+        final var requestPathQuery = getPathQueryOrSetError(router.getConfiguration().getUriFactory(),
+                requestUri.startsWith("//") ? "http://dummy" + requestUri : requestUri, exc);
+        if (requestPathQuery == null)
+            return RETURN;
+        final var mapping = findFirstMatchingRegEx(requestPathQuery);
+
+        // A redirect is answered to the client, so it is decided on the request and not on the destination. A target
+        // URL with a base path is the destination of every request and must not end up in the Location header.
+        if (mapping != null && mapping.getDo() != REWRITE) {
+            log.debug("match found: {} redirecting to: {} for type: {}", mapping.from, mapping.to, mapping.getDo());
+            final var location = replace(requestPathQuery, mapping);
+            // Only the configuration may name the host of a redirect, not the request through a captured group or
+            // through the part of the path in front of an unanchored match.
+            if (!isConfiguredHost(location, mapping.to)) {
+                setError(exc, requestUri, "The redirect would lead to another host.");
+                return RETURN;
+            }
+            exc.setResponse(Response.redirect(location, mapping.getDo() == REDIRECT_PERMANENT).build());
+            return RETURN;
+        }
+
+        if (!isTargetUrlUsedAsIs(exc) && !rewriteDestinations(exc))
+            return RETURN;
+
+        if (mapping != null) {
+            var newUri = replace(requestPathQuery, mapping);
+            if (isAbsoluteUrl(newUri)) {
+                newUri = getPathQueryOrSetError(router.getConfiguration().getUriFactory(), newUri, exc);
+                if (newUri == null)
+                    return RETURN;
+            }
+            exc.getRequest().setUri(newUri);
+        }
+
+        return CONTINUE;
+    }
+
+    /**
+     * @return false if a destination could not be parsed, the error response is set then
+     */
+    private boolean rewriteDestinations(Exchange exc) {
         final var destinationUriFactory = getDestinationUriFactory(exc);
         ListIterator<String> it = exc.getDestinations().listIterator();
         while (it.hasNext()) {
             String dest = it.next();
             String pathQuery = getPathQueryOrSetError(destinationUriFactory, dest, exc);
             if (pathQuery == null)
-                return RETURN;
+                return false;
 
             int pathBegin = -1;
             // a relative dest has no authority, a '//' in its query must not be taken for one
@@ -185,19 +260,12 @@ public class RewriteInterceptor extends AbstractInterceptor {
             log.debug("schemaHostPort: {}", schemaHostPort);
 
             Mapping mapping = findFirstMatchingRegEx(pathQuery);
-            if (mapping == null)
+            if (mapping == null || mapping.getDo() != REWRITE)
                 continue;
 
-            Type do_ = mapping.getDo();
-
-            log.debug("match found: {} replacing with: {} for type: {}", mapping.from, mapping.to, do_);
+            log.debug("match found: {} replacing with: {}", mapping.from, mapping.to);
 
             String newDest = replace(pathQuery, mapping);
-
-            if (do_ == REDIRECT_PERMANENT || do_ == REDIRECT_TEMPORARY) {
-                exc.setResponse(Response.redirect(newDest, do_ == REDIRECT_PERMANENT).build());
-                return RETURN;
-            }
 
             if (!isAbsoluteUrl(newDest) && schemaHostPort != null) {
                 // prepend schema, host and port from original uri
@@ -206,19 +274,15 @@ public class RewriteInterceptor extends AbstractInterceptor {
 
             it.set(newDest);
         }
+        return true;
+    }
 
-        Mapping mapping = findFirstMatchingRegEx(exc.getRequest().getUri());
-        if (mapping != null && mapping.do_ == REWRITE) {
-            String newDest = replace(exc.getRequest().getUri(), mapping);
-            if (isAbsoluteUrl(newDest)) {
-                newDest = getPathQueryOrSetError(router.getConfiguration().getUriFactory(), newDest, exc);
-                if (newDest == null)
-                    return RETURN;
-            }
-            exc.getRequest().setUri(newDest);
-        }
-
-        return CONTINUE;
+    /**
+     * A target URL with a path is used as it is, it is already the rewriting the user configured. That includes any
+     * destination replacing it, e.g. set by a balancer.
+     */
+    private static boolean isTargetUrlUsedAsIs(Exchange exc) {
+        return exc.getProxy() instanceof AbstractServiceProxy asp && asp.getTarget().isUrlUsedAsIs();
     }
 
     private static boolean isAbsoluteUrl(String url) {
@@ -226,7 +290,34 @@ public class RewriteInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * A target URL template with a base path, e.g. http://backend/api/${header.tenant}, reaches the destinations
+     * The location stays on the host of the request, or it has exactly the scheme and authority that 'to' names in
+     * front of its first group reference, so a group can't extend them, e.g. with "@evil.example" or ".evil.example".
+     * A browser ignores tabs, newlines and leading spaces or control characters, so a location with any of them is
+     * not trusted.
+     */
+    static boolean isConfiguredHost(String location, String to) {
+        for (var i = 0; i < location.length(); i++) {
+            if (location.charAt(i) <= ' ')
+                return false;
+        }
+        final var host = getSchemeAndAuthority(location);
+        return host.isEmpty() || host.equals(getSchemeAndAuthority(literalPrefix(to)));
+    }
+
+    /**
+     * The replacement text in front of its first group reference ('$') or escape ('\').
+     */
+    static String literalPrefix(String replacement) {
+        for (var i = 0; i < replacement.length(); i++) {
+            final var c = replacement.charAt(i);
+            if (c == '$' || c == '\\')
+                return replacement.substring(0, i);
+        }
+        return replacement;
+    }
+
+    /**
+     * A target URL template without a path, e.g. http://${header.region}.backend, reaches the destinations
      * unevaluated (see DispatchingInterceptor), so its '{' and '}' must not fail the parsing. The target only allows
      * templates with a strict URI factory, which already parsed any request path that is part of a destination.
      */
@@ -240,22 +331,28 @@ public class RewriteInterceptor extends AbstractInterceptor {
         try {
             return URLUtil.getPathQuery(factory, destination);
         } catch (URISyntaxException | IllegalArgumentException e) {
-            log.info("Can't parse query: {}", destination);
-            user(router.getConfiguration().isProduction(), getDisplayName())
-                    .addSubType("path")
-                    .title("Request URL could not be processed.")
-                    .detail(URL_NOT_PROCESSABLE, true)
-                    .internal("component", "rewrite")
-                    .internal("path", destination)
-                    .internal("reason", e.getMessage())
-                    .buildAndSetResponse(exc);
+            // In production, the ProblemDetails logs it together with the log key it sends to the client
+            if (!router.getConfiguration().isProduction())
+                log.info("Can't parse query: {}", escapeControlCharsForLog(destination));
+            setError(exc, destination, e.getMessage());
             return null;
         }
     }
 
+    private void setError(Exchange exc, String path, String reason) {
+        user(router.getConfiguration().isProduction(), getDisplayName())
+                .addSubType("path")
+                .title("Request URL could not be processed.")
+                .detail(URL_NOT_PROCESSABLE, true)
+                .internal("component", "rewrite")
+                .internal("path", path)
+                .internal("reason", reason)
+                .buildAndSetResponse(exc);
+    }
+
     private void logMappings() {
         for (Mapping m : mappings) {
-            log.debug("[from: {}],[to: {}],[do: {}]", m.from, m.to, m.do_);
+            log.debug("[from: {}],[to: {}],[do: {}]", m.from, m.to, m.getDo());
         }
     }
 
@@ -278,7 +375,7 @@ public class RewriteInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * @description Defines a regex and a replacement for the rewriting of the URI.
+     * @description Mappings from a regular expression to a replacement, checked in order.
      */
     @Required
     @MCChildElement
@@ -321,7 +418,7 @@ public class RewriteInterceptor extends AbstractInterceptor {
                 tr();
                 td().text(m.from).end();
                 td().text(m.to).end();
-                td().text(m.do_.toString()).end();
+                td().text(m.getDo().toString()).end();
                 end();
             }
             end();

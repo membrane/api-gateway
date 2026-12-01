@@ -1,37 +1,56 @@
 # Membrane Roadmap
 
-
-
-PRIO 1:
-- Add performance tutorial or tuning guide
-  - forgetful exchange store
-- set backlog to 1000
-  - provide production tutorial with backlog = 100
-  - production = true
-  - not hotreload
+## Priority 1
+- docker documentation:
+  - Look what is already there somewhere
+  - Creating docker image for Membrane
+  - Using the predic8/membrane image
+    - mounting
+      - apis.yaml
+      - conf/log4j.conf/yaml
+  - Memory with Java in Docker
+  - Image for minimal RAM usage
 - When released:
-  - Add SqlProtection to README.md
-  - Udate OAuth2 sections in README.md
+  - Update OAuth2 sections in README.md
 - Proxy Server Configuration Sample 
   - explains how to configure a proxy server
 - Register JSON Schema for YAML at: https://www.schemastore.org TB
 - create test asserting that connection reuse via proxy works TP
-- Central description of Membrane Languages, Cheat Sheets, links to their docs. TP
-- Central description of MEMBRANE_* environment variables
+- Central description of MEMBRANE_* environment variables CG
+  - Check https://www.membrane-api.io/gateway-documentation.html #configuration 
   - Like MEMBRANE_HOME...
-  - @coderabbitai look through the code base for usages of these variables and suggest documentation 
-- API gateway best practice document
-  - Start with conditions on the body (`if`, `choose`, API `test`) and media types:
+  - @coderabbitai look through the code base for usages of these variables and suggest documentation
+- API gateway best practice document TB - Start with conditions on the body (`if`, `choose`, API `test`) and media types:
     - Send the right Content-Type (`curl -d` sends form data); an empty body or one that is no XML/JSON at all is evaluated as an empty document, a broken XML/JSON body gives 400/502 whatever its Content-Type
     - Write fail-closed XPath guards: `not(/a = 'admin')` instead of `/a != 'admin'`. It is also true when `<a>` is missing, so a request without `<a>` counts as "not admin". `/a != 'admin'` is false then, which lets such a request slip past the guard
     - Check expected content-type at the beginning (Maybe an Interceptor like enforceContent)
+- Add a streaming tutorial
+  - Set retries: 0
+  - Show that request.body is not available in the response
 
-PRIO 2:
-- Remove MemoryExchangeStore
+## Priority 2
+- Add performance tutorial or tuning guide
+  - forgetful exchange store
+- Remove MemoryExchangeStore CG
   - It was used only by Membrane Monitor
 - Tutorial: Replace httpbin and catfact TB
+- Rate-limiting tutorial: rateLimiter behind a proxy or load balancer (X-Forwarded-For)
+  - Next step in `distribution/tutorials/rate-limiting`, e.g. `50-Behind-a-Load-Balancer.yaml`: `trustForwardedFor` with `trustedProxyList` or `trustedProxyCount`, testable with `curl -H "X-Forwarded-For: ..."`
+  - Wait for #3744, which changes how `trustedProxyList` is evaluated
+  - Check `trustedProxyCount` first: it takes the entry N+1 from the right of `X-Forwarded-For`, so with one load balancer it has to be 0, not 1
+- Replace the deprecated Jedis API
+  - Story: since the upgrade to Jedis 8.0.2, `JedisPool` and `JedisSentinelPool` (`RedisConnector`) and `Jedis.setex` (`RedisSessionManager`, `RedisOriginalExchangeStore`) are deprecated. They still work, but may be removed in a later major version.
+  - Move to the client API Jedis recommends now (`RedisClient`, and `RedisSentinelClient` for sentinels; `set` with `SetParams.ex` instead of `setex`).
+  - Keep the `redis` attributes as they are: `host`, `port`, `dbNumber`, `user`, `password`, `ssl`, `timeout`, `connectionNumber`, `minIdleConnection`, `useSentinels`, `masterName`.
+  - Check the sentinel case: `getJedisWithDb()` authenticates sentinel connections by hand and calls `select(dbNumber)` on every borrowed connection; the new API may take both in the client configuration.
+  - Test against a real Redis (plain, password, user + password, TLS, sentinel); the unit tests only use a map-backed fake.
+- Remove the `-XX:-UseBASE64Intrinsics` workaround for CVE-2026-114938 ("Java4Shell") (#3814)
+  - Story: #3814 turns off the Base64 intrinsics of the JVM, a mitigation for a memory corruption in the AVX-512 Base64 decoder of JDK 17, 21, 25 and 27 on x86-64. It costs Base64 performance on CPUs with AVX-512 and is not needed once the JDK is fixed (Oracle JDK 17.0.21.1, 21.0.13.1, 25.0.5.1, 27.0.1.1, Corretto 17.0.21.1.2, Temurin builds to follow).
+  - When: the Docker images ship a fixed JDK (`eclipse-temurin:25-jdk` in `distribution/docker/Dockerfile`, `amazoncorretto-21` in `Dockerfile`), and fixed builds of all Java versions Membrane supports have been out long enough to be widely installed.
+  - Undo #3814: the flag in `distribution/scripts/start_router.sh` and `start_router.cmd` (including their comments), `wrapper.java.additional.1` in `distribution/examples/deployment/windows-service/wrapper.conf`, and the `java` calls in `distribution/examples/security/oauth2/{github,google}/service-proxySSL.{sh,ps1}`.
+  - Add a release note saying the flag was removed, and that operators on an unpatched JDK can keep it with `-XX:-UseBASE64Intrinsics` in `JAVA_OPTS`.
 
-PRIO 3:
+## Priority 3
 - OpenAPI: validate `in: cookie` parameters
   - Path, query and header parameters are validated; cookie parameters currently are not.
 - OpenAPI: support `style: matrix` path parameters (#3544)
@@ -40,7 +59,17 @@ PRIO 3:
   - Security: return 400 if the routing path selects a different path item than this matrix-aware path. Otherwise `/customers/;x/orders` would be validated against `/customers/{id}/orders`, while a backend that merges slashes serves a literal `/customers/orders`.
   - Open: the style may differ per method of one path item; `;jsessionid` next to matrix values ends up in exploded objects with `additionalProperties`. The RFC 6570 form `/customers{id}` → `/customers;id=7` stays out of scope.
   - Related: `simple`-style array/object path parameters are not parsed either, `PathParametersValidator` validates the raw string.
-- ReplaceInterceptor: Support Languages, tutorial/transformation
+- OpenAPI: support `unevaluatedItems` (JSON Schema 2020-12, OAS 3.1 and later)
+  - Story: the keyword is never read, so arrays are validated as if it were absent. `unevaluatedItems: false` does not reject any items.
+  - It applies to the items not evaluated by `prefixItems`, `items` or `contains`, including those of the `allOf`/`anyOf`/`oneOf`/`$ref` subschemas that validated successfully. `ObjectValidator` does the same for `unevaluatedProperties`.
+  - Related: #3499 (`prefixItems`).
+- OpenAPI: support `if`/`then`/`else` and `dependentSchemas` (JSON Schema 2020-12, OAS 3.1 and later) (#3481)
+  - Story: `SchemaValidator.validateKeywords` handles `allOf`/`anyOf`/`oneOf`/`not`, but never reads `if`, `then`, `else` or `dependentSchemas`, so a schema that relies on them doesn't enforce them. With `if: {properties: {kind: {const: cat}}, required: [kind]}` and `then: {required: [lives], properties: {lives: {type: integer}}}`, both `{"kind": "cat"}` and `{"kind": "cat", "lives": "wrong"}` are accepted instead of getting a 400. `dependentSchemas: {creditCard: {required: [billingAddress]}}` is never checked either.
+  - Idea, in `SchemaValidator.validateKeywords`:
+    - `if`/`then`/`else`: validate against `if` without reporting its errors. If it is valid, validate against `then`, otherwise against `else`. A missing `then` or `else` accepts. Applies to every type, not only objects.
+    - `dependentSchemas`: for each property the object has, validate the whole object against its subschema.
+  - `ObjectValidator.collectEvaluatedProperties` already reads these keywords for `unevaluatedProperties` and counts a `then`/`else`/`dependentSchemas` subschema only if the object is valid against it. That stays as it is (the spec collects annotations only from valid subschemas), but today a `lives` with a wrong type is reported as *unevaluated* instead of "not an integer". Once the keywords are validated, the error names the real violation. Update the Javadoc there that says no other path validates them.
+  - Related: `dependentRequired` is not validated either.
 - WebServiceExplorerInterceptor
   - Support multiple services, ports, ...
   - Refactor
@@ -63,14 +92,46 @@ PRIO 3:
   - Keep the system property as a fallback, or deprecate it.
   - Document that zero or less means no limit.
   - Related: #3382 (a line over the limit gets a connection reset instead of 414/431), #3378 item 3 (8092 is probably a typo for 8192).
+- soapHeader interceptor
+  - Story: add or remove SOAP header blocks by configuration. Replaces the removed `add-soap-header` example, which needed a custom Java interceptor.
+  - Idea:
+    ```yaml
+    - soapHeader:
+        remove:
+          name: Security
+          namespaceUri: http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd
+        add:
+          src: |
+            <ns1:token xmlns:ns1="http://example.com/auth">${//token}</ns1:token>
+          language: xpath
+    ```
+  - Parse with the hardened XML parser.
+  - Use xmlConfig for Xpath. See how other interceptors use it.
+- `rateLimiter`: shared store for the request counts, with a Redis implementation
+  - Story: the counts live in memory in each instance (`LazyRateLimit`). With several Membrane instances behind a load balancer, every instance counts on its own, so a client gets the limit once per instance. Reloading the configuration resets the counts.
+  - Idea: an interface for the store, with the in-memory store as the default and a Redis store that uses the existing `RedisConnector`, e.g. `INCR` plus `EXPIRE` per key and period.
+  - `RateLimitStrategy` is an abstract class today; `countRequest(key)`, which returns the count together with the end of its period, is what a store has to provide.
+  - To decide: per-key periods (Redis key expiry) instead of the one period for all keys that `LazyRateLimit` uses; what happens when Redis is unreachable (fail open or closed).
+  - Related: "Replace the deprecated Jedis API" (Priority 2).
+- ReplaceInterceptor: TB
+  - allow also XPath
+  - allow to use expressions for the replacement
 
 ## Membrane 8.0.0 (Java 25)
 
+- Make ForgetFulExchangeStore the default 
+  - LimitedMemoryExchangeStore is the default.
+  - It stores every message in memory. And evicts older ones.
+  - It is only used for the calls of the admin console
+  - Maybe we could make so that it is only used when the admin console is configured. By program or by documentation.
+- Remove `ExchangeStore.removeAllExchanges(AbstractExchange[])`
+  - Story: nothing in Membrane calls it since #3353 removed the last caller, a test. All stores still implement it: `MemoryExchangeStore`, `LimitedMemoryExchangeStore`, `FileExchangeStore`, `MongoDBExchangeStore`, `ElasticSearchExchangeStore`, `LokiExchangeStore` and `ForgetfulExchangeStore`.
+  - Remove it from the interface and from all stores. `removeAllExchanges(Proxy)` stays: `RuleManager.removeRule()` and `replaceRule()` use it.
+  - **Breaking** for code outside Membrane that calls it, and for custom stores that implement it with `@Override`.
+- Remove Interceptors:
+  - StatisticsCSVInterceptor, StatisticsJDBCInterceptor: They are obsolete; use Prometheus metrics or the access log instead.
 - change all maven packages to membrane-api.io
   - Needs changes at maven central
-- ReplaceInterceptor:
-  - allow also XPath
-  - allow to use expressions for the replacement
 - global:
   - global runs between client and Membrane. We need a global also between Membrane and the backend.
   - Ideas: 
@@ -79,9 +140,10 @@ PRIO 3:
     - globalInbound
     - globalOutbound
 - Remove deprecated finalize blocks
+  - Remove `Header.getContentEncoding()` (deprecated in #3819): it reads only the first `Content-Encoding` field line. Callers, including scripts, use `getContentCodings()`.
 - Remove XML configuration
 - configure log4j with YAML
-- Remove SOAP2REST XSLT Interceptor:
+- Remove SOAP2REST XSLT Interceptor (?):
   - rm HTTP2XMLInterceptor
   - rm com.predic8.membrane.core.http.xml
 - Log harmonization:
@@ -101,7 +163,7 @@ PRIO 3:
     - `coreThreadPoolSize`: meaningless without a pool (virtual threads are not pooled). Deprecate/ignore it with a warning; removing it is a breaking change.
     - Thread naming: keep "router" thread names via `Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("router-", 0).factory())`.
     - Graceful shutdown / hot deploy: `shutdown()` + `awaitTermination()` in `closeAll()` works unchanged with a per-task executor.
-- Read HTTP start lines and header lines in bulk (`HttpUtil.readLine`)
+- Read HTTP start lines and header lines in bulk (`HttpUtil.readLine`) (Is it worth it?)
   - Story: `readLine` calls `read()` once per byte, and every call takes the stream's lock. Reading ahead into an array and scanning it took 23–28 instead of 93–294 ns per line in a JDK 25 micro-benchmark, and saved about 1.8 µs of gateway user CPU per request in the Azure fullproxy test; throughput stayed within noise (measured on an earlier variant of PR #3379).
   - Parked for 8.0: so it never blocks where the byte-by-byte loop would not, the bulk read has to know how many bytes the `BufferedInputStream` holds, which needs a subclass. On Java 21–23 a subclass locks with `synchronized`, so an HTTP/2 virtual thread that reads a backend response pins its carrier thread; with as many slow backend reads as CPU cores, every virtual thread stalls. JEP 491 (Java 24) removed monitor pinning.
   - Do it after the line-parsing fixes in #3378, so the bulk path follows the corrected terminator rules instead of mirroring each fix.
@@ -143,62 +205,172 @@ PRIO 3:
   - Related: a start hook after all APIs are initialized. `KafkaConsumerProxy` starts the consumer from `init()`, before the interceptors of its flow are initialized, so the Kafka extension has to wait itself until the router is running.
 - Lifecycle for APIs: stop an API when it is removed or replaced
   - Story: `Proxy` only has `init()`. `@PreDestroy` runs only when the bean registry is closed (`BeanRegistryImplementation.close()`, on router stop or reload). Deleting or changing an API by hot deployment (`DefaultRouter.handleBeanEvent`), in the Admin Console, over JMX, or replacing it with a clone in `RuleReinitializer` (retryInit) goes through `RuleManager.removeRule()`/`replaceRule()`, which never stop the old instance. The registry keeps the old bean's callback until shutdown.
-  - Affected: `kafkaConsumer` (`KafkaConsumerProxy`). A removed or replaced consumer keeps receiving messages and delivering them to its old target until Membrane stops. For now `kafkaConsumer` refuses to start when hot deployment is on.
+  - Affected: `kafkaConsumer` (`KafkaConsumerProxy`) and `jmsConsumer` (`JmsConsumerProxy`). A removed or replaced consumer keeps receiving messages and delivering them to its old target until Membrane stops. Hot deployment of a changed `apis.yaml` is not affected: it reloads the whole configuration and closes the bean registry, which stops the old consumers. Affected are changes from the Kubernetes watcher, the Admin Console and JMX.
   - Also `kafkaConsumer` with retryInit: the consumer starts in `init()`, before the interceptors of the flow. If one of them fails, the API stays inactive with a running consumer that reads without delivering. Every retry replaces the API with a clone, and `clone()` and `replaceRule()` both initialize it, so the consumer is restarted twice per retry and the consumer group rebalances. Also, without the Kafka extension Membrane starts anyway with an inactive API, although the docs say it does not start. For now `kafkaConsumer` refuses to start when retryInit is on, but `AbstractProxy.init` swallows that exception under retryInit, so Membrane starts anyway with the API inactive and retries it forever.
   - Idea: `Proxy.destroy()`, called by `RuleManager.removeRule()` and by `replaceRule()` on the old API **before** `newProxy.init()`. A clone shares the consumer reference with the original, so stopping the old API after the clone was initialized would stop the clone's consumer. Stopping first also keeps two consumers of the same group from running at once.
-  - Then look at `kafkaConsumer` again: drop the shared `AtomicReference` that clones need for `@PreDestroy`, allow hotDeploy and retryInit again, and check what happens when `newProxy.init()` fails after the old consumer was stopped.
+  - Then look at `kafkaConsumer` again: drop the shared `AtomicReference` that clones need for `@PreDestroy`, allow retryInit again, and check what happens when `newProxy.init()` fails after the old consumer was stopped.
+- `groovy`: serialize a returned `List` to a JSON body like a `Map`
+  - Story: since 7.9 the `javascript` plugin turns a returned array into a JSON body (`isListSerializedToJson()` in `AbstractScriptInterceptor`). `groovy` still ignores a returned `List`, so the two languages differ.
+  - **Breaking**: `list.each {...}`, `collect` or `findAll` as the last statement returns a list, which then replaces the body. Name ending the script with `CONTINUE` in the release notes. Then remove the hook.
+- `template`: render `.xml` template files with the streaming engine and escape inserted values
+  - Story: a `template` whose `location` ends in `.xml` is rendered by Groovy's `XmlTemplateEngine`, which escapes only the template's own text. Values inserted with `${}`, also in attributes, and with `<gsp:expression>` are not escaped. All other templates use the adapted `StreamingTemplateEngine`, which escapes `${}` and `<%= %>` for the content type.
+  - Fix: drop `XmlTemplateEngine`. A `.xml` file only sets the content type to `application/xml` (as `.json` does for JSON) and is rendered by `StreamingTemplateEngine` with XML escaping. The output is no longer re-indented (`pretty: true` formats it). Check whether the built-in functions (`xpath()`, `user()`, ...) work in `.xml` files today; only the streaming engine sets the `fn` delegate.
+  - Raw XML stays possible as with inline templates: `<% out << x %>`, or a DOM node or node list, e.g. from `xpath()`.
+  - **Breaking**: `<gsp:scriptlet>` and `<gsp:expression>` are no longer processed. If a template declares the `http://groovy.codehaus.org/2005/gsp` namespace, fail at startup with a `ConfigurationException` that shows the rewrite (`<gsp:scriptlet>` → `<% %>`, `<gsp:expression>` → `${}`), so it is never output literally. Values that inserted markup through `${}` are escaped now. Comments are no longer removed.
+  - Until then, the `template` reference docs say that values in `.xml` files are not escaped.
 - Reorganisation of *Util* classes. Check for duplicates and right place.
+- WSDL validation: change the default of the `validator` attribute `headers` from `none` to `bound`
+  - Story: 7.8 can validate SOAP header blocks (#3582) but leaves it off by default, so an update does not start rejecting messages whose headers passed before. With `bound`, the header blocks the WSDL binds with `soap:header` and `soap:headerfault` are validated against the WSDL's schemas.
+  - **Breaking**: a message with an invalid bound header block is rejected. Name `headers: none` in the release notes as the way to keep the old behavior.
+  - Change the default of the `headers` field and `@default` of `setHeaders` in `ValidatorInterceptor`, and of the `WSDLValidator` constructors without a `HeaderValidation` parameter.
+- To discuss: make the regex engine a swappable component, with RE2/J or a comparable linear-time engine as the default
+  - Story: configured regular expressions run on `java.util.regex`, which backtracks. Overlapping quantifiers can take quadratic or worse time on crafted requests (ReDoS). Today the operator has to avoid such patterns, see https://www.membrane-api.io/security/membrane-redos-protection.html.
+  - A linear-time engine such as RE2/J (`com.google.re2j`, 114 KB, no dependencies) rules this out whatever the pattern.
+  - Affected: every place a configured or spec-supplied pattern meets request data, e.g. `path` with `isRegExp`, `rewriter`, `regExReplacer`, `formValidation`, `rest2Soap` mappings, OpenAPI `pattern` and `patternProperties`, host matching.
+  - Idea: one engine abstraction (compile, find, matches, replace with groups) used by all of them, selected globally in the configuration (e.g. `re2` default, `java` opt-in), maybe overridable per element.
+  - **Breaking**: RE2 has no lookarounds, backreferences or possessive quantifiers. Configurations using them fail at startup with RE2 and need the `java` engine. Replacement syntax (`$1`) and flags (`(?i)`, Unicode case folding) differ in details.
+  - To decide: whether an invalid pattern under RE2 fails at startup or falls back to `java` with a warning; how OpenAPI/JSON Schema `pattern` (ECMA-262) maps onto the engines; the performance of RE2/J for short inputs compared with `java.util.regex`.
+- To discuss:
+  - validator/ValidatorInterceptor is for WSDL, XSD, Schematron, JSON Schema?
+  - Maybe we should split that to wsdlValidator, xmlSchemaValidator, jsonSchemaValidator?
+  - It might be confusing to have a wsdl or boundHeader property visible when JSON Schema validation is needed.
 
-## Breaking Changes
+### Refactorings for v8
 
-- `groovy` interceptor: Return string from script does not set a content type of `text/html` anymore. User has to set the content type manually. 
-- headerFilter YAML format has changed.
-- Choose Interceptor configuration
-- Chain (ChainDef) configuration
-- BasicAuthentication interceptor removes the Authentication header from the request. 
-- OpenApi: rename `specs` to `openapi`
-- **YAML configuration in list elements**:
-    * List items can now be written in *inline form* if the list accepts exactly one concrete element type (no polymorphic candidates) and the element is not `collapsed`, not `noEnvelope`, and not string-like.
-    * Old wrapper form remains supported: `- <kind>: { ... }` (Only when schema validation is deactivated). 
-  
-    Old: 
-     ```yaml
-      properties:
-        - property:
-            name: driverClassName
-            value: org.h2.Driver
-        - property:
-            name: url
-            value: jdbc:h2:./membranedb;AUTO_SERVER=TRUE
-  ```
-    New:
-    ```yaml
-      properties:
-        - name: driverClassName
-          value: org.h2.Driver
-        - name: url
-          value: jdbc:h2:./membranedb;AUTO_SERVER=TRUE
-  ```
-- removed `MethodOverrideInterceptor`
-- `APIsJSON` renamed to `apisJson`. It now follows APIs.json 0.24:
-    * `rootDomain` and `url` are replaced by `baseUrl`, the URL clients reach the gateway under. Its host is the domain of every `aid`. Without it, URLs and identifiers come from the Host header of the request.
-    * `humanUrl` and `baseUrl` in the document are now spelled `humanURL` and `baseURL`.
-    * New `maintainers` option. The tags of the listed APIs become the tags of the collection.
-    * A proxy bound to every host is listed under the host the client used instead of `localhost`.
-    * `serviceProxy` and `soapProxy` are listed too, not only `api`.
-    * The default collection `description` is now `APIs served by this gateway`.
-- New `apiCatalog` (RFC 9727 api-catalog Linkset) and `apiDiscovery` (Membrane's own catalog format, JSON or HTML).
+#### Build one immutable WSDL binding-validation model
 
-## Bug Fixes
-- `xml2json`: Ensuring content type alignment and better exception handling.  
+Refactor WSDL validation metadata extraction into one immutable model built during validator initialization.
 
-## Improvements
+Relevant classes:
+- WSDLMessageElementExtractor
+- WSDLValidator
+- BindingOperationMessage
+- SoapBody
+- SoapHeader
 
-- `xml2json`: Better exception handling.  
-- Updated documentation and comments for clarity and consistency in related classes (`Header`, `MimeType`, etc.). 
+Body selection, possible headers, required headers, and fault headers currently perform overlapping traversals of services, bindings, operations, and schemas. Consolidate that work while retaining enough per-binding information to derive each validation rule correctly.
 
-- JSONBody
-  - Store body as parsed JsonNode or Document
-    - If JSON is needed by an interceptor use already parsed JSON
+Requirements:
+- Resolve the selected services, bindings, operations, message directions, and parts once.
+- Discover global schema elements once, retaining cycle protection for schema imports.
+- Represent empty bodies explicitly.
+- Preserve documented service-wide header selection and required-header intersections across alternative bindings.
+- Preserve SOAP version handling, RPC behavior, fault handling, abstract-WSDL behavior, configuration defaults, and existing warning behavior.
+- Derive runtime lookup sets/maps from the model rather than repeating extraction logic.
+- Use immutable collections after initialization.
 
-  
+Correct the known WSDL 1.1 §3.5 discrepancy during this refactoring:
+- Absent soap:body/@parts includes all message parts; header binding does not subtract a part.
+- parts="" selects no body parts.
+- Explicit parts selects the named parts, including a part also bound as a header.
+  Update header-only fixtures to specify parts="" where appropriate.
+
+Add regression tests before changing the incorrect behavior. Cover absent/empty/explicit parts, shared body/header parts, different bindings of the same message, required-header intersections, faults, and cyclic schema imports.
+
+Avoid expanding unrelated unsupported WSDL features. Use the repository’s targeted test workflow. Do not commit or push. Report the model, compatibility implications, and test results.
+
+#### Harmonize JSON parsers
+
+- Story: JSON is parsed in many places with differently configured parsers. About 76 classes in `core` create their own `new ObjectMapper()`, mostly with Jackson's lenient defaults, e.g. trailing tokens are ignored. The JSON Schema, OpenAPI and JSON-RPC validators already reject trailing data; other parsers do not.
+- Central, immutable parser configuration in `JsonUtil` (shared `ObjectReader`s instead of mutable `ObjectMapper`s): strict by default (`FAIL_ON_TRAILING_TOKENS`, duplicate key detection), with one place for limits such as nesting depth and string length.
+- Every validator and every interceptor that parses a body uses it. Parse the body once and keep the `JsonNode` on the message (see JSONBody under Improvements).
+- **Breaking**: bodies that were accepted before, e.g. with trailing data or duplicate keys, are rejected.
+
+#### Get rid of old JSON parsers
+
+- `org.json` (`JsonToXml`, `Xml2JsonInterceptor`, `ElasticSearchExchangeStore`): replace with Jackson. Check that `xml2json`/`json2xml` output stays the same, or name the differences in the release notes.
+- `json-smart`: only there for `json-path`. Configure `json-path` with the Jackson provider and drop the direct dependency if possible.
+- Combine with the Jackson 3 upgrade.
+
+#### Share field validation between urlencoded and multipart form bodies
+
+- Story: `FormUrlEncodedValidator` and `MultipartFormDataValidator` both map named fields onto an object schema, but each implements that logic itself: matching `properties`/`patternProperties`/`additionalProperties`, `required`, choosing a decoding schema when several schemas or types apply, building arrays from repeated fields (`items`/`prefixItems`, `minItems`/`maxItems`), and validating the whole value.
+- The copies have drifted apart: only the urlencoded `decodingSchema` treats `number` and `integer` as compatible. Multipart validates each part first and then decodes it a second time in `reconstructPart` to check whole-array keywords (`uniqueItems`, `contains`). Whenever the two decoding paths disagree, the rebuilt array is dropped and those keywords are silently skipped, e.g. `items: {type: [array, string]}` with plain-string parts gets past `uniqueItems`.
+- Idea: one shared field validator over `name → List<raw value>`, with a decoder for each format:
+  - urlencoded: percent-decoded text → scalar or JSON
+  - multipart: bytes + effective content type → JSON, XML, binary, `text/plain` (incl. base64 `Content-Transfer-Encoding`). The decoder reports parse errors per part, e.g. "Part 'x' could not be parsed as XML".
+  - Each value is decoded once and the result is validated once, so `reconstructPart` goes away.
+- Out of scope: query parameters (`QueryParameterValidator`). Their model is different, with one schema per parameter, `style`/`explode`, and objects spread over several keys. They keep sharing only `parseScalar` and `SchemaValidator`. The OAS 3.2 `in: querystring` parameter already reuses `FormUrlEncodedValidator`.
+- Related: `FormUrlEncodedValidator` ignores the media type's `encoding` (`style`/`explode` per property, using the same rules as query parameters). If that is ever supported, it is the place where form and query parsing would share code.
+- Check that the error messages and status codes of both validators stay the same, or name the differences in the release notes.
+
+
+### Resolve the backend URL (destination) late
+
+- Story: the `DispatchingInterceptor` runs in the transport chain before the proxy's flow and copies the target into `exc.getDestinations()`. With a target `url` without a path it is target + request path; a target `url` with a path is used as it is; with `host`/`port` it is `scheme://host:port` + request path; without a target it is the request URI. URL templates stay unevaluated until `HTTPClientInterceptor` calls `Target.applyModifications()` after the flow. Finally, `HttpClient.setRequestURI()` overwrites the request URI with the path and query of the destination.
+- Problems:
+  - Changes to the request URI in the flow do not reach the backend, only changes to the destination do. That is why the `rewriter` rewrites both the destinations and the request URI.
+  - The unevaluated `${...}` of a target URL template travels through the whole flow. Every interceptor that parses a destination has to tolerate it. Cause of #3497 and #3531, see #3512.
+  - The destination has two roles: backend URL (HTTP client, retries over several destinations, internal routing, `reverseProxying`) and "current request path". `webServer`, `RESTInterceptor`, the admin console, `WSDLPublisherInterceptor`, `oauth2Resource2` and `cache` take the path from the destination. That only works because the dispatcher copies the request URI when there is no target. With a target URL with a path, both roles diverge.
+- Idea: like other gateways (nginx, Envoy, Spring Cloud Gateway), derive the backend URL as late as possible from the target and the current request path, after the template is evaluated. Interceptors that choose another backend (`balancer`, `destination`, `call`, `openapi` servers, `rest2Soap`, `wsdl2openapi`, ...) set it explicitly. The `rewriter` then rewrites only the request URI.
+- To decide:
+  - The model for a target URL with a path: used as it is (today), or target path + request path (Apache `ProxyPass`, Kong).
+  - How interceptors that read the path from the destination get it: from the request URI or from a dedicated "routing path".
+  - How several destinations (`balancer`, `RetryHandler` failover) and internal routing (`internal:` destinations, `RuleManager` matching internal proxies by the destination's authority) fit.
+  - Path normalization and SSRF when combining target and request path (dot segments, `//x` as a network-path reference, encoded slashes `%2F`); checks in the flow (`if`, `openapi` validation, path-based authorization) must see the path that is sent to the backend.
+- **Breaking**: interceptors and Groovy/SpEL scripts that read or write `exc.getDestinations()` in the flow see different values.
+
+### Keep the request body while sending it
+
+- Story: the HTTP/1 client keeps a copy of the request body whenever a retry is possible, which with the default `retries: 2` is always. `AbstractBody.write(out, true)` goes to `writeAlreadyRead()`, which reads the complete body into memory before the first byte goes to the backend. A slow or large upload adds its full transfer time to the latency.
+- Measured locally: a 100 KB POST, sent by the client in 10 chunks 200 ms apart, through a gateway with the default HTTP client to a mock backend (ms from the client's first byte):
+
+  | | streamed | master |
+  |---|---|---|
+  | backend receives headers / first body byte | **58** | 1,837 |
+  | client sends last body byte | 1,831 | 1,834 |
+  | backend receives last body byte | 1,831 | 1,837 |
+
+- Dropping the copy is not an option. #3705 stopped keeping it for POST and PATCH, which was safe for retries: `RetryHandler` repeats a non-idempotent method only after a failure before anything was written (RFC 9110 §9.2.2). But then the request body could no longer be read in the response flow (scripts, templates, expressions): 500 `Cannot read body after it was streamed.` instead of 200. People writing an `apis.yaml` can't be expected to know about streaming, so the request body stays readable by default (#3750, decision 1). With `retries: 0` it is still streamed without a copy; the `retries` reference and the error message say to read it in the request flow to use it in the response flow (#3750, decisions 2 and 3). The code stays on branch `perf/stream-non-idempotent-request-bodies` (806dddb5c).
+- Idea: keep the chunks while writing ("tee"). Each chunk read from the incoming stream is stored first and then written. The backend gets the first byte right away. Once the transfer is complete, the body is fully in memory, as it is today, so memory use does not change. Bodies written without a copy (responses to the client) stay unbuffered.
+  - `enum BodyRetention { NONE, READABLE, REPLAYABLE }` and `AbstractBody.write(out, BodyRetention)`. The `boolean` overloads become `final` and delegate.
+  - A hook `writeKeepingCopy()`. The default reads first, as today. `Body` and `ChunkedBody` tee.
+  - `Http1ProtocolHandler`: `retries: 0` → `NONE`, idempotent method → `REPLAYABLE`, otherwise → `READABLE`.
+  - A tee write that fails partway marks the body as streamed and clears the chunks.
+  - Known interim limitation: for `REPLAYABLE` bodies this loses the retry after a partial failure (master retries, because the body is already complete). `Partial` (below) removes it.
+  - HTTP/2 and `XmlDomBody` fall back to read-first.
+- Later: send a partly sent body again. Instead of giving up on it, add a `Partial` `BodyState` between `Unread` and `Read`: the stored chunks are exactly the part taken from the stream so far, and the rest is still in the stream.
+  - Sending again: write the stored chunks, then continue from the stream, storing and writing as before.
+  - Reading: append the rest of the stream to the stored chunks.
+  - `write`, `read`, `getContent`, `getContentAsStream`, `getLength` and `discard` have to handle `Partial`. `read()` must no longer clear the chunks first.
+  - `ChunkedBody`'s own half-read mechanism (`bodyObserved` / `bodyComplete`) merges into the new state.
+  - Observers (exchange store, shadowing) must not receive stored chunks a second time when the body is sent again.
+  - A chunked body keeps its trailer when it is sent again.
+  - HTTP/2 (`StreamInfo`, `writeMessageBody`) uses the same mechanism.
+- To decide:
+  - #3706 wants to read a retained request body completely before the header fields are sent, so that a request over the limit never reaches the backend. Tee sends the header fields first. Choose between "nothing over the limit reaches the backend" and "first byte early" (#3750, decision 4).
+- Tests:
+  - Plain and chunked bodies: a successful write followed by a read; a write that fails partway, followed by a second write, by a read and by a discard; a read failure during the write (stays sticky, like `Failed`); observer events fire exactly once.
+  - Incremental forwarding: a body source that holds back its second chunk until the first chunk has reached the backend. `wasStreamed()` alone does not prove this, since it is set before anything is written.
+  - `Expect: 100-continue` with a streamed body and default retries.
+  - Idempotent request, tee write fails partway, `RetryHandler` retries: with the interim design the failure surfaces, with `Partial` the retry succeeds.
+
+### Redesign of `call`
+
+- Story: `call` sends a request built from the current message (method from the `method` attribute, all header fields except `Connection`, `Keep-Alive`, `Proxy-Connection`, `TE`, `Trailer` and `Upgrade`, and the body for `POST`, `PUT` and `PATCH`) and merges the answer back into the current message: the response body replaces the message body, and the response header fields overwrite the message's fields of the same name. Since #3842 it works on the response in the response flow. The callout's status code is not kept anywhere.
+- Problems:
+  - **Everything is copied out.** `Authorization`, `Cookie`, API keys and any other field the client sent go to the callout endpoint, which the client never addressed and which may belong to someone else. In the response flow, the backend response's fields (`Set-Cookie` with session IDs, internal fields) go out too. Fields named in `Connection` are sent as well, so the client cannot remove fields the gateway added. The user has to know this and remove fields beforehand, which also removes them from the message that goes on to the backend.
+  - **Everything is merged back.** Fields of the callout response overwrite those of the message: a callout `Content-Type` replaces the request's, and a callout `Set-Cookie` lands on a request, where it means nothing (tutorial `orchestration/40-Authentication-Call.yaml` has to copy it to `Cookie` and then remove it). `setValue` keeps only the last of several fields with the same name, so the backend's `Set-Cookie` plus two from the callout leaves one.
+  - **The message body is lost.** The callout body replaces the message body, so the original body is gone unless it was saved before (e.g. with `setProperty`). Combining the original body with the callout result in a `template` needs that workaround.
+  - **Errors fail open.** A 401, 404 or 500 from the callout is merged like a 200 and the flow continues with the error body as message body. Only failures to get or decode the callout response (network errors, unknown host, undecodable body) abort with 500. The status code is not available to `if`, so the flow cannot react to it.
+  - **Request flow and response flow behave differently** (since #3842), which is hard to see in the configuration. A `call` directly under `flow`, next to a target, runs twice and the second run replaces the target's response.
+  - **No limits.** The outbound body is decoded with `MessageUtil.getContent` and the callout response is read with `readAllBytes`, both without the decompression and size limits that apply elsewhere (MEM-38).
+  - **The request can't be built freely.** The body is always the current body, the method is fixed per element, and header fields can only be changed on the current message before the call.
+- Options:
+  - **A. Keep the merge, copy no header fields by default.** The callout gets only fields that are listed, e.g. `forwardHeaders: [Authorization, X-Request-Id]`, plus framing fields for the body. The body and the merge back stay as today. Smallest change; fixes the leak, not the merge or the errors.
+  - **B. Keep the merge, but merge selectively.** Like A, plus a list of the callout response fields to copy back (default: none, or only `Content-Type` together with the body), `Set-Cookie` handled with `add` instead of `setValue`, and a status check: by default a callout status of 400 or above aborts with 502, with `failOnError: false` to opt out.
+  - **C. Separate the callout completely.** `call` builds its own request (method, URL, header fields and body, each with expressions; nothing copied unless written) and stores the answer under a name, e.g. `call: { name: user, url: ..., headers: {...}, body: ... }`. Expressions read `calls.user.status`, `calls.user.header['X']`, `calls.user.json.id`. The current message stays unchanged; `setBody`, `setHeader` or `template` take what they need. This also removes the request/response flow difference.
+  - **D. C with a convenience mode.** Like Azure APIM's `mode="new|copy"`: `new` (default) as C, `copy` starts from the current message's fields (without hop-by-hop fields and credentials). The result is always stored under the name; merging stays an explicit step.
+- Prior art:
+  - Azure APIM `send-request`: `mode="new"` (default) or `copy`, the answer is stored in `response-variable-name`, `ignore-error` controls failures.
+  - Apigee ServiceCallout: separate request and response variables; the request is built explicitly; `continueOnError` for failures.
+  - Kong `request-callout`: named callouts, `headers.forward` and `body.forward` default to `false`, results under `kong.ctx.shared.callouts.<name>`.
+  - Envoy `ext_authz`: allow lists for the fields sent to the authorization service and for the fields copied back.
+- To decide:
+  - A/B (keeps today's merge model; breaks configurations that rely on forwarded or merged fields, or on error statuses passing through) or C/D (new model, breaking).
+  - Default reaction to a callout error status: abort (which status for the client, 502?) or continue with the status exposed.
+  - Name and syntax for accessing results in expressions (SpEL, Groovy, JSONPath, templates), and how long they live (exchange property).
+  - Size limit for the callout response and for the decoded outbound body.
+  - Whether `call` in the response flow needs anything special once results no longer merge.
+  - Migration: the orchestration tutorials (`distribution/tutorials/orchestration/`) and the `call` reference docs.
+- **Breaking** with C/D, and with A/B for configurations that rely on header fields being sent or merged, and with B for configurations that rely on error statuses passing through.

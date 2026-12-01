@@ -20,24 +20,26 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.HeaderMap;
 import com.predic8.membrane.core.http.LazyCookieMap;
+import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.lang.groovy.GroovyBuiltInFunctions;
 import com.predic8.membrane.core.lang.groovy.PathParametersMap;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxyKey;
 import com.predic8.membrane.core.openapi.util.UriTemplate;
-import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.util.text.SerializationFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.util.FileUtil.readInputStream;
 import static com.predic8.membrane.core.util.URLParamUtil.getParams;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.Collections.emptyMap;
 
 public class ScriptingUtils {
@@ -48,7 +50,11 @@ public class ScriptingUtils {
 
     public static final String BINDING = "fn";
 
-    public static Map<String, Object> createParameterBindings(Router router, Exchange exc, Flow flow, boolean includeJsonObject, SerializationFunction serialization) {
+    /**
+     * @param interceptor the interceptor that runs the script, e.g. for its router and xmlConfig
+     */
+    public static Map<String, Object> createParameterBindings(Interceptor interceptor, Exchange exc, Flow flow, boolean includeJsonObject, SerializationFunction serialization) {
+        final var router = interceptor.getRouter();
 
         var msg = exc.getMessage(flow);
 
@@ -76,12 +82,13 @@ public class ScriptingUtils {
                 params.put("params", qParams);
                 params.put("param", qParams);
             } catch (Exception e) {
-                log.info("Cannot parse query parameter from {}", exc.getRequest().getUri());
+                log.info("Cannot parse query parameter from {}", escapeControlCharsForLog(exc.getRequest().getUri()));
             }
         } else if (flow == RESPONSE) {
             var response = exc.getResponse();
             params.put("response", response);
-            params.put("statusCode", response.getStatusCode());
+            // No response yet, e.g. in an abort flow after the request flow was aborted
+            params.put("statusCode", response != null ? response.getStatusCode() : null);
         }
 
         if (msg != null) {
@@ -96,10 +103,18 @@ public class ScriptingUtils {
             if (includeJsonObject) {
                 try {
                     log.debug("Parsing body as JSON for scripting plugins");
-                    params.put("json", om.readValue(readInputStream(msg.getBodyAsStreamDecoded()), Object.class));
+                    try (final var body = msg.getBodyAsStreamDecoded()) {
+                        params.put("json", om.readValue(readInputStream(body), Object.class));
+                    }
                 } catch (Exception e) {
                     log.info("Can't parse body as JSON: {}", e.getMessage());
                 }
+            }
+        } else {
+            // No message, e.g. no response in an abort flow. Bind null, so a script can test for it instead of
+            // failing on an undefined variable
+            for (var key : List.of("message", "body", "header", "headers", "cookie", "cookies", "json")) {
+                params.put(key, null);
             }
         }
 
@@ -123,7 +138,7 @@ public class ScriptingUtils {
 
         // "fn" is the special key used to set the Groovy Binding.
         // The Groovy Binding allows function invocation in Groovy scripts with ${functionname()} .
-        params.put(BINDING, new GroovyBuiltInFunctions(exc, flow, router, params) {
+        params.put(BINDING, new GroovyBuiltInFunctions(exc, flow, interceptor, params) {
             @Override
             public Object escape(Object o) {
                 return serialization.apply(o);

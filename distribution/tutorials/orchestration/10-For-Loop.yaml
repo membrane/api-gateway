@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://www.membrane-api.io/v7.7.1.json
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.9.0.json
 #
 # Tutorial: Loop over JSON Array
 #
@@ -19,13 +19,14 @@
 api:
   port: 2000
   flow:
-    - for:
-        # Evaluates to a list
-        in: $.fruits
-        language: jsonpath
-        flow:
-          - log:
-              # `it` refers to the current list element
-              message: 'Fruit: ${it["name"]}'
+    - request:
+        - for:
+            # Evaluates to a list
+            in: $.fruits
+            language: jsonpath
+            flow:
+              - log:
+                  # `it` refers to the current list element
+                  message: 'Fruit: ${it["name"]}'
     - return:
         status: 200

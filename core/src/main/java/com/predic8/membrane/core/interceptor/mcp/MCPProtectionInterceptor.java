@@ -44,6 +44,7 @@ import static com.predic8.membrane.core.jsonrpc.JSONRPCRequest.parse;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INVALID_REQUEST;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.error;
 import static com.predic8.membrane.core.mcp.MCPToolsList.METHOD;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.EnumSet.of;
 
 /**
@@ -70,6 +71,7 @@ import static java.util.EnumSet.of;
  *
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/20-MCP-Protection.yaml">tutorials/mcp/20-MCP-Protection.yaml</a>.</p>
  *
+ * @topic 10. AI
  * @yaml
  * <pre><code>
  * - mcpProtection:
@@ -231,7 +233,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return CONTINUE;
         }
 
-        log.info("Rejected MCP request: {}", error.message());
+        log.info("Rejected MCP request: {}", escapeControlCharsForLog(error.message()));
         if (error.notification()) {
             exc.setResponse(statusCode(error.httpStatus()).bodyEmpty().build());
             return ABORT;

@@ -145,7 +145,7 @@ class ApiCatalogRendererTest {
         final var self = CatalogEntry.builder()
                 .aid("example.com:api-catalog").id("api-catalog")
                 .kind(CatalogEntry.ProxyKind.API).name("API Catalog").description("API Catalog")
-                .endpoint(new CatalogEntry.Endpoint("https", "example.com", 443, "/.well-known/api-catalog", "*",
+                .endpoint(new CatalogEntry.Endpoint("/.well-known/api-catalog", "*",
                         "https://example.com/.well-known/api-catalog"))
                 .catalogType(new ApiCatalogRenderer().contentType())
                 .build();

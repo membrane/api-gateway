@@ -32,6 +32,7 @@ import static java.util.EnumSet.of;
 
 /**
  * @description Adds an X-Padding header with random characters to pad message size (request/response).
+ * @topic 3. Security and Validation
  * @yaml
  * <pre><code>
  *  api:

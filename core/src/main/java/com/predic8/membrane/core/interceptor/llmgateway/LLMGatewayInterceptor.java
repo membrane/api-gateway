@@ -35,7 +35,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 
 /**
- * @description Gateway in front of an LLM provider's chat API (OpenAI, Anthropic/Claude, or Google Gemini). It can
+ * @description Gateway in front of an LLM provider's chat API (OpenAI, Anthropic/Claude, Google Gemini, or any service with an OpenAI compatible Chat Completions API). It can
  * share a single provider API key among many clients, authenticate clients and enforce per-user token limits through a
  * store, apply usage policies, and inject a system prompt; token usage is recorded when the response returns. Place it
  * in the flow of an api whose target is the provider's API. Without a store the gateway is stateless and just forwards
@@ -43,7 +43,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
  * <pre>
  * llmGateway:
  *   [ apiKey: &lt;provider-key&gt; ]
- *   claude | openai | google              # the provider (required)
+ *   claude | openai | google | chatCompletions  # the provider (required)
  *   [ policies: ... ]                     # token limits, model rules
  *   [ systemPrompt: ... ]
  *   [ simpleStore ]                       # per-user auth and limits
@@ -119,20 +119,33 @@ public class LLMGatewayInterceptor extends AbstractInterceptor {
             exc.setProperty(MEMBRANE_AI_USER, user);
         }
 
+        var modelInput = exc.getRequest().isPOSTRequest() && llmReq instanceof ModelInputRequest mir ? mir : null;
+
+        // Decided before the shared key is installed, so a request the restrictions cannot be applied to never gets it.
+        if (modelInput == null && isRestricted()) {
+            log.info("Rejected {} {}: the model rules and token limits cannot be applied to this endpoint.", exc.getRequest().getMethod(), exc.getRequest().getUri());
+            exc.setResponse(errorCreator.invalidRequestError("This endpoint is not supported by the gateway."));
+            return ABORT;
+        }
+
         // If APIKey is specified, use that for the LLM. Overwrites keys from the client
         if (apiKey != null) {
             llmReq.setApiKey(apiKey);
         }
 
-        if (!exc.getRequest().isPOSTRequest()) {
+        if (modelInput == null) {
             return CONTINUE;
         }
 
-        if (!(llmReq instanceof ModelInputRequest mir)) {
-            return CONTINUE;
-        }
+        return rewriteModelInput(exc, modelInput, user);
+    }
 
-        return rewriteModelInput(exc, mir, user);
+    /**
+     * Whether model rules, a per-user token budget or a system prompt are configured. Only a request
+     * carrying model input can be checked against them or get the prompt.
+     */
+    private boolean isRestricted() {
+        return !(policies instanceof NullPolicies) || store instanceof AiApiUserStore || systemPrompt != null;
     }
 
     /**

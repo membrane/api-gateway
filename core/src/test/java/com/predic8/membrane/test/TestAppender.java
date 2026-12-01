@@ -13,25 +13,55 @@
    limitations under the License. */
 
 package com.predic8.membrane.test;
+import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeoutException;
 
 public class TestAppender extends AbstractAppender {
 
     private final List<String> messages = new CopyOnWriteArrayList<>();
+    private final List<LogEvent> events = new CopyOnWriteArrayList<>();
 
     public TestAppender(String name) {
         super(name, null, null, false, null);
     }
 
+    /**
+     * Runs the action and returns the messages logged meanwhile by any logger (on any thread).
+     */
+    public static TestAppender captureLog(Callable<?> action) throws Exception {
+        final var root = (Logger) LogManager.getRootLogger();
+        final var appender = new TestAppender("captureLog");
+        appender.start();
+        root.addAppender(appender);
+        try {
+            action.call();
+        } finally {
+            root.removeAppender(appender);
+            appender.stop();
+        }
+        return appender;
+    }
+
     @Override
     public void append(LogEvent event) {
         messages.add(event.getMessage().getFormattedMessage());
+        events.add(event.toImmutable());
+    }
+
+    /**
+     * @return the captured events whose formatted message contains {@code text}, e.g. to check their level or
+     * whether a throwable was attached
+     */
+    public List<LogEvent> eventsContaining(String text) {
+        return events.stream().filter(event -> event.getMessage().getFormattedMessage().contains(text)).toList();
     }
 
     public List<String> getMessages() {

@@ -16,6 +16,7 @@ package com.predic8.membrane.core.util;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.predic8.membrane.core.util.NetworkUtil.*;
 import static java.lang.Long.parseUnsignedLong;
@@ -35,6 +36,64 @@ class NetworkUtilTest {
         assertEquals("[fe80::1]", addBracketsIfIPv6("[fe80::1]"));
         assertEquals("192.168.1.5", addBracketsIfIPv6("192.168.1.5"));
         assertEquals("api.example.com", addBracketsIfIPv6("api.example.com"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "example.com,          example.com",
+            "example.com:8080,     example.com",
+            "192.168.1.5:80,       192.168.1.5",
+            "'[::1]',              '[::1]'",
+            "'[::1]:2000',         '[::1]'",
+            "'[::1]:',             '[::1]'",
+            "'[2001:db8::1]:443',  '[2001:db8::1]'"
+    })
+    void hostWithoutPort_strips_port(String hostHeader, String expected) {
+        assertEquals(expected, hostWithoutPort(hostHeader));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[::1]foo", "[::1]:abc", "[::1]:2000x"})
+    void hostWithoutPort_returns_null_for_invalid_ipv6_suffix(String hostHeader) {
+        assertNull(hostWithoutPort(hostHeader));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"10.0.0.1", "999.0.0.1", "10.0.0", "10.0.65535", "10.1", "10.16777215", "0127.0.0.1", "127.0.0.0001", "10.0.000065535", "10.0016777215", "10", "00010", "2130706433", "::1", "2001:db8::1", "fe80::1%eth0", "[::1]", "[2001:db8::1]"})
+    void isIpLiteral_accepts_ip_literals(String host) {
+        assertTrue(isIpLiteral(host));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"example.com", "localhost", "12345678901", "10.0.0.1.example.com", "1234.0.0.1", "1234.0.0", "10.0.example", "", "[10.0.0.1]", "[example.com]"})
+    void isIpLiteral_rejects_host_names(String host) {
+        assertFalse(isIpLiteral(host));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "10.0.0.1,           10.0.0.1",
+            "10.1,               10.0.0.1",
+            "10.0.65535,         10.0.255.255",
+            "10,                 0.0.0.10",
+            "4294967295,         255.255.255.255",
+            "'::1',              0:0:0:0:0:0:0:1",
+            "'[2001:db8::1]',    2001:db8:0:0:0:0:0:1",
+            "'::ffff:10.0.0.1',  10.0.0.1"
+    })
+    void parseIpLiteral_parses_ip_literals(String host, String expected) {
+        assertEquals(expected, parseIpLiteral(host).orElseThrow().getHostAddress());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"zz:1", "internal.corp:x", "host:8080", "999.0.0.1", "10.0.65536", "10.16777216", "4294967296", "example.com", "localhost", "[10.0.0.1]", "[example.com]"})
+    void parseIpLiteral_rejects_non_literals(String host) {
+        assertTrue(parseIpLiteral(host).isEmpty());
+    }
+
+    @Test
+    void isIpv4Literal_rejects_ipv6() {
+        assertFalse(isIpv4Literal("::ffff:10.0.0.1"));
     }
 
     @ParameterizedTest

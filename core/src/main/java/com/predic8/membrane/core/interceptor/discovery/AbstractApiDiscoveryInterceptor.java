@@ -61,10 +61,6 @@ public abstract class AbstractApiDiscoveryInterceptor extends AbstractIntercepto
             checkPath(getProxy().getKey().getPath());
     }
 
-    /**
-     * Renderer of the format this interceptor publishes. Called once, from {@link #init()}, after
-     * the configuration is complete.
-     */
     protected abstract CatalogRenderer createRenderer();
 
     /**
@@ -89,17 +85,18 @@ public abstract class AbstractApiDiscoveryInterceptor extends AbstractIntercepto
             final var etag = etag(document);
             final var response = ok().contentType(negotiated.contentType()).header(ETAG, etag);
             addHeaders(response, catalog, negotiated);
+            final var head = exc.getRequest().isHEADRequest();
             final var notModified = matchesAny(exc.getRequest().getHeader().getFirstValue(IF_NONE_MATCH), etag);
             if (notModified)
                 response.status(304).bodyEmpty();
             // RFC 9727 requires HEAD on the catalog to answer with the headers but no document.
-            else if (exc.getRequest().isHEADRequest())
+            else if (head)
                 response.bodyEmpty();
             else
                 response.body(document);
             final var built = response.build();
             // RFC 9110 §8.6: without a body, HEAD and 304 announce the length a GET would get.
-            if (notModified || exc.getRequest().isHEADRequest())
+            if (notModified || head)
                 built.getHeader().setContentLength(document.length);
             exc.setResponse(built);
             return RETURN;
@@ -125,30 +122,17 @@ public abstract class AbstractApiDiscoveryInterceptor extends AbstractIntercepto
                 .anyMatch(tag -> tag.equals("*") || tag.equals(etag));
     }
 
-    /**
-     * Renderer that answers this request. Only a format with more than one representation picks
-     * anything but its own renderer.
-     */
     protected CatalogRenderer negotiate(Exchange exc, CatalogRenderer renderer) {
         return renderer;
     }
 
-    /**
-     * Media type of the catalog this interceptor publishes, for other catalogs that link it.
-     */
     String catalogType() {
         return renderer.contentType();
     }
 
-    /**
-     * Headers the format adds to its response, on top of <code>Content-Type</code>.
-     */
     protected void addHeaders(Response.ResponseBuilder response, Catalog catalog, CatalogRenderer negotiated) {
     }
 
-    /**
-     * Name of the configuration element, for messages that tell the operator what to change.
-     */
     protected String elementName() {
         final var element = getClass().getAnnotation(MCElement.class);
         return element == null ? getClass().getSimpleName() : element.name();

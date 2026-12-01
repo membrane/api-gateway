@@ -14,25 +14,36 @@
 
 package com.predic8.membrane.core.util;
 
+import com.predic8.membrane.core.http.DecodingException;
+import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.http.Response;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Random;
 import java.util.zip.Deflater;
+import java.util.zip.GZIPOutputStream;
 
+import static com.predic8.membrane.core.util.MessageUtil.getContentAsStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MessageUtilTest {
 
     @Test
-    void validDeflateBodyReturnsOnlyDecompressedBytes() throws IOException {
+    void validDeflateBodyReturnsOnlyDecompressedBytes() throws Exception {
         // Regression: Chunk.write() added HTTP chunk framing, e.g. "7\r\npayload\r\n".
         // Decoding must return only the original bytes, including for empty and multi-buffer bodies.
         for (String content : new String[]{"", "payload", "x".repeat(4096)}) {
-            assertArrayEquals(content.getBytes(UTF_8),
-                    MessageUtil.getDecompressedData(rawDeflate(content)));
+            assertDecodesTo(content, rawDeflate(content));
         }
     }
 
@@ -42,11 +53,22 @@ class MessageUtilTest {
      * (RFC 1951, no zlib header) is the non-conformant case.
      */
     @Test
-    void zlibWrappedDeflateBodyReturnsOnlyDecompressedBytes() throws IOException {
+    void zlibWrappedDeflateBodyReturnsOnlyDecompressedBytes() throws Exception {
         for (String content : new String[]{"", "payload", "x".repeat(4096)}) {
-            assertArrayEquals(content.getBytes(UTF_8),
-                    MessageUtil.getDecompressedData(zlibDeflate(content)));
+            assertDecodesTo(content, zlibDeflate(content));
         }
+    }
+
+    /**
+     * The decoded bytes are all there, only the Adler-32 checksum at the end of the zlib stream is
+     * cut off.
+     */
+    @Test
+    void truncatedZlibBodyWithoutAdlerTrailerIsRejected() throws Exception {
+        byte[] compressed = zlibDeflate("payload");
+        byte[] truncated = Arrays.copyOf(compressed, compressed.length - 1);
+
+        assertDecodingFails("Truncated deflate stream.", truncated);
     }
 
     @Test
@@ -62,12 +84,171 @@ class MessageUtilTest {
      * input. MessageUtil must reject it instead of repeatedly calling inflate() with no progress.
      */
     @Test
-    void truncatedDeflateBodyDoesNotLoopForever() throws IOException {
+    void truncatedDeflateBodyDoesNotLoopForever() throws Exception {
         byte[] compressed = rawDeflate("payload");
         byte[] truncated = Arrays.copyOf(compressed, compressed.length - 1);
 
         assertTimeoutPreemptively(Duration.ofSeconds(1), () ->
-                assertThrows(IOException.class, () -> MessageUtil.getDecompressedData(truncated)));
+                assertDecodingFails("Truncated deflate stream.", truncated));
+    }
+
+    /**
+     * Membrane has no preset dictionary to offer, so a zlib stream that asks for one cannot be
+     * decoded. It must fail rather than end silently as an empty body.
+     */
+    @Test
+    void deflateBodyRequiringPresetDictionaryIsRejected() throws Exception {
+        var deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, false);
+        deflater.setDictionary("dictionary".getBytes(UTF_8));
+
+        assertDecodingFails("Deflate stream requires a preset dictionary.", deflate("payload", deflater));
+    }
+
+    /**
+     * MEM-38 F-088: a deflate body used to be inflated completely before the stream was returned, so a
+     * consumer reading through a size limit (e.g. the limit interceptor) could not stop the expansion.
+     * The body is truncated at its very end; an eager decoder fails before handing out any byte.
+     */
+    @Test
+    void deflateStreamIsDecodedLazily() throws Exception {
+        final var content = randomText(64 * 1024);
+        final var compressed = rawDeflate(content);
+        final var truncated = Arrays.copyOf(compressed, compressed.length - 1);
+
+        try (final var decoded = getContentAsStream(deflateRequest(truncated))) {
+            assertEquals(content.substring(0, 100), new String(decoded.readNBytes(100), UTF_8));
+        }
+    }
+
+    /**
+     * RFC 9110 8.4.1.3: a recipient SHOULD consider "x-gzip" to be equivalent to "gzip".
+     */
+    @Test
+    void xGzipBodyIsDecodedLikeGzip() throws Exception {
+        final var compressed = gzip("payload");
+        for (String encoding : new String[]{"gzip", "x-gzip", "X-GZIP"}) {
+            assertArrayEquals("payload".getBytes(UTF_8), MessageUtil.getContent(encodedRequest(compressed, encoding)), encoding);
+            try (final var decoded = getContentAsStream(encodedRequest(compressed, encoding))) {
+                assertArrayEquals("payload".getBytes(UTF_8), decoded.readAllBytes(), encoding);
+            }
+        }
+    }
+
+    /**
+     * #3819: "Content-Encoding: gzip" plus "Content-Encoding: br" means "gzip, br" (RFC 9110 5.3).
+     * Membrane does not decode several codings, so the body is returned as it is. Only reading the
+     * first field line used to run the gzip decoder on Brotli bytes.
+     */
+    @Test
+    void codingsOnSeveralFieldLinesAreNotDecoded() throws Exception {
+        final var encoded = "brotli bytes".getBytes(UTF_8);
+        assertArrayEquals(encoded, MessageUtil.getContent(encodedRequest(encoded, "gzip", "br")));
+        try (final var content = getContentAsStream(encodedRequest(encoded, "gzip", "br"))) {
+            assertArrayEquals(encoded, content.readAllBytes());
+        }
+    }
+
+    /**
+     * RFC 9110 5.6.1: empty list elements do not count, so ", gzip," and an empty field line
+     * followed by "gzip" both mean "gzip".
+     */
+    @Test
+    void emptyListElementsAreIgnored() throws Exception {
+        final var compressed = gzip("payload");
+        for (String[] fieldLines : new String[][]{{", gzip,"}, {"", "gzip"}}) {
+            final var description = String.join(" | ", fieldLines);
+            assertArrayEquals("payload".getBytes(UTF_8), MessageUtil.getContent(encodedRequest(compressed, fieldLines)), description);
+            try (final var decoded = getContentAsStream(encodedRequest(compressed, fieldLines))) {
+                assertArrayEquals("payload".getBytes(UTF_8), decoded.readAllBytes(), description);
+            }
+        }
+    }
+
+    /**
+     * The failure names the coding that was decoded, not the empty first field line.
+     */
+    @Test
+    void decodingFailureNamesTheCodingNotTheFirstFieldLine() throws Exception {
+        final var compressed = gzip("payload");
+        final var truncated = Arrays.copyOf(compressed, compressed.length - 1);
+
+        final var e = assertThrows(ReadingBodyException.class, () -> MessageUtil.getContent(encodedRequest(truncated, "", "gzip")));
+        assertEquals("gzip", assertInstanceOf(DecodingException.class, e.getCause()).getContentEncoding());
+    }
+
+    /**
+     * #3839: a 304 may carry Content-Encoding as metadata without content (RFC 9110 8.4, 15.4.5).
+     */
+    @Test
+    void bodylessResponseWithContentEncodingHasEmptyContent() throws Exception {
+        for (String encoding : new String[]{"gzip", "deflate", "br"}) {
+            assertArrayEquals(new byte[0], MessageUtil.getContent(notModified(encoding)), encoding);
+            try (final var content = getContentAsStream(notModified(encoding))) {
+                assertArrayEquals(new byte[0], content.readAllBytes(), encoding);
+            }
+        }
+    }
+
+    @Test
+    void emptyContentLabelledGzipIsRejected() {
+        final var e = assertThrows(ReadingBodyException.class, () -> MessageUtil.getContent(encodedRequest(new byte[0], "gzip")));
+        assertEquals("gzip", assertInstanceOf(DecodingException.class, e.getCause()).getContentEncoding());
+    }
+
+    private static void assertDecodesTo(String expected, byte[] compressed) throws Exception {
+        assertArrayEquals(expected.getBytes(UTF_8), MessageUtil.getContent(deflateRequest(compressed)));
+        try (final var decoded = getContentAsStream(deflateRequest(compressed))) {
+            assertArrayEquals(expected.getBytes(UTF_8), decoded.readAllBytes());
+        }
+    }
+
+    private static void assertDecodingFails(String reason, byte[] compressed) throws Exception {
+        for (Executable decode : new Executable[]{
+                () -> MessageUtil.getContent(deflateRequest(compressed)),
+                () -> getContentAsStream(deflateRequest(compressed)).readAllBytes()}) {
+            final var e = assertThrows(ReadingBodyException.class, decode);
+            final var decoding = assertInstanceOf(DecodingException.class, e.getCause());
+            assertEquals("deflate", decoding.getContentEncoding());
+            assertEquals(reason, decoding.getCause().getMessage());
+        }
+    }
+
+    private static Message deflateRequest(byte[] compressed) throws URISyntaxException {
+        return Request.post("/").body(compressed).header("Content-Encoding", "deflate").build();
+    }
+
+    private static Message encodedRequest(byte[] compressed, String... contentEncodingFieldLines) throws URISyntaxException {
+        final var builder = Request.post("/").body(compressed);
+        for (final var fieldLine : contentEncodingFieldLines)
+            builder.header("Content-Encoding", fieldLine);
+        return builder.build();
+    }
+
+    private static Message notModified(String contentEncoding) throws Exception {
+        final var response = new Response();
+        response.read(new ByteArrayInputStream("""
+                HTTP/1.1 304 Not Modified\r
+                Content-Encoding: %s\r
+                \r
+                """.formatted(contentEncoding).getBytes(UTF_8)), true);
+        return response;
+    }
+
+    private static byte[] gzip(String value) throws IOException {
+        final var compressed = new ByteArrayOutputStream();
+        try (final var gzip = new GZIPOutputStream(compressed)) {
+            gzip.write(value.getBytes(UTF_8));
+        }
+        return compressed.toByteArray();
+    }
+
+    /** Text the compressor cannot shrink much, so the compressed stream spans many input buffers. */
+    private static String randomText(int length) {
+        final var random = new Random(42);
+        final var sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++)
+            sb.append((char) ('a' + random.nextInt(26)));
+        return sb.toString();
     }
 
     private static byte[] rawDeflate(String value) {
@@ -82,9 +263,11 @@ class MessageUtilTest {
         try {
             deflater.setInput(value.getBytes(UTF_8));
             deflater.finish();
-            byte[] compressed = new byte[128];
-            int length = deflater.deflate(compressed);
-            return Arrays.copyOf(compressed, length);
+            final var compressed = new ByteArrayOutputStream();
+            final var buffer = new byte[8192];
+            while (!deflater.finished())
+                compressed.write(buffer, 0, deflater.deflate(buffer));
+            return compressed.toByteArray();
         } finally {
             deflater.end();
         }

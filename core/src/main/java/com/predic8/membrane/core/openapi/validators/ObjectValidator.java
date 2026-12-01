@@ -21,20 +21,17 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.predic8.membrane.core.openapi.util.SchemaUtil;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Schema;
-import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
-import java.util.regex.Pattern;
 
-import static com.predic8.membrane.core.openapi.util.SchemaUtil.getSchemaNameFromRef;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.*;
 import static com.predic8.membrane.core.openapi.util.Utils.joinByComma;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.error;
 import static java.lang.String.format;
-import static java.util.Collections.emptySet;
 
 /**
  * Not supported:
@@ -166,19 +163,18 @@ public class ObjectValidator implements JsonSchemaValidator {
 
         ValidationErrors errors = new ValidationErrors();
 
-        if (schema.getAdditionalProperties() instanceof Schema) {
+        var additional = SchemaUtil.getAdditionalProperties(schema);
+
+        if (additional instanceof Schema<?> s) {
             additionalProperties.forEach((propName, value) ->
-                    errors.add(new SchemaValidator(api, (Schema) schema.getAdditionalProperties()).validate(ctx.addJSONpointerSegment(propName), value)));
+                    errors.add(new SchemaValidator(api, s).validate(ctx.addJSONpointerSegment(propName), value)));
             return errors;
         }
-        if (schema.getAdditionalProperties() instanceof Boolean b) {
+        if (additional instanceof Boolean b) {
             if (b) {
                 return null; // allowed
             }
-            return errors.add(ctx.statusCode(400),
-                    format("Object has the additional %s: %s. But the schema does not allow additional properties.",
-                            propertyOrProperties(additionalProperties.keySet()),
-                            joinByComma(additionalProperties.keySet())));
+            return notAllowed(ctx, additionalProperties.keySet(), "additional");
         }
         // Unknown type – be safe and return an error
         return errors.add(ctx.statusCode(400),
@@ -205,12 +201,8 @@ public class ObjectValidator implements JsonSchemaValidator {
         if (unevaluated.isEmpty())
             return null;
 
-        if (Boolean.FALSE.equals(unevaluatedSchema.getBooleanSchemaValue())) {
-            return error(ctx.statusCode(400),
-                    format("Object has the unevaluated %s: %s. But the schema does not allow unevaluated properties.",
-                            propertyOrProperties(unevaluated.keySet()),
-                            joinByComma(unevaluated.keySet())));
-        }
+        if (Boolean.FALSE.equals(unevaluatedSchema.getBooleanSchemaValue()))
+            return notAllowed(ctx, unevaluated.keySet(), "unevaluated");
         final var errors = new ValidationErrors();
         unevaluated.forEach((propName, value) ->
                 errors.add(new SchemaValidator(api, unevaluatedSchema).validate(ctx.addJSONpointerSegment(propName), value)));
@@ -237,9 +229,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         }
 
         final Map<String, Schema> properties = current.getProperties();
-        final Map<String, Schema> patternProperties = current.getPatternProperties();
-        final var patterns = patternProperties == null ? List.<Pattern>of()
-                : patternProperties.keySet().stream().map(Pattern::compile).toList();
+        final var patterns = getPatternPropertyPatterns(current);
         node.fieldNames().forEachRemaining(name -> {
             if (current.getAdditionalProperties() != null
                 || current.getUnevaluatedProperties() != null && current != schema
@@ -316,27 +306,30 @@ public class ObjectValidator implements JsonSchemaValidator {
         return new SchemaValidator(api, sub).isValid(ctx, node);
     }
 
-    private String propertyOrProperties(Set<String> additionalProperties) {
-        return additionalProperties.size() > 1 ? "properties" : "property";
+    /**
+     * Reports each property at its own location. The status code of the context is kept, so a
+     * violation in a response is a 5xx.
+     */
+    private static ValidationErrors notAllowed(ValidationContext ctx, Set<String> propertyNames, String kind) {
+        final var errors = new ValidationErrors();
+        propertyNames.forEach(name -> errors.add(ctx.addJSONpointerSegment(name),
+                "The property %s is not allowed. The object does not allow %s properties.".formatted(name, kind)));
+        return errors;
     }
 
     private Map<String, JsonNode> getAdditionalProperties(JsonNode node) {
         Map<String, JsonNode> props = new HashMap<>();
-        Set<String> regexes = getRegexes();
+        final var patterns = getPatternPropertyPatterns(schema);
         for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
             String propName = it.next();
             boolean declared = schema.getProperties() != null && schema.getProperties().containsKey(propName);
-            boolean matchesPattern = !regexes.isEmpty() && regexes.stream().anyMatch(r -> Pattern.compile(r).matcher(propName).find());
+            final var matchesPattern = patterns.stream().anyMatch(p -> p.matcher(propName).find());
             // Properties that match the pattern are not considered additional
             if (!declared && !matchesPattern) {
                 props.put(propName, node.get(propName));
             }
         }
         return props;
-    }
-
-    private @NotNull Set<String> getRegexes() {
-        return schema.getPatternProperties() != null ? ((Map<String, ?>) schema.getPatternProperties()).keySet() : emptySet();
     }
 
     private ValidationErrors validateRequiredProperties(ValidationContext ctx, JsonNode node) {
@@ -425,7 +418,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         ValidationErrors errors = new ValidationErrors();
 
         getPatternPropertiesFromSchema().forEach((regex, propSchema) -> {
-            Pattern pattern = Pattern.compile(regex);
+            final var pattern = compilePatternPropertyRegex(regex);
 
             for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
                 String fieldName = it.next();

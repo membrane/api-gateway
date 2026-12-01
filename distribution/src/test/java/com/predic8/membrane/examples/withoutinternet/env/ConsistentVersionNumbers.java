@@ -142,8 +142,6 @@ public class ConsistentVersionNumbers {
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/extending-membrane/embedding-java/pom.xml"), false, versionTransformer);
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/extending-membrane/custom-interceptor/pom.xml"), false, versionTransformer);
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/xml/stax-interceptor/pom.xml"), false, versionTransformer);
-		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/web-services-soap/add-soap-header/pom.xml"), false, versionTransformer);
-		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/xml/basic-xml-interceptor/pom.xml"), false, versionTransformer);
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/websockets/custom-websocket-interceptor/standalone/pom.xml"), false, versionTransformer);
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/websockets/custom-websocket-interceptor/embedded/pom.xml"), false, versionTransformer);
 
@@ -158,6 +156,9 @@ public class ConsistentVersionNumbers {
 		// in the tree (tutorials/operation/grafana, .../loki) start Prometheus/Grafana,
 		// not Membrane, and are none of this rewriter's business.
 		handleDockerScriptFile(new File(baseDirectory.getAbsolutePath(), "/distribution/router/docker-compose.yml"), versionTransformer);
+		for (final var file : List.of("Dockerfile", "docker-compose.yml", "10-Mount-Configuration.md")) {
+			handleDockerScriptFile(new File(baseDirectory.getAbsolutePath(), "/distribution/tutorials/docker/" + file), versionTransformer);
+		}
 	}
 
 	private static void handleConstants(File file, VersionTransformer versionTransformer) throws Exception {

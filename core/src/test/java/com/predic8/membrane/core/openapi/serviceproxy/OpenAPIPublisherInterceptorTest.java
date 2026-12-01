@@ -30,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.util.*;
@@ -120,6 +121,18 @@ public class OpenAPIPublisherInterceptorTest {
         assertTrue(OpenAPITestUtils.getMapFromResponse(get).size() >= 27);
     }
 
+    /**
+     * Routing ignores path parameters and merges duplicate slashes, see Request.getRoutingPath(). The documentation
+     * must be served for such a path as well.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/api-doc;x=1", "//api-doc"})
+    void getApiDirectoryWithRoutingPath(String testPath) throws Exception {
+        get.getRequest().setUri(testPath);
+        assertEquals(RETURN, interceptor.handleRequest(get));
+        assertTrue(OpenAPITestUtils.getMapFromResponse(get).size() >= 27);
+    }
+
     @ParameterizedTest
     @MethodSource("metaParameters")
     void getHTMLOverview(String testPath) {
@@ -158,7 +171,7 @@ public class OpenAPIPublisherInterceptorTest {
         get.getRequest().setUri("/api-docs/wrong-id-0");
         assertEquals(RETURN, prodInterceptor.handleRequest(get));
         assertEquals(404, get.getResponse().getStatusCode());
-        assertEquals("OpenAPI document with the id wrong-id-0 not found.",
+        assertEquals("OpenAPI document with the id wrong-id-0 not found. See /api-docs for the available documents.",
                 om.readTree(get.getResponse().getBodyAsStringDecoded()).get("detail").asText());
     }
 

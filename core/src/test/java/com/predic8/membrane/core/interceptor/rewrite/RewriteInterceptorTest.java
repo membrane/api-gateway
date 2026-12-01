@@ -36,6 +36,8 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Type.REDIRECT_TEMPORARY;
 import static com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Type.REWRITE;
 import static com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.URL_NOT_PROCESSABLE;
+import static com.predic8.membrane.test.TestAppender.captureLog;
+import static org.apache.logging.log4j.Level.INFO;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class RewriteInterceptorTest {
@@ -122,6 +124,29 @@ public class RewriteInterceptorTest {
 		assertEquals(REDIRECT_TEMPORARY, new Mapping("^/store/(.*)", "https://example.com/shop/$1", null).getDo());
 	}
 
+	/**
+	 * The default of 'do' is derived from 'to' whenever it is read, it must not be frozen by the first read.
+	 */
+	@Test
+	void doDefaultFollowsTo() {
+		final var mapping = new Mapping();
+		mapping.setFrom("^/store/(.*)");
+		mapping.setTo("/shop/$1");
+		assertEquals(REWRITE, mapping.getDo());
+		mapping.setTo("https://example.com/shop/$1");
+		assertEquals(REDIRECT_TEMPORARY, mapping.getDo());
+	}
+
+	@Test
+	void longDescriptionWithDefaultDo() {
+		final var mapping = new Mapping();
+		mapping.setFrom("^/store/(.*)");
+		mapping.setTo("/shop/$1");
+		final var interceptor = new RewriteInterceptor();
+		interceptor.setMappings(new ArrayList<>(List.of(mapping)));
+		assertTrue(interceptor.getLongDescription().contains("REWRITE"), interceptor.getLongDescription());
+	}
+
 	@Test
 	void storeSample() throws URISyntaxException {
 		exc.setRequest(get("/store/products/").build());
@@ -135,6 +160,7 @@ public class RewriteInterceptorTest {
 		exc.setProxy(sp);
 		exc.getDestinations().add("/buy/banana/%");
 		var req = new Request();
+		req.setUri("/store/x");
 		req.getHeader().setContentType(APPLICATION_JSON);
 		exc.setRequest(req);
 		assertEquals(RETURN, rewriter.handleRequest(exc));
@@ -157,7 +183,7 @@ public class RewriteInterceptorTest {
 
 		exc.setProxy(sp);
 		exc.getDestinations().add("http://backend.example.com/buy/banana/%");
-		exc.setRequest(new Request());
+		exc.setRequest(get("/store/x").build());
 		assertEquals(RETURN, prodRewriter.handleRequest(exc));
 
 		final var json = om.readTree(exc.getResponse().getBodyAsStream());
@@ -166,6 +192,32 @@ public class RewriteInterceptorTest {
 		assertTrue(json.get("detail").asText().startsWith(URL_NOT_PROCESSABLE), json.get("detail").asText());
 		assertFalse(json.toString().contains("backend.example.com"), json.toString());
 		assertFalse(json.toString().toLowerCase().contains("rewrit"), json.toString());
+	}
+
+	@Test
+	void invalidURIInProductionIsLoggedOnce() throws Exception {
+		final var prodRewriter = new RewriteInterceptor();
+		prodRewriter.setMappings(new ArrayList<>(List.of(new Mapping("^/store/(.*)", "/shop/$1", null))));
+		prodRewriter.init(DummyTestRouter.productionRouter());
+
+		assertInvalidURILoggedOnce(prodRewriter);
+	}
+
+	@Test
+	void invalidURIIsLoggedOnce() throws Exception {
+		assertInvalidURILoggedOnce(rewriter);
+	}
+
+	private void assertInvalidURILoggedOnce(RewriteInterceptor rewriter) throws Exception {
+		exc.setProxy(sp);
+		exc.getDestinations().add("http://backend.example.com/buy/banana/%");
+		exc.setRequest(get("/store/x").build());
+
+		final var log = captureLog(() -> rewriter.handleRequest(exc));
+		final var logged = log.eventsContaining("/buy/banana/%").stream()
+				.filter(event -> event.getLevel().isMoreSpecificThan(INFO))
+				.toList();
+		assertEquals(1, logged.size(), log.getMessages().toString());
 	}
 
 
@@ -184,18 +236,228 @@ public class RewriteInterceptorTest {
 		assertEquals("/shop/v2/x", exc.getRequest().getUri());
 	}
 
+	/**
+	 * A target URL with a path is used as it is, a rewriter does not change it.
+	 */
 	@Test
-	void templateTargetWithBasePathIsRewritten() throws URISyntaxException {
-		final var basePathRewriter = new RewriteInterceptor();
-		basePathRewriter.setMappings(new ArrayList<>(List.of(new Mapping("^/api/(.*)", "/v2/$1", null))));
-		basePathRewriter.init(new DummyTestRouter());
-
+	void templateTargetWithBasePathIsNotRewritten() throws URISyntaxException {
 		exc.setRequest(get("/store/x").build());
 		exc.setProxy(templateTargetProxy());
 
 		assertEquals(CONTINUE, di.handleRequest(exc));
-		assertEquals(CONTINUE, basePathRewriter.handleRequest(exc));
-		assertEquals("http://backend.example.com:8080/v2/${header.tenant}", exc.getDestinations().getFirst());
+		assertEquals(CONTINUE, rewriter(new Mapping("^/api/(.*)", "/v2/$1", null)).handleRequest(exc));
+		assertEquals("http://backend.example.com:8080/api/${header.tenant}", exc.getDestinations().getFirst());
+	}
+
+	@Test
+	void targetUrlWithPathIsNotRewritten() throws URISyntaxException {
+		exc.setRequest(get("/api/x").build());
+		exc.setProxy(targetUrlProxy("http://backend.example.com/api/orders"));
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(CONTINUE, rewriter(new Mapping("^/api/(.*)", "/v2/$1", null)).handleRequest(exc));
+		assertEquals("http://backend.example.com/api/orders", exc.getDestinations().getFirst());
+		assertEquals("/v2/x", exc.getRequest().getUri());
+	}
+
+	/**
+	 * A target URL with a path is used as it is, also when a destination replaced it, e.g. set by a balancer.
+	 */
+	@Test
+	void replacedDestinationOfTargetUrlWithPathIsNotRewritten() throws URISyntaxException {
+		exc.setRequest(get("/store/x").build());
+		exc.setProxy(targetUrlProxy("http://backend.example.com/api/orders"));
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		exc.setDestinations(new ArrayList<>(List.of("http://node.example.com/store/x")));
+		assertEquals(CONTINUE, rewriter.handleRequest(exc));
+		assertEquals("http://node.example.com/store/x", exc.getDestinations().getFirst());
+		assertEquals("/shop/v2/x", exc.getRequest().getUri());
+	}
+
+	@Test
+	void redirect() throws URISyntaxException {
+		final var redirector = rewriter(new Mapping("^/old/(.*)", "/new/$1", "redirect-permanent"));
+		exc.setRequest(get("/old/x?a=1").build());
+		exc.setProxy(sp);
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(RETURN, redirector.handleRequest(exc));
+		assertEquals(301, exc.getResponse().getStatusCode());
+		assertEquals("/new/x?a=1", exc.getResponse().getHeader().getFirstValue("Location"));
+	}
+
+	/**
+	 * A raw backslash must not reach the Location header, browsers resolve '/\evil.example' to another host.
+	 */
+	@Test
+	void redirectEscapesBackslash() throws URISyntaxException {
+		final var redirector = rewriter(new Mapping("^/old\\?next=([^/]+)$", "/$1", "redirect-temporary"));
+		exc.setRequest(get("/").build());
+		exc.getRequest().setUri("/old?next=\\evil.example"); // raw like on the wire, get() would escape it
+		exc.setProxy(sp);
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(RETURN, redirector.handleRequest(exc));
+		assertEquals("/%5Cevil.example", exc.getResponse().getHeader().getFirstValue("Location"));
+	}
+
+	/**
+	 * A captured group must not turn a relative redirect into one to another host, see issue #3589.
+	 */
+	@Test
+	void redirectMustNotLeaveHostThroughCapturedGroup() throws Exception {
+		assertRedirectRejected(new Mapping("^/old(/.*)", "$1", "redirect-temporary"), "/old//evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "$1", "redirect-temporary"), "/old/https://evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "$1", "redirect-temporary"), "/old/https:evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "/$1", "redirect-temporary"), "/old//evil.example/x");
+	}
+
+	/**
+	 * A 'from' without '^' keeps the part of the path in front of the match, which can name another host.
+	 */
+	@Test
+	void redirectMustNotLeaveHostThroughUnmatchedPrefix() throws Exception {
+		assertRedirectRejected(new Mapping("/old", "https://trusted.example/new", "redirect-temporary"), "//evil.example/x/old");
+		assertRedirectRejected(new Mapping("/old", "/new", "redirect-temporary"), "//evil.example/x/old");
+	}
+
+	/**
+	 * A captured group must not change the host that 'to' names.
+	 */
+	@Test
+	void redirectMustNotChangeConfiguredHost() throws Exception {
+		assertRedirectRejected(new Mapping("^/old/(.*)", "https://trusted.example$1", "redirect-temporary"), "/old/@evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "https://trusted.example$1", "redirect-temporary"), "/old/.evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "https://trusted.example$1", "redirect-temporary"), "/old/:8080@evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "https://trusted.example$1", "redirect-temporary"), "/old/%5C@evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "https:$1", "redirect-temporary"), "/old///evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "https://$1.example.com/", "redirect-temporary"), "/old/evil.example/x");
+		assertRedirectRejected(new Mapping("^/old/(.*)", "//trusted.example$1", "redirect-temporary"), "/old/@evil.example/x");
+	}
+
+	/**
+	 * A host that the configuration names is not under the control of the client.
+	 */
+	@Test
+	void redirectToConfiguredHost() throws URISyntaxException {
+		assertEquals("//cdn.example.com//x", redirectLocation(new Mapping("^/old/(.*)", "//cdn.example.com/$1", "redirect-temporary"), "/old//x"));
+		assertEquals("https://new.example.com//x", redirectLocation(new Mapping("^/old/(.*)", "https://new.example.com/$1", null), "/old//x"));
+		assertEquals("/new//x", redirectLocation(new Mapping("^/old/(.*)", "/new/$1", "redirect-temporary"), "/old//x"));
+		assertEquals("https://trusted.example/x", redirectLocation(new Mapping("^/old(.*)", "https://trusted.example$1", "redirect-temporary"), "/old/x"));
+		assertEquals("https://trusted.example?q=1", redirectLocation(new Mapping("^/old(.*)", "https://trusted.example$1", "redirect-temporary"), "/old?q=1"));
+		assertEquals("https://trusted.example", redirectLocation(new Mapping("^/old(.*)", "https://trusted.example$1", "redirect-temporary"), "/old"));
+		assertEquals("/x/new", redirectLocation(new Mapping("/old", "/new", "redirect-temporary"), "/x/old"));
+	}
+
+	@Test
+	void configuredHost() {
+		assertTrue(RewriteInterceptor.isConfiguredHost("/x", "/$1"));
+		assertTrue(RewriteInterceptor.isConfiguredHost("/x", "https://a.example/new"));
+		assertTrue(RewriteInterceptor.isConfiguredHost("https://a.example/x", "https://a.example$1"));
+		assertTrue(RewriteInterceptor.isConfiguredHost("https://a.example?x", "https://a.example$1"));
+		assertFalse(RewriteInterceptor.isConfiguredHost("//b.example/x", "/$1"));
+		assertFalse(RewriteInterceptor.isConfiguredHost("https://a.example.b.example/x", "https://a.example$1"));
+		assertFalse(RewriteInterceptor.isConfiguredHost("https://b.example/x", "https://$1.example/"));
+		assertFalse(RewriteInterceptor.isConfiguredHost("http://a.example/x", "https://a.example$1"));
+		// a browser removes tabs and newlines and skips leading spaces and control characters
+		assertFalse(RewriteInterceptor.isConfiguredHost("/\t/b.example/x", "/$1"));
+		assertFalse(RewriteInterceptor.isConfiguredHost(" //b.example/x", "$1"));
+		assertFalse(RewriteInterceptor.isConfiguredHost("\u0001//b.example/x", "$1"));
+	}
+
+	@Test
+	void literalPrefix() {
+		assertEquals("https://a.example/", RewriteInterceptor.literalPrefix("https://a.example/$1"));
+		assertEquals("https://a.example", RewriteInterceptor.literalPrefix("https://a.example${name}/x"));
+		assertEquals("https://a.example", RewriteInterceptor.literalPrefix("https://a.example\\$1"));
+		assertEquals("", RewriteInterceptor.literalPrefix("$1"));
+		assertEquals("/new", RewriteInterceptor.literalPrefix("/new"));
+	}
+
+	private void assertRedirectRejected(Mapping mapping, String uri) throws Exception {
+		assertNull(redirectLocation(mapping, uri), uri);
+		assertEquals(400, exc.getResponse().getStatusCode(), uri);
+		assertEquals("https://membrane-api.io/problems/user/path", om.readTree(exc.getResponse().getBodyAsStream()).get("type").asText());
+	}
+
+	private String redirectLocation(Mapping mapping, String uri) throws URISyntaxException {
+		exc = new Exchange(null);
+		exc.setRequest(get("/").build());
+		exc.getRequest().setUri(uri); // raw like on the wire
+		exc.setProxy(sp);
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(RETURN, rewriter(mapping).handleRequest(exc));
+		return exc.getResponse().getHeader().getFirstValue("Location");
+	}
+
+	/**
+	 * A leading '//' of the request path is not the start of an authority, 'prefix' must not get lost.
+	 */
+	@Test
+	void redirectKeepsLeadingDoubleSlash() throws URISyntaxException {
+		exc.setRequest(get("/").build());
+		exc.getRequest().setUri("//prefix/old/x");
+		exc.setProxy(sp);
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(CONTINUE, rewriter(new Mapping("^/old/(.*)", "/new/$1", "redirect-temporary")).handleRequest(exc));
+		assertNull(exc.getResponse());
+		assertEquals(RETURN, rewriter(new Mapping("^//prefix/old/(.*)", "/new/$1", "redirect-temporary")).handleRequest(exc));
+		assertEquals("/new/x", exc.getResponse().getHeader().getFirstValue("Location"));
+	}
+
+	/**
+	 * The destination of a target URL template with a base path is the unevaluated template. A redirect must not
+	 * match it and put the template into the Location header, see issue #3531.
+	 */
+	@Test
+	void redirectDoesNotMatchTemplateTarget() throws URISyntaxException {
+		exc.setRequest(get("/").build());
+		exc.setProxy(templateTargetProxy());
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(CONTINUE, rewriter(new Mapping("^/api/(.*)", "/v2/$1", "redirect-temporary")).handleRequest(exc));
+		assertNull(exc.getResponse());
+		assertEquals("http://backend.example.com:8080/api/${header.tenant}", exc.getDestinations().getFirst());
+	}
+
+	@Test
+	void redirectMatchesRequestPathWithTemplateTarget() throws URISyntaxException {
+		exc.setRequest(get("/api/orders").build());
+		exc.setProxy(templateTargetProxy());
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(RETURN, rewriter(new Mapping("^/api/(.*)", "/v2/$1", "redirect-temporary")).handleRequest(exc));
+		assertEquals("/v2/orders", exc.getResponse().getHeader().getFirstValue("Location"));
+	}
+
+	/**
+	 * A target URL with a base path is the destination of every request, a redirect must not disclose it.
+	 */
+	@Test
+	void redirectDoesNotMatchTargetBasePath() throws URISyntaxException {
+		exc.setRequest(get("/public").build());
+		exc.setProxy(targetUrlProxy("http://backend.example.com/internal/orders"));
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		assertEquals(CONTINUE, rewriter(new Mapping("^/internal/(.*)", "/v2/$1", "redirect-temporary")).handleRequest(exc));
+		assertNull(exc.getResponse());
+	}
+
+	private static RewriteInterceptor rewriter(Mapping... mappings) {
+		final var interceptor = new RewriteInterceptor();
+		interceptor.setMappings(new ArrayList<>(List.of(mappings)));
+		interceptor.init(new DummyTestRouter());
+		return interceptor;
+	}
+
+	private static ServiceProxy targetUrlProxy(String url) {
+		final var proxy = new ServiceProxy();
+		proxy.getTarget().setUrl(url);
+		proxy.init(new DummyTestRouter());
+		return proxy;
 	}
 
 	private static ServiceProxy templateTargetProxy() {

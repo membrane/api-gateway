@@ -236,7 +236,7 @@ public class XmlDomBody extends AbstractBody {
      */
     private static byte[] serialize(Document doc) {
         try {
-            Transformer transformer = XMLUtil.newHardenedBestEffortTransformerFactory().newTransformer();
+            Transformer transformer = XMLUtil.newSerializer();
             transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no");
             transformer.setOutputProperty(OutputKeys.ENCODING, UTF_8.name());
             // Writing to a stream rather than a Writer lets the Transformer apply the encoding
@@ -276,8 +276,9 @@ public class XmlDomBody extends AbstractBody {
     }
 
     @Override
-    protected void readLocal() {
+    protected boolean readChunksWithin(long maxLength) {
         // nothing to read, the content was passed to the constructor
+        return true;
     }
 
     @Override

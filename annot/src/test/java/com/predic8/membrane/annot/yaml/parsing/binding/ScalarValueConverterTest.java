@@ -90,7 +90,10 @@ class ScalarValueConverterTest {
         return Stream.of(
                 Arguments.of(IntegerAttributes.class, "5", 5),
                 Arguments.of(EnumAttributes.class, "\"FAST\"", FAST),
-                Arguments.of(StringAttributes.class, "\"value\"", "value")
+                Arguments.of(StringAttributes.class, "\"value\"", "value"),
+                Arguments.of(StringAttributes.class, "30000", "30000"),
+                Arguments.of(StringAttributes.class, "1.5", "1.5"),
+                Arguments.of(StringAttributes.class, "true", "true")
         );
     }
 
@@ -98,6 +101,13 @@ class ScalarValueConverterTest {
     void stringOtherAttributeRejectsNestedObject() {
         assertThrows(ConfigurationParsingException.class,
                 () -> coerceOtherAttribute(StringAttributes.class, "{\"nested\":true}"));
+    }
+
+    @Test
+    void otherAttributeRejectsNullValue() {
+        var e = assertThrows(ConfigurationParsingException.class,
+                () -> coerceOtherAttribute(StringAttributes.class, "null"));
+        assertEquals("Value of 'timeout' must not be null.", e.getMessage());
     }
 
     private Object coerce(String json, Class<?> wanted) throws Exception {

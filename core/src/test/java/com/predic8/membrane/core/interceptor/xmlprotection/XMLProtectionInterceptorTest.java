@@ -135,7 +135,7 @@ class XMLProtectionInterceptorTest {
     /**
      * A body that cannot be read is not this plugin's to answer for, so the exception travels on
      * rather than becoming an XML verdict. Who it is reported to, and as what, is decided centrally
-     * by {@link com.predic8.membrane.core.exceptions.ProblemDetails#bodyFailure} and covered
+     * by {@link com.predic8.membrane.core.exceptions.BodyFailureProblems#bodyFailure} and covered
      * end-to-end - through a router, which this test does not have - in
      * {@code RequestBodyDecodingTest}.
      */
@@ -293,6 +293,22 @@ class XMLProtectionInterceptorTest {
         assertEquals(ABORT, interceptor().handleRequest(exc));
         assertRejectedByPolicy(exc);
         assertTrue(bodyOf(exc).contains("External entity"));
+    }
+
+    @Test
+    @DisplayName("An internal entity is a security violation, even while DTDs are being removed")
+    void internalEntityIsRejected() throws Exception {
+        final var exc = xml("""
+                <?xml version="1.0"?>
+                <!DOCTYPE foo [
+                     <!ENTITY e "expanded">
+                   ]>
+                <foo a="&e;"/>
+                """);
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertRejectedByPolicy(exc);
+        assertTrue(bodyOf(exc).contains("Entity declaration"));
     }
 
     @Test

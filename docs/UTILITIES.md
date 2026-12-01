@@ -9,7 +9,7 @@ Keep this file in sync when adding, renaming or removing a util class.
 | Class | Purpose |
 |---|---|
 | `StringUtil` | Truncate/tail, mask non-printable chars, add line numbers, split by comma, `yes`/`no` flag parsing, last element of a comma list |
-| `TextUtil` | Charset lookup, encoding detection from byte order mark or zero-byte pattern (`detectEncoding`), XML pretty-print, glob→regex, English list ("a, b and c"), capitalize, escape quotes, multiline indent handling (`unifyIndent`, `getLines`) |
+| `TextUtil` | Charset lookup, encoding detection from byte order mark or zero-byte pattern (`detectEncoding`), XML pretty-print, glob→regex, English list ("a, b and c"), capitalize, escape quotes, escape values for log lines (`escapeForLog` for quoted fields, `escapeControlCharsForLog` for untrusted values inside a message), multiline indent handling (`unifyIndent`, `getLines`) |
 | `SerializationUtil`, `SerializationFunction` | Pick a serializer by mime type or `Serialization`; path/header value encoding |
 | `ToJsonSerializer`, `ToTextSerializer`, `ToURLSerializer`, `ToXMLSerializer` | `Object` → JSON / plain text / URL-encoded / XML string |
 | `TerminalColors` | ANSI colors for console output, with global enable/disable |
@@ -20,18 +20,19 @@ Keep this file in sync when adding, renaming or removing a util class.
 
 | Class | Purpose |
 |---|---|
-| `HttpUtil` | Line reading, `X-Forwarded-For`, GMT date format, header creation, HTML error responses, status code messages, idempotent-method check, token/whitespace char classes |
+| `HttpUtil` | Line reading, `X-Forwarded-For`, GMT date format, header creation, HTML error responses, status code messages, idempotent-method check, cross-origin (CSRF) check, token/whitespace char classes, `isToken`, `containsWhitespace` (incl. NEL) |
 | `MediaTypeUtil` | Most specific matching media type from a set |
 | `ContentTypeDetector` | Effective content type of a `Message` |
 | `http/SSEParser` | Incremental Server-Sent Events parser (`SSEEvent` with `json()`) |
 | `URI`, `URIFactory` | Membrane's own URI type and its configurable factory (illegal characters, backslashes); use instead of `java.net.URI` where lenient parsing is needed |
 | `URIUtil` | File path ↔ file URI conversion, path-char encoding, normalization |
 | `URIValidationUtil` | RFC 3986 character classes and host/port validation |
-| `URLUtil` | Authority, path+query, name component, port of a URL |
-| `URLParamUtil` | Query/form parameters from an `Exchange`; build, parse and encode query strings |
+| `URLUtil` | Authority, path+query, name component, port of a URL; scheme and authority of a URL reference as a browser reads it (`getSchemeAndAuthority`, for open-redirect checks) |
+| `URLParamUtil` | Query/form parameters from an `Exchange`; build, parse and encode query strings; mask query values for logging |
 | `UrlNormalizer` | Normalize a base URL |
 | `UriIllegalCharacterDetector` | Detect illegal characters in URIs |
 | `WebServerUtil` | Content type by file extension for static serving |
+| `StompUtil` | STOMP CONNECT/STOMP frame check; whether an exchange became a tunnel without an HTTP response |
 | `ip/IPv6Util` | IPv6 address validation |
 
 ## Messages, SOAP, JSON, XML
@@ -40,14 +41,20 @@ Keep this file in sync when adding, renaming or removing a util class.
 |---|---|
 | `util/MessageUtil` | Message body as stream/bytes, decompression |
 | `util/SOAPUtil` | SOAP detection/analysis (1.1 and 1.2), build SOAP faults, extract fault details and body |
+| `util/SOAPEnvelopeReader` | Package-private; reads a message event by event for `SOAPUtil.analyseSOAPMessage` and `validateSOAPEnvelope` (envelope structure and well-formedness checks) |
 | `util/soap/SoapVersion`, `util/soap/WSDLUtil` | SOAP version constants; rewrite relative WSDL paths |
 | `util/wsdl/parser/*` | Lightweight WSDL model (`Definitions`, `Binding`, `Operation`, `Port`, ...) |
-| `util/json/JsonUtil` | Parse body to `ObjectNode`, set JSON body, scalar → `JsonNode` |
+| `util/json/JsonUtil` | Parse body to `ObjectNode`, read exactly one JSON value (`readSingleValue`, errors with line/column as `InvalidJsonException`), set JSON body, scalar → `JsonNode`, escape JSON Pointer segment (RFC 6901) |
 | `util/json/JsonToXml` | JSON → XML conversion |
-| `util/xml/XMLUtil` | XML operations (parsing, namespaces, XPath) |
+| `util/xml/XMLUtil` | XML operations (parsing, namespaces, XPath); `newSerializer()` for DOM → text/bytes (JDK serializer, use instead of `TransformerFactory.newInstance()`) |
 | `util/xml/XMLEncodingUtil` | XML character encoding |
 | `util/xml/NormalizeXMLForJsonUtil` | Normalize XML for JSON conversion |
+| `util/xml/schema/XmlSchemaMapping` | XSD-driven XML ↔ JSON conversion of whole documents (`xml2Json`/`json2Xml` with `xmlSchema`) |
+| `util/xml/schema/XsdToSchema` | XSD declarations → OpenAPI schemas (WSDL message parts: `interceptor.soap2json.WsdlPartsToSchema`) |
+| `util/xml/schema/Xml2JsonMapper`, `Json2XmlTransformer` | XML element → JSON and JSON → XML element, following an XSD-derived schema |
+| `util/xml/schema/XsdDomUtil`, `XsdContentModel` | XSD DOM traversal: name/type resolution across imports and includes, content models |
 | `util/MapNamespaceContext` | `NamespaceContext` backed by a map (XPath) |
+| `config/xml/XmlConfig.global`, `localOrGlobal` | The global `xmlConfig` from `components`, or a local one that replaces it (XPath namespaces) |
 | `util/LSInputImpl` | `LSInput` implementation for schema resolvers |
 
 ## Collections, bytes, errors, concurrency
@@ -69,13 +76,15 @@ Keep this file in sync when adding, renaming or removing a util class.
 |---|---|
 | `util/FileUtil` | Read/write streams, xml/json file detection, slash handling, resolve, directory part |
 | `util/OSUtil` | OS detection, backslash fixing, Windows path detection |
-| `util/NetworkUtil` | IPv4/IPv6 helpers (brackets, dotted quad, CIDR prefix match) |
+| `util/NetworkUtil` | IPv4/IPv6 helpers (brackets, host header without port, IP literal detection and parsing without DNS, dotted quad, CIDR prefix match) |
 | `util/DNSCache` | Cached reverse DNS lookups |
 | `util/SecurityUtils` | Password hash helpers (`crypt`-compatible, salt extraction) |
 | `util/security/BasicAuthenticationUtil` | Parse/create `Authorization: Basic` headers |
-| `util/DateAndTimeUtil` | Pretty-print time spans |
+| `util/DateAndTimeUtil` | Pretty-print time spans, parse configured ISO dates |
 | `util/Util` | Grab bag: line count, socket shutdown, thread pool, split by comma |
+| `util/SystemPropertyUtil` | Tuning settings from JVM system properties; positive integer with default, invalid value names the property |
 | `util/ClassFinder` | Classpath scanning |
+| `util/ExtensionLoader` | Create the implementation of an optional Membrane extension (Kafka, JMS) by class name; `ConfigurationException` if missing |
 | `util/ComparatorFactory` | Comparators for admin-console statistics tables |
 | `util/BeanDefinitionBasePathUtil` | Resolve base location of a Spring bean definition |
 | `util/MemcachedConnector`, `util/RedisConnector` | Cache backends |
@@ -86,9 +95,9 @@ Keep this file in sync when adding, renaming or removing a util class.
 | Class | Purpose |
 |---|---|
 | `OpenAPIUtil` | API id/version, 3.x vs Swagger 2 detection, path/parameter/property lookup, explode/query checks |
-| `SchemaUtil` | `$ref` resolution, effective type, string/array/scalar/object checks, parse scalar by schema |
+| `SchemaUtil` | `$ref` resolution, effective type, decoding schema for several applying schemas, string/array/scalar/object checks, item schema by position (`prefixItems`/`items`), parse scalar by schema, cached `patternProperties` regexes (invalid → `OpenAPIParsingException`) |
 | `UriUtil` | Trim/ensure slashes, strip query, rewrite URL parts (not the same as `util/URIUtil`) |
-| `Utils` | Format validators (UUID, e-mail, date, IP, ISO codes, ...), stream/string conversion, validator request/response builders |
+| `Utils` | Format validators (UUID, e-mail, date, IP, ISO codes, ...), stream/string conversion, exact decimal conversion and divisibility, validator request/response builders |
 | `UriTemplateMatcher` | Match request paths against OpenAPI URI templates |
 | `UriTemplate` | Precompiled URI template (OpenAPI path templating, optionally regex literal parts); non-throwing match for hot paths (routing, validation) |
 | `OpenAPI32Parser` | OpenAPI 3.2 parsing shim |

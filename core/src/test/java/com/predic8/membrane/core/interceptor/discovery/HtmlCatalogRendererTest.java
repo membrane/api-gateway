@@ -109,7 +109,7 @@ class HtmlCatalogRendererTest {
     void optionalOpenApiMembersMayAllBeMissing() {
         CatalogEntry sparse = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .license(new CatalogEntry.License(null, null))
                 .operations(List.of(new CatalogOperation("GET", "/things", null, null, List.of(), false)))
                 .build();
@@ -206,7 +206,7 @@ class HtmlCatalogRendererTest {
     void operationsAreGroupedByTheirFirstTag() {
         CatalogEntry mixed = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .operations(List.of(
                         new CatalogOperation("GET", "/products", "getProducts", null, List.of("Products", "Catalog"), false),
                         new CatalogOperation("GET", "/health", "getHealth", null, List.of(), false)))
@@ -224,7 +224,7 @@ class HtmlCatalogRendererTest {
     void tagGroupsFollowTheOrderOfTheDocumentsTags() {
         final var entry = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .documentTags(List.of("Orders", "Products"))
                 .operations(List.of(
                         new CatalogOperation("GET", "/health", "getHealth", null, List.of(), false),
@@ -249,7 +249,7 @@ class HtmlCatalogRendererTest {
         final var entry = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X")
                 .description("![Logo](https://example.com/logo.png)\n\nShowcases [REST](https://example.com/rest) API\ndesign.\n\nMore details.")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .build();
 
         final var html = render(catalog(entry));
@@ -280,7 +280,7 @@ class HtmlCatalogRendererTest {
     private static CatalogEntry describedWith(String description) {
         return CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description(description)
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .build();
     }
 
@@ -335,7 +335,7 @@ class HtmlCatalogRendererTest {
     private static CatalogEntry withOperations(String path, String swaggerUi, CatalogOperation... operations) {
         return CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, path, "*", "http://example.com" + path))
+                .endpoint(new CatalogEntry.Endpoint(path, "*", "http://example.com" + path))
                 .links(new CatalogEntry.Links(swaggerUi, null))
                 .operations(List.of(operations))
                 .build();
@@ -345,7 +345,7 @@ class HtmlCatalogRendererTest {
     void operationsWithoutTagsStayOneFlatTable() {
         CatalogEntry untagged = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .operations(List.of(new CatalogOperation("GET", "/things", "getThings", null, List.of(), false)))
                 .build();
 
@@ -368,7 +368,7 @@ class HtmlCatalogRendererTest {
     void aSoapProxyLinksItsWsdl() {
         CatalogEntry soap = CatalogEntry.builder()
                 .aid("example.com:articles").id("articles").kind(SOAP_PROXY).name("ArticleService").description("ArticleService")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 2000, "/articles", "*", "http://example.com:2000/articles"))
+                .endpoint(new CatalogEntry.Endpoint("/articles", "*", "http://example.com:2000/articles"))
                 .soap(new CatalogEntry.SoapInfo("http://example.com:2000/articles?wsdl", "ArticleService", "ArticleServicePort"))
                 .build();
 
@@ -383,7 +383,7 @@ class HtmlCatalogRendererTest {
     void textFromOpenApiDocumentsIsEscaped() {
         CatalogEntry hostile = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("<script>alert(1)</script>").description("a & b")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .tags(List.of("<b>tag</b>"))
                 .build();
 
@@ -399,7 +399,7 @@ class HtmlCatalogRendererTest {
     void theSearchTextIsEscapedInsideItsAttribute() {
         final var hostile = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("\"><img src=x>").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .build();
 
         final var html = render(catalog(hostile));
@@ -412,7 +412,7 @@ class HtmlCatalogRendererTest {
     void onlyHttpUrlsBecomeLinks() {
         CatalogEntry hostile = CatalogEntry.builder()
                 .aid("example.com:x").id("x").kind(API).name("X").description("X")
-                .endpoint(new CatalogEntry.Endpoint("http", "example.com", 80, "/", "*", "http://example.com/"))
+                .endpoint(new CatalogEntry.Endpoint("/", "*", "http://example.com/"))
                 .contact(new CatalogEntry.Contact("Evil", null, "javascript:alert(1)"))
                 .termsOfService("JavaScript:alert(2)")
                 .build();

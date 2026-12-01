@@ -39,8 +39,7 @@ import static com.predic8.membrane.core.interceptor.RuleMatchingInterceptor.assi
 import static com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.AckMode.AUTO;
 import static com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.AckMode.CLIENT;
 import static com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.Result.*;
-import static com.predic8.membrane.core.interceptor.kafka.KafkaExtension.CONSUMER_CLASS;
-import static com.predic8.membrane.core.interceptor.kafka.KafkaExtension.load;
+import static com.predic8.membrane.core.util.ExtensionLoader.load;
 
 /**
  * @description <p>Consumes messages from an Apache Kafka topic. Every message runs through the flow of this API and
@@ -56,8 +55,7 @@ import static com.predic8.membrane.core.interceptor.kafka.KafkaExtension.load;
  * it can be delivered more than once and the target should handle duplicates. With automatic acknowledgement, Kafka
  * commits received messages in the background instead.</p>
  *
- * <p>The API does not support hot deployment and retryInit. Hot deployment is on by default, so turn it off with
- * <code>hotDeploy: false</code> under <code>configuration</code>; retryInit is off by default.</p>
+ * <p>The API does not support retryInit, which is off by default.</p>
  *
  * <p>The API needs the Membrane Kafka Extension. Without the extension Membrane does not start.
  * Contact predic8 for the extension.</p>
@@ -81,6 +79,8 @@ import static com.predic8.membrane.core.interceptor.kafka.KafkaExtension.load;
 public class KafkaConsumerProxy extends AbstractServiceProxy implements NotPortOpeningProxy {
 
     private static final Logger log = LoggerFactory.getLogger(KafkaConsumerProxy.class);
+
+    private static final String CONSUMER_CLASS = "io.membrane_api.ext.kafka.KafkaConsumerComponentImpl";
 
     private String bootstrapServers;
     private String topic;
@@ -121,7 +121,7 @@ public class KafkaConsumerProxy extends AbstractServiceProxy implements NotPortO
     public void init() {
         super.init();
         if (name == null || name.isEmpty())
-            name = topic + "-" + groupId;
+            name = defaultName();
         ((InternalProxyKey) key).setServiceName(getName());
         checkRouterConfiguration();
         stopConsumer();
@@ -140,24 +140,29 @@ public class KafkaConsumerProxy extends AbstractServiceProxy implements NotPortO
     }
 
     /**
-     * Until Membrane 8 has a lifecycle for APIs, both options would leave a consumer running:
-     * <ul>
-     * <li>hotDeploy: the consumer is only stopped through @PreDestroy, which runs when the router stops. Changing or
-     * removing the API leaves the old consumer receiving messages.</li>
-     * <li>retryInit: the consumer starts before the interceptors of the flow are initialized. If one of them fails,
-     * the API stays inactive with a running consumer that does not deliver, and every retry restarts it.</li>
-     * </ul>
+     * retryInit would leave a consumer running: the consumer starts before the interceptors of the flow are
+     * initialized. If one of them fails, the API stays inactive with a running consumer that does not deliver, and
+     * every retry restarts it.
+     * <p>
+     * Hot deployment of YAML is supported: a reload closes the bean registry, which calls {@link #destroy()} of the
+     * old API before the new one starts. Hot deployment of XML is not, since Spring does not call @PreDestroy.
      */
     private void checkRouterConfiguration() {
         final var configuration = router.getConfiguration();
-        if (configuration.isHotDeploy())
-            throw new ConfigurationException("kafkaConsumer %s does not support hot deployment: a changed or removed consumer would keep receiving messages until Membrane stops. Set hotDeploy to false and restart Membrane after changes.".formatted(getName()));
         if (configuration.isRetryInit())
             throw new ConfigurationException("kafkaConsumer %s does not support retryInit: while the API is inactive its consumer would keep reading without delivering. Set retryInit to false.".formatted(getName()));
     }
 
     @PreDestroy
     public void destroy() {
+        stopConsumer();
+    }
+
+    /**
+     * Called when the router stops, before the HTTP clients are closed.
+     */
+    @Override
+    public void stopInbound() {
         stopConsumer();
     }
 
@@ -448,5 +453,27 @@ public class KafkaConsumerProxy extends AbstractServiceProxy implements NotPortO
 
     public String getSaslJaasConfig() {
         return saslJaasConfig;
+    }
+
+    private String defaultName() {
+        return topic + "-" + groupId;
+    }
+
+    @Override
+    public String getKindLabel() {
+        return "KafkaConsumer:";
+    }
+
+    /**
+     * @return Topic and consumer group, preceded by the name when it differs from the default name
+     */
+    @Override
+    public String getStartupLabel() {
+        final var label = "topic:%s group:%s".formatted(getTopic(), getGroupId());
+        final var name = getName();
+        if (name == null || name.isEmpty() || name.equals(defaultName())) {
+            return label;
+        }
+        return name + " " + label;
     }
 }

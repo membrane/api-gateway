@@ -22,6 +22,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.predic8.membrane.core.http.BodyLengthCheck.TOO_LONG;
+import static com.predic8.membrane.core.http.BodyLengthCheck.WITHIN;
 import static com.predic8.membrane.core.http.BodyState.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -46,6 +48,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * Streams do not have to be read completely. Accessing the body from multiple
  * threads is illegal. Using a Body Stream after the Body as been accessed by
  * someone else (using streams or not) is illegal.
+ * <p>
+ * A body's content is not changed in place. To change a message's body, set a new one with
+ * {@link Message#setBody(AbstractBody)}.
  * <p>
  * Failing to read a body is terminal: the {@link ReadingBodyException} is recorded (see
  * {@link #fail(IOException)}), the observers are notified via
@@ -77,37 +82,198 @@ public abstract class AbstractBody {
 	protected final List<MessageObserver> observers = new ArrayList<>(1);
 
 	/**
-	 * Whether the body was passed through without being retained. Orthogonal to {@link #state}: a
-	 * streamed body still becomes {@link BodyState.Read} once it has been consumed completely.
+	 * What happens to the content once it is consumed. Orthogonal to {@link #state}: a streamed or
+	 * discarded body still becomes {@link BodyState.Read} once it has been consumed completely.
 	 */
-	private boolean wasStreamed = false;
+	private Retention retention = Retention.RETAINED;
+
+	private enum Retention {
+		/** Read into {@link #chunks}, where it stays. */
+		RETAINED,
+		/** Passed through to the receiver without being retained. */
+		STREAMED,
+		/** Dropped without being retained, e.g. because nobody needed it. */
+		DISCARDED
+	}
 
 	public void read() {
 		if (isRead())
 			return;
 
+		readFromStart(Long.MAX_VALUE);
+	}
+
+	/**
+	 * Reads the body into memory like {@link #read()}, unless it is longer than {@code maxLength} bytes.
+	 * <p>
+	 * Reading stops as soon as more than {@code maxLength} bytes have arrived, so a longer body is not
+	 * held in memory beyond that point. Such a body is abandoned: it fails with a
+	 * {@link BodyLengthExceededException} and the rest of it is left in the stream, so its connection is
+	 * closed instead of reused. A body whose {@linkplain #getDeclaredLength() declared length} is longer
+	 * is abandoned without being requested from the observers, so a client waiting for "100 Continue" is
+	 * not asked to send it. A body that is already in memory is only measured.
+	 *
+	 * @param maxLength the largest length in bytes the body may have
+	 * @throws ReadingBodyException if reading from the stream fails, or failed earlier
+	 * @throws IllegalStateException if the body was discarded: it holds nothing, whatever its length was
+	 */
+	public BodyLengthCheck readUpTo(long maxLength) {
+		throwIfFailed();
+		if (retention == Retention.DISCARDED)
+			throw new IllegalStateException("Cannot measure body after it was discarded.");
+		if (isRead())
+			return getLength() <= maxLength ? WITHIN : TOO_LONG;
+
+		requireReadable();
+
+		if (getDeclaredLength() > maxLength)
+			return abandon(maxLength);
+
+		return readFromStart(maxLength);
+	}
+
+	private BodyLengthCheck readFromStart(long maxLength) {
 		requireReadable();
 
 		for (MessageObserver observer : observers)
 			observer.bodyRequested(this);
 
 		chunks.clear();
+		return readRest(maxLength);
+	}
+
+	/**
+	 * Reads what is left of the body after the observers were told it is requested, keeping what
+	 * {@link #chunks} already hold. Abandons the body if it is longer than {@code maxLength} bytes.
+	 */
+	protected final BodyLengthCheck readRest(long maxLength) {
 		try {
-			readLocal();
+			if (!readChunksWithin(maxLength))
+				return abandon(maxLength);
 		} catch (IOException e) {
 			throw fail(e);
 		}
 		markAsRead();
+		return WITHIN;
 	}
 
-	public void discard() {
-		if (state instanceof Failed(var cause)) {
-			// Nothing left to drain and no reason to bother the caller: discard() is a best-effort
-			// operation (see Message.discardBody()).
-			log.debug("Not discarding body: reading it already failed ({}).", cause.getMessage());
+	private BodyLengthCheck abandon(long maxLength) {
+		fail(new BodyLengthExceededException(maxLength));
+		return TOO_LONG;
+	}
+
+	/**
+	 * @return the length the body announced before it is read, or {@code -1} if it is not known up front.
+	 *         Unlike {@link #getLength()}, this never reads the body. A body with a declared length never
+	 *         yields more than that.
+	 */
+	public long getDeclaredLength() {
+		return -1;
+	}
+
+	/**
+	 * Reads the rest of the body into {@link #chunks}, passing the new chunks to the observers. Stops once
+	 * {@link #chunks} hold more than {@code maxLength} bytes; {@link #read()} passes
+	 * {@link Long#MAX_VALUE}.
+	 *
+	 * @return <code>false</code> if the body is longer than {@code maxLength} bytes
+	 */
+	protected abstract boolean readChunksWithin(long maxLength) throws IOException;
+
+	/**
+	 * @return the number of bytes in {@link #chunks}, without reading anything
+	 */
+	protected long getLengthOfChunks() {
+		long length = 0;
+		for (Chunk chunk : chunks)
+			length += chunk.getLength();
+		return length;
+	}
+
+	/**
+	 * Consumes the rest of the body, so that the connection can carry the next message. Does nothing if
+	 * the body was already read, streamed, or has failed.
+	 * <p>
+	 * A body that {@linkplain #dropsContentOnDiscard() drops its content} passes it to the observers
+	 * without retaining it; any other body is read into memory. A body that is
+	 * {@linkplain DropOutcome.Abandoned abandoned} instead of drained is marked failed without an
+	 * exception, so that its connection is closed instead of reused.
+	 *
+	 * @throws ReadingBodyException if reading from the stream fails or the body ends early
+	 */
+	public final void discard() {
+		switch (state) {
+			case Failed(var cause) -> {
+				// Nothing left to drain and no reason to bother the caller: discard() is a best-effort
+				// operation (see Message.discardBody()).
+				log.debug("Not discarding body: reading it already failed ({}).", cause.getMessage());
+				return;
+			}
+			case Read ignored -> {
+				return;
+			}
+			case Unread ignored -> {
+				// consume it below
+			}
+		}
+		if (wasStreamed())
+			return;
+
+		if (!dropsContentOnDiscard()) {
+			read();
 			return;
 		}
-		read();
+
+		retention = Retention.DISCARDED; // before observers learn the body is complete and look for its content
+		for (MessageObserver observer : observers)
+			observer.bodyRequested(this);
+		try {
+			switch (dropContent()) {
+				case DropOutcome.Drained ignored -> markAsRead();
+				case DropOutcome.Abandoned(var reason) -> fail(new IOException(reason));
+			}
+		} catch (IOException e) {
+			throw fail(e);
+		}
+	}
+
+	/**
+	 * How {@link #dropContent()} left the body. A failure to drain it is not an outcome but an
+	 * {@link IOException}.
+	 */
+	protected sealed interface DropOutcome {
+
+		/** Consumed completely: the stream is positioned after the body. */
+		record Drained() implements DropOutcome {}
+
+		/**
+		 * Deliberately not consumed, the stream is left untouched. The body cannot become read, as that
+		 * would let the connection be reused with the body still in it.
+		 *
+		 * @param reason why the body was not drained, recorded as the cause of the failure
+		 */
+		record Abandoned(String reason) implements DropOutcome {}
+
+		DropOutcome DRAINED = new Drained();
+	}
+
+	/**
+	 * @return whether {@link #discard()} drops the content via {@link #dropContent()} instead of reading
+	 *         it into memory
+	 */
+	protected boolean dropsContentOnDiscard() {
+		return false;
+	}
+
+	/**
+	 * Consumes the rest of the content without retaining it, passing it to the observers. Called by
+	 * {@link #discard()} for bodies that {@linkplain #dropsContentOnDiscard() drop their content}, which
+	 * marks the body as read or failed according to the outcome.
+	 *
+	 * @throws IOException if reading from the stream fails or the body ends early
+	 */
+	protected DropOutcome dropContent() throws IOException {
+		throw new UnsupportedOperationException("%s does not drop its content.".formatted(getClass().getSimpleName()));
 	}
 
 	/**
@@ -120,14 +286,22 @@ public abstract class AbstractBody {
 	private void requireReadable() {
 		switch (state) {
 			case Failed(var cause) -> throw cause;
-			case Unread ignored -> requireNotStreamed();
-			case Read ignored -> requireNotStreamed();
+			case Unread ignored -> requireContentRetained();
+			case Read ignored -> requireContentRetained();
 		}
 	}
 
-	private void requireNotStreamed() {
-		if (wasStreamed)
-			throw new IllegalStateException("Cannot read body after it was streamed.");
+	/**
+	 * @throws IllegalStateException if the content was streamed or discarded. It is gone, or only its
+	 *         start is left in {@link #chunks}; returning that would pass a truncated body off as complete.
+	 */
+	protected void requireContentRetained() {
+		switch (retention) {
+			case RETAINED -> {}
+			// Mostly a request body read in the response flow: it is sent without a copy with retries: 0.
+			case STREAMED -> throw new IllegalStateException("Cannot read body after it was streamed without keeping a copy. With retries: 0 the request body is streamed to the backend; to use it in the response flow, read it in the request flow first.");
+			case DISCARDED -> throw new IllegalStateException("Cannot read body after it was discarded.");
+		}
 	}
 
 	/**
@@ -157,8 +331,9 @@ public abstract class AbstractBody {
 	}
 
 	private void notifyBodyFailed(ReadingBodyException e) {
-		// Copy and clear first: observers may access the list (e.g. ShadowingInterceptor) and this is the
-		// last event fired on them, just as in markAsRead().
+		// bodyFailed is the last event: drop the observers (e.g. Connection, which holds the exchange) so a
+		// failed body does not keep them reachable, as markAsRead() does. Iterate over a copy because
+		// getObservers() exposes the list to code that could change it during the loop.
 		List<MessageObserver> os = new ArrayList<>(observers);
 		observers.clear();
 		for (MessageObserver observer : os) {
@@ -184,21 +359,10 @@ public abstract class AbstractBody {
 			case Unread ignored -> state = READ;
 		}
 
-		onMarkedAsRead();
-
 		for (MessageObserver observer : observers)
 			observer.bodyComplete(this);
 
 		observers.clear();
-	}
-
-	/**
-	 * Hook for subclasses that keep their own completion state. Runs only when the body actually
-	 * transitioned to read, so such state can never contradict {@link #isRead()} - in particular it
-	 * stays unset for a body whose read failed.
-	 */
-	protected void onMarkedAsRead() {
-		// no additional state to update
 	}
 
 	/**
@@ -216,8 +380,6 @@ public abstract class AbstractBody {
 	public ReadingBodyException getObservedException() {
 		return state instanceof Failed(var cause) ? cause : null;
 	}
-
-	protected abstract void readLocal() throws IOException;
 
 	/**
 	 * Returns the body's content as a byte[] representation.
@@ -262,13 +424,16 @@ public abstract class AbstractBody {
 		// never (re-)transmit a body whose read failed: that would send a truncated body
 		if (state instanceof Failed(var cause))
 			throw cause;
+		// nor one that was discarded: nothing or only its start is left, the header may announce more
+		if (retention == Retention.DISCARDED)
+			throw new IllegalStateException("Cannot write body after it was discarded.");
 		try {
 			if (!isRead() && !retainCopy) {
-				if (wasStreamed)
+				if (wasStreamed())
 					log.warn("Streaming the body twice will not work.");
 				for (MessageObserver observer : observers)
 					observer.bodyRequested(this);
-				wasStreamed = true;
+				retention = Retention.STREAMED;
 				writeStreamed(out);
 				return;
 			}
@@ -360,6 +525,13 @@ public abstract class AbstractBody {
 	}
 
 	/**
+	 * @return whether the body has neither been read completely nor failed
+	 */
+	boolean isUnread() {
+		return state instanceof Unread;
+	}
+
+	/**
 	 * Mutates the ArrayList observers without synchronization. Callers must only invoke
 	 * it from the thread that owns the Body.
 	 * @param observer MessageObserver to add
@@ -375,7 +547,7 @@ public abstract class AbstractBody {
 			observer.bodyFailed(cause);
 			return;
 		}
-		if (wasStreamed)
+		if (wasStreamed())
 			log.warn("adding body observer after body was streamed.");
 		observers.add(observer);
 	}
@@ -385,7 +557,16 @@ public abstract class AbstractBody {
 	}
 
 	public boolean wasStreamed() {
-		return wasStreamed;
+		return retention == Retention.STREAMED;
+	}
+
+	/**
+	 * @return whether the content is kept in this body once it has been consumed. <code>false</code>
+	 *         for a body that was streamed or discarded: observers that need its content must have
+	 *         collected it from the chunks passed to them, see {@link BodyCollectingMessageObserver}.
+	 */
+	public boolean isContentRetained() {
+		return retention == Retention.RETAINED;
 	}
 
 	public Header getTrailer() {
