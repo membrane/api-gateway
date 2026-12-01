@@ -36,6 +36,7 @@ import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static java.lang.Thread.sleep;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -391,7 +392,8 @@ public class HttpKeepAliveTest {
 	 */
 	@Test
 	void tooLongRequestLineIsRejected() throws Exception {
-		final var response = sendRaw("GET /" + "a".repeat(9_000) + " HTTP/1.1\r\nHost: localhost:2003\r\nConnection: close\r\n\r\n");
+		// Exactly the bytes the server reads before it gives up: unread input would make it reset the connection
+		final var response = sendRaw("GET /" + "a".repeat(MAX_LINE_LENGTH - 5));
 		assertTrue(response.startsWith("HTTP/1.1 414 "), response);
 		assertTrue(response.contains("Connection: close"), response);
 	}
@@ -401,7 +403,8 @@ public class HttpKeepAliveTest {
 	 */
 	@Test
 	void tooLongHeaderLineIsRejected() throws Exception {
-		final var response = sendRaw("GET /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(9_000) + "\r\nConnection: close\r\n\r\n");
+		// Exactly the bytes the server reads before it gives up: unread input would make it reset the connection
+		final var response = sendRaw("GET /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH - 7));
 		assertTrue(response.startsWith("HTTP/1.1 431 "), response);
 		assertTrue(response.contains("Connection: close"), response);
 	}
