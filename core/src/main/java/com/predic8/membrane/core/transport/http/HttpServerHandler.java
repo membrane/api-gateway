@@ -50,12 +50,26 @@ import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCha
 import static com.predic8.membrane.core.util.text.StringUtil.truncateAfter;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.lang.Thread.currentThread;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 public class HttpServerHandler extends AbstractHttpHandler implements Runnable, TwoWayStreaming {
 
     private static final Logger log = LoggerFactory.getLogger(HttpServerHandler.class);
 
     private static final int BUFFER_SIZE = 2048;
+
+    /**
+     * How long the server reads and discards input before it closes a connection, see
+     * {@link #halfCloseAndDrainInput()}. Kept short, because a server thread is held meanwhile.
+     */
+    static final int DRAIN_TIME_LIMIT_MILLIS = 2_000;
+
+    /**
+     * How many bytes of input the server reads and discards at most before it closes a connection, see
+     * {@link #halfCloseAndDrainInput()}.
+     */
+    static final int DRAIN_BYTE_LIMIT = 1024 * 1024;
 
     private static final AtomicInteger counter = new AtomicInteger();
 
@@ -76,6 +90,13 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * backend, but the client still ends the response after its header fields.
      */
     private boolean headRequest;
+
+    /**
+     * Whether the client may still be sending the request when the connection is closed, because the response was
+     * sent before the request was read to its end. The input is then drained before the close, see
+     * {@link #halfCloseAndDrainInput()}.
+     */
+    private boolean drainInputBeforeClose;
 
     private boolean showSSLExceptions = false;
     private Http2ServerHandler http2ServerHandler;
@@ -308,6 +329,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         // Write directly: the request was not routed yet, so no proxy/statistics are available.
         response.write(srcOut, false);
         srcOut.flush();
+        drainInputBeforeClose = true; // a body may follow
         return terminate();
     }
 
@@ -334,8 +356,10 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         }
         Connection con = exchange.getTargetConnection();
         exchange.setTargetConnection(null);
-        if (!canKeepConnectionAlive(exchange.getResponse()))
+        if (!canKeepConnectionAlive(exchange.getResponse())) {
+            drainInputBeforeClose = !isClientBodyConsumed();
             return terminateWithConnection(con);
+        }
         // Release the request before the connection waits for the next one, so an idle connection does not keep it.
         srcReq = null;
         clientBody = null;
@@ -348,7 +372,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     private void closeConnections() {
         try {
             if (!sourceSocket.isClosed()) {
-                if (!(sourceSocket instanceof SSLSocket))
+                if (drainInputBeforeClose)
+                    halfCloseAndDrainInput();
+                else if (!(sourceSocket instanceof SSLSocket))
                     sourceSocket.shutdownOutput();
                 sourceSocket.close();
             }
@@ -356,6 +382,50 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             if (e2.getMessage().contains("Socket closed"))
                 return;
             log.error("problems closing socket on remote port: {} on remote host: {}", sourceSocket.getPort(), sourceSocket.getInetAddress(), e2);
+        }
+    }
+
+    /**
+     * Reads and discards what the client still sends before the connection is closed (RFC 9112 9.6). Closing a
+     * socket with unread input makes the TCP stack reset the connection, and the reset can discard the response
+     * before the client has read it.
+     * <p>
+     * Shuts down the output first, which tells the client that the response is complete, so it can close its side.
+     * Over TLS, too, unlike a close without draining: the client sees the <code>close_notify</code> alert as the end
+     * of a response that has neither <code>Content-Length</code> nor chunked framing, instead of waiting for the
+     * drain to end.
+     * <p>
+     * Stops at the end of the input, after {@link #DRAIN_TIME_LIMIT_MILLIS} or after {@link #DRAIN_BYTE_LIMIT}
+     * bytes. The connection counts as idle meanwhile, so a reload or shutdown closes it instead of waiting.
+     */
+    private void halfCloseAndDrainInput() {
+        try {
+            sourceSocket.shutdownOutput();
+            endpointListener.setIdleStatus(sourceSocket, true);
+            try {
+                readAndDiscardInput();
+            } finally {
+                endpointListener.setIdleStatus(sourceSocket, false);
+            }
+        } catch (IOException e) {
+            // e.g. the time limit, a reset by the client, or a reload or shutdown closing the connection
+            log.debug("Stopped draining the client connection: {}", e.getMessage());
+        }
+    }
+
+    private void readAndDiscardInput() throws IOException {
+        final var deadline = System.nanoTime() + MILLISECONDS.toNanos(DRAIN_TIME_LIMIT_MILLIS);
+        final var buffer = new byte[BUFFER_SIZE];
+        var drained = 0L;
+        while (drained < DRAIN_BYTE_LIMIT) {
+            final var remainingMillis = NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainingMillis <= 0)
+                return;
+            sourceSocket.setSoTimeout((int) remainingMillis); // never 0, which would wait forever
+            final var read = srcIn.read(buffer);
+            if (read == -1)
+                return;
+            drained += read;
         }
     }
 
@@ -448,6 +518,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             response.getHeader().setConnection(Header.CLOSE);
             response.write(srcOut, false);
             srcOut.flush();
+            drainInputBeforeClose = true;
         } catch (Exception e) {
             log.debug("Could not send 400 response for request with invalid framing.", e);
         }
@@ -464,6 +535,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             response.getHeader().setConnection(Header.CLOSE);
             response.write(srcOut, false);
             srcOut.flush();
+            drainInputBeforeClose = true;
         } catch (Exception e) {
             log.debug("Could not send 501 response for request with unsupported transfer coding.", e);
         }
@@ -480,6 +552,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             response.getHeader().setConnection(Header.CLOSE);
             response.write(srcOut, false);
             srcOut.flush();
+            drainInputBeforeClose = true;
         } catch (Exception e) {
             log.debug("Could not send 505 response for request with unsupported HTTP version.", e);
         }

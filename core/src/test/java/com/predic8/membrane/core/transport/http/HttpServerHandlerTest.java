@@ -26,6 +26,8 @@ import com.predic8.membrane.test.*;
 import org.apache.logging.log4j.*;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import javax.net.ssl.*;
 import java.io.BufferedInputStream;
@@ -37,10 +39,13 @@ import java.time.*;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HttpServerHandlerTest {
@@ -63,6 +68,16 @@ class HttpServerHandlerTest {
         final var ssl = new SSLParser();
         ssl.setKeyStore(ks);
         sp.setSslInboundParser(ssl);
+        sp.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                exc.getRequest().getBody().readUpTo(1024); // leaves a longer body unread
+                final var response = Response.ok("hello").build();
+                response.getHeader().removeFields(CONTENT_LENGTH); // the body ends with the connection
+                exc.setResponse(response);
+                return RETURN;
+            }
+        });
         router.add(sp);
         router.start();
     }
@@ -127,6 +142,61 @@ class HttpServerHandlerTest {
             assertEquals(1, log.eventsContaining(HANDSHAKE_FAILED).size(), log.getMessages().toString());
         } finally {
             stopCapture(log);
+        }
+    }
+
+    /**
+     * RFC 9112 9.6: before it closes a TLS connection, too, the server reads and discards the rest of a rejected
+     * request, so a client that is still sending is not reset (#3857). It sends <code>close_notify</code> first,
+     * after which a TLS 1.2 peer must not send more, so both versions are checked.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"TLSv1.2", "TLSv1.3"})
+    void inputIsDrainedBeforeTlsConnectionIsClosed(String protocol) throws Exception {
+        try (final var socket = (SSLSocket) trustingSocketFactory().createSocket("localhost", PORT)) {
+            socket.setEnabledProtocols(new String[]{protocol});
+            socket.setSoTimeout(3000);
+            final var out = socket.getOutputStream();
+            out.write("POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip, chunked\r\n\r\n".getBytes(US_ASCII));
+            out.write(new byte[64 * 1024]);
+            out.flush();
+
+            final var response = new Response();
+            response.read(socket.getInputStream(), false);
+            assertEquals(501, response.getStatusCode());
+
+            // Writing fails once the server has closed the connection and reset it.
+            for (var i = 0; i < 30; i++) {
+                out.write(new byte[1024]);
+                out.flush();
+                Thread.sleep(10);
+            }
+        }
+    }
+
+    /**
+     * A response with neither <code>Content-Length</code> nor chunked framing ends with the connection. When the
+     * server drains the unread request body before it closes a TLS connection, its <code>close_notify</code> ends
+     * the response, so the client does not wait for the drain to end (#3857).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"TLSv1.2", "TLSv1.3"})
+    void closeDelimitedResponseOverTlsEndsBeforeInputIsDrained(String protocol) throws Exception {
+        try (final var socket = (SSLSocket) trustingSocketFactory().createSocket("localhost", PORT)) {
+            socket.setEnabledProtocols(new String[]{protocol});
+            socket.setSoTimeout(3000);
+            final var out = socket.getOutputStream();
+            out.write("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 500000\r\n\r\n".getBytes(US_ASCII));
+            out.write(new byte[64 * 1024]);
+            out.flush();
+
+            final var start = System.nanoTime();
+            final var response = new String(socket.getInputStream().readAllBytes(), US_ASCII);
+            final var elapsedMillis = NANOSECONDS.toMillis(System.nanoTime() - start);
+
+            assertTrue(response.startsWith("HTTP/1.1 200 "), response);
+            assertTrue(response.endsWith("\r\n\r\nhello"), response);
+            assertTrue(elapsedMillis < DRAIN_TIME_LIMIT_MILLIS / 2, "took %d ms".formatted(elapsedMillis));
         }
     }
 
