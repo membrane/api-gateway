@@ -92,6 +92,7 @@ public class ApisJsonTutorialTest extends AbstractDiscoveryTutorialTest {
             .body(startsWith("<!DOCTYPE html>"))
             .body(containsString("<h1>Example Shop</h1>"))
             .body(containsString("<a href=\"http://localhost:2000/api-docs/ui/products-api-v1-0\">Documentation</a>"))
+            .body(containsString("<a href=\"http://localhost:2000/api-docs/products-api-v1-0\">OpenAPI</a>"))
             .body(not(containsString("Admin API")));
         // @formatter:on
     }
