@@ -410,6 +410,36 @@ public class HttpKeepAliveTest {
 	}
 
 	/**
+	 * A client may still be sending the rest of its request when the rejection arrives. Closing the connection while
+	 * input is unread resets it, so the client fails to send and may report that instead of the rejection.
+	 */
+	@ParameterizedTest
+	@MethodSource("tooLongLines")
+	void clientCanFinishSendingAfterRejectionOfTooLongLine(String request, String expectedStatusLine) throws Exception {
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			final var out = socket.getOutputStream();
+			out.write((request + "\r\nX-More: more").getBytes(ISO_8859_1));
+			out.flush();
+
+			final var response = new String(socket.getInputStream().readAllBytes(), US_ASCII);
+			assertTrue(response.startsWith(expectedStatusLine), response);
+
+			final var moreInput = ("X-More: " + "c".repeat(1000) + "\r\n").getBytes(ISO_8859_1);
+			for (var i = 0; i < 100; i++) {
+				out.write(moreInput);
+				out.flush();
+			}
+		}
+	}
+
+	static List<Arguments> tooLongLines() {
+		return List.of(
+				Arguments.of("GET /" + "a".repeat(MAX_LINE_LENGTH) + " HTTP/1.1", "HTTP/1.1 414 "),
+				Arguments.of("GET /foo HTTP/1.1\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH), "HTTP/1.1 431 "));
+	}
+
+	/**
 	 * RFC 9110 9.3.2: a response to HEAD has no content, also when the request is rejected while it is read.
 	 */
 	@ParameterizedTest

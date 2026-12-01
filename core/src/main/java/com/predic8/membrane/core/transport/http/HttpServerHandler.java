@@ -58,6 +58,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
 
     private static final int BUFFER_SIZE = 2048;
 
+    private static final long LINGER_MILLIS = 2000;
+
     private static final AtomicInteger counter = new AtomicInteger();
 
     private final HttpEndpointListener endpointListener;
@@ -357,7 +359,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     private void closeConnections() {
         try {
             if (!sourceSocket.isClosed()) {
-                if (!(sourceSocket instanceof SSLSocket))
+                if (!(sourceSocket instanceof SSLSocket) && !sourceSocket.isOutputShutdown())
                     sourceSocket.shutdownOutput();
                 sourceSocket.close();
             }
@@ -463,8 +465,30 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             else
                 response.write(srcOut, false);
             srcOut.flush();
+            discardRemainingInput();
         } catch (Exception e) {
             log.debug("Could not send {} response ({}).", status, subSee, e);
+        }
+    }
+
+    /**
+     * Reads and discards the client's input until it closes the connection, but at most for {@link #LINGER_MILLIS}.
+     * Closing with unread input resets the connection, so a client still sending its request would fail to send
+     * and might not read the response.
+     */
+    private void discardRemainingInput() {
+        try {
+            if (!(sourceSocket instanceof SSLSocket))
+                sourceSocket.shutdownOutput();
+            final var deadline = System.currentTimeMillis() + LINGER_MILLIS;
+            final var buffer = new byte[BUFFER_SIZE];
+            for (var remaining = LINGER_MILLIS; remaining > 0; remaining = deadline - System.currentTimeMillis()) {
+                sourceSocket.setSoTimeout((int) remaining);
+                if (srcIn.read(buffer) == -1)
+                    return;
+            }
+        } catch (IOException e) {
+            log.debug("Stopped discarding the input of a rejected request.", e);
         }
     }
 
