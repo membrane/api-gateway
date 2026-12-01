@@ -187,6 +187,17 @@ class ApisJsonInterceptorTest {
         assertEquals(APPLICATION_JSON, contentTypeFor(accept));
     }
 
+    // RFC 9110 §5.3: several Accept field lines count as one, joined with commas.
+    @Test
+    void withHtmlAllAcceptFieldLinesCount() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().add(ACCEPT, "application/json;q=0.1");
+        exc.getRequest().getHeader().add(ACCEPT, "text/html");
+        htmlInterceptor().handleRequest(exc);
+
+        assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+    }
+
     private String contentTypeFor(String accept) throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().setValue(ACCEPT, accept);

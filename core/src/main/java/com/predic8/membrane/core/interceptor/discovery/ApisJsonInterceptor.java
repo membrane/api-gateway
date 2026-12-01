@@ -151,7 +151,7 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
      * tie JSON wins, so a crawler that accepts anything still gets it, and so does a malformed header.
      */
     private static boolean acceptsHtml(Exchange exc) {
-        final var accept = exc.getRequest().getHeader().getAccept();
+        final var accept = exc.getRequest().getHeader().getNormalizedValue(ACCEPT);
         if (accept == null)
             return false;
         try {
