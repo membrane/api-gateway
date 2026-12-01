@@ -414,10 +414,10 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
     }
 
     /**
-     * @description Comma separated list of trusted proxy servers and loadbalancers. Used to evaluate the X-Forwarded-For header.
-     * If both <b>trustedProxyList</b> and <b>trustedProxyCount</b> is specified, the trustedProxyList is used to
-     * determine the client ip address. To make this configuration active set <pre>isTrustForwardedFor</pre> to true.
-     * @default empty String
+     * @description Comma separated list of trusted proxy servers and load balancers. Used to evaluate the X-Forwarded-For header.
+     * If both <b>trustedProxyList</b> and <b>trustedProxyCount</b> are specified, the trustedProxyList is used to
+     * determine the client IP address. Applies only when <b>trustForwardedFor</b> is true.
+     * @default not set
      */
     @MCAttribute
     public void setTrustedProxyList(String trustedProxyList) {

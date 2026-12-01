@@ -94,8 +94,12 @@ import static com.predic8.membrane.core.interceptor.soap.wsse.XmlEncryptionUtil.
  * <code>Signature Timestamp Encrypt</code> to place the timestamp before the signature
  * in the security header. Require signature coverage of both body and timestamp, and body
  * content encryption when using encryption, on the receiving side.</p>
+ * <p>In the example below, the placement is the lesson, not a detail: <code>encrypt</code> comes last so the
+ * body is signed before it is encrypted, and <code>decrypt</code> comes first so the receiving side
+ * undoes that in reverse. Swap either and the signature is computed over one form of the body and
+ * checked against another.</p>
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/web-services-security/10-Add-UsernameToken.yaml">tutorials/web-services-security/10-Add-UsernameToken.yaml</a>, the first of a series covering signing, timestamps, and encryption.</p>
- * @topic 3. Security
+ * @topic 3. Security and Validation
  * @yaml <pre><code>
  * api:
  *   port: 2000
@@ -135,10 +139,6 @@ import static com.predic8.membrane.core.interceptor.soap.wsse.XmlEncryptionUtil.
  *                   references:
  *                     - by: BODY
  * </code></pre>
- * <p>The placement in that example is the lesson, not a detail: <code>encrypt</code> comes last so the
- * body is signed before it is encrypted, and <code>decrypt</code> comes first so the receiving side
- * undoes that in reverse. Swap either and the signature is computed over one form of the body and
- * checked against another.</p>
  */
 @MCElement(name = "wsSecurity")
 public class WsSecurityInterceptor extends AbstractInterceptor {

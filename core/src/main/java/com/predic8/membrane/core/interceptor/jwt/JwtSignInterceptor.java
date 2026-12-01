@@ -48,6 +48,7 @@ import static org.jose4j.jws.AlgorithmIdentifiers.RSA_USING_SHA256;
  * must be a JSON object; <code>iat</code>, <code>exp</code> and <code>nbf</code> claims are added
  * automatically before signing.
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/jwt/20-JWT-Signing.yaml">tutorials/jwt/20-JWT-Signing.yaml</a>.</p>
+ * @topic 3. Security and Validation
  * @yaml
  * <pre><code>
  * api:
