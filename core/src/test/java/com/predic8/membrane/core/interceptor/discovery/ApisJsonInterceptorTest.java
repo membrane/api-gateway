@@ -184,6 +184,27 @@ class ApisJsonInterceptorTest {
         assertEquals(APPLICATION_JSON, contentTypeFor(accept));
     }
 
+    // The page is always UTF-8, so a range asking for another charset does not match it.
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "text/html;charset=iso-8859-1, application/json;q=0.5",
+            "text/html;level=1, application/json;q=0.5",
+            "text/html;charset=iso-8859-1, */*;q=0.5",
+    })
+    void aRangeWithParametersTheHtmlLacksDoesNotSelectIt(String accept) throws Exception {
+        assertEquals(APPLICATION_JSON, contentTypeFor(accept));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "text/html;charset=UTF-8, application/json;q=0.5",
+            "text/html;charset=\"utf-8\", application/json;q=0.5",
+            "text/html;q=0.9, application/json;charset=iso-8859-1",
+    })
+    void aRangeWithMatchingParametersStillCounts(String accept) throws Exception {
+        assertEquals(TEXT_HTML_UTF8, contentTypeFor(accept));
+    }
+
     // RFC 9110 §5.3: several Accept field lines count as one, joined with commas.
     @Test
     void allAcceptFieldLinesCount() throws Exception {

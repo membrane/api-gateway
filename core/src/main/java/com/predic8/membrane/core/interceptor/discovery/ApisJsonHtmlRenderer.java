@@ -64,16 +64,16 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
             .box { max-width: 70rem; margin: 0 auto 1em; padding: 1em 1.5em; background: var(--box);
                    border-radius: 10px; box-shadow: 0 0 20px rgba(0, 0, 0, 0.15); }
-            h1, h2 { margin: 0 0 0.4em; overflow-wrap: anywhere; }
-            h2 { font-size: 1.25em; }
+            h1, h2, h3 { margin: 0 0 0.4em; overflow-wrap: anywhere; }
+            h2, h3 { font-size: 1.25em; }
             .title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8em; margin: 0 0 0.4em; }
             .title h1 { margin: 0; }
             .logo { flex: none; height: 3em; width: auto; max-width: 12em; object-fit: contain; }
             .json { margin-left: auto; font-size: 0.9em; }
             a { color: var(--link); }
             summary { cursor: pointer; }
-            summary h2 { display: inline; margin: 0; }
-            summary:hover h2, .toggle:hover { color: var(--link); }
+            summary h3 { display: inline; margin: 0; }
+            summary:hover h3, .toggle:hover { color: var(--link); }
             details[open] > summary { margin-bottom: 0.6em; }
             dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3em 1em; margin: 0.8em 0 0; align-items: baseline; }
             details dl { margin: 0; }
@@ -271,10 +271,10 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
 
     private static void renderApi(StringBuilder html, JsonNode api) {
         final var name = text(api, "name");
-        html.append("<details class=\"box api\" open data-search=\"%s\">\n<summary><h2>%s".formatted(escape(searchText(api)), escape(name)));
+        html.append("<details class=\"box api\" open data-search=\"%s\">\n<summary><h3>%s".formatted(escape(searchText(api)), escape(name)));
         if (text(api, "version") != null)
             html.append(" <span class=\"version\">%s</span>".formatted(escape(text(api, "version"))));
-        html.append("</h2></summary>\n");
+        html.append("</h3></summary>\n");
         // A proxy without a description of its own repeats its name there, which says nothing new.
         final var description = text(api, "description");
         if (description != null && !description.equals(name))

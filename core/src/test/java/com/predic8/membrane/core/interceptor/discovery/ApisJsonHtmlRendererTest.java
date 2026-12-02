@@ -61,7 +61,7 @@ class ApisJsonHtmlRendererTest {
     void showsAnApiWithItsVersionEndpointTagsAndContact() throws Exception {
         final var html = render(catalog(describedApi()));
 
-        assertTrue(html.contains("<h2>Fruit Shop API <span class=\"version\">2.0.0</span></h2>"));
+        assertTrue(html.contains("<h3>Fruit Shop API <span class=\"version\">2.0.0</span></h3>"));
         assertTrue(html.contains("<p class=\"description\">Showcases REST API design</p>"));
         assertTrue(html.contains("<dt>Endpoint</dt><dd class=\"endpoint\"><a href=\"https://example.com/shop/v2/\">https://example.com/shop/v2/</a></dd>"));
         assertTrue(html.contains("<dt>Tags</dt><dd><ul class=\"tags\"><li>Products</li><li>Orders</li></ul></dd>"));
@@ -131,7 +131,7 @@ class ApisJsonHtmlRendererTest {
         assertTrue(html.contains("<button type=\"button\" id=\"expand-all\">Expand all</button>"));
         assertTrue(html.contains("<button type=\"button\" id=\"collapse-all\">Collapse all</button>"));
         assertEquals(2, occurrences(html, "<details class=\"box api\" open "));
-        assertTrue(html.contains("<summary><h2>Fruit Shop API <span class=\"version\">2.0.0</span></h2></summary>"));
+        assertTrue(html.contains("<summary><h3>Fruit Shop API <span class=\"version\">2.0.0</span></h3></summary>"));
     }
 
     @Test
