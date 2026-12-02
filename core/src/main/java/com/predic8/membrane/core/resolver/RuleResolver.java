@@ -54,7 +54,7 @@ public class RuleResolver implements SchemaResolver {
         log.debug("Resolving from {}", urlString);
         URI uri = URI.create(urlString);
         String proxyName = uri.getHost();
-        Proxy proxy = router.getRuleManager().getRuleByName(proxyName,Proxy.class);
+        Proxy proxy = router.getRuleManager().getRuleByIdOrName(proxyName,Proxy.class);
 
         if (proxy == null)
             throw new ResourceRetrievalException(urlString, "Proxy with name '%s' not found".formatted(proxyName));

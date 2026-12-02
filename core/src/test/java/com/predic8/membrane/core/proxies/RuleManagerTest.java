@@ -50,7 +50,7 @@ class RuleManagerTest {
         final var proxy = proxy(2000, "order-api");
         proxy.setName("Orders");
         ruleManager.addProxy(proxy, SPRING);
-        assertSame(proxy, ruleManager.getRuleByName("order-api", Proxy.class));
+        assertSame(proxy, ruleManager.getRuleByIdOrName("order-api", Proxy.class));
     }
 
     @Test
@@ -60,7 +60,7 @@ class RuleManagerTest {
         ruleManager.addProxy(shipping, SPRING);
         final var orders = proxy(2001, "orders-api");
         ruleManager.addProxy(orders, SPRING);
-        assertSame(orders, ruleManager.getRuleByName("orders-api", Proxy.class));
+        assertSame(orders, ruleManager.getRuleByIdOrName("orders-api", Proxy.class));
     }
 
     @Test
@@ -69,7 +69,7 @@ class RuleManagerTest {
         final var billing = proxy(2001, "billing-api");
         ruleManager.addProxy(billing, SPRING);
         assertThrows(ConfigurationException.class, () -> ruleManager.replaceRule(billing, proxy(2001, "order-api")));
-        assertSame(billing, ruleManager.getRuleByName("billing-api", Proxy.class));
+        assertSame(billing, ruleManager.getRuleByIdOrName("billing-api", Proxy.class));
     }
 
     @Test
@@ -78,7 +78,7 @@ class RuleManagerTest {
         ruleManager.addProxy(orders, SPRING);
         final var replacement = proxy(2000, "order-api");
         ruleManager.replaceRule(orders, replacement);
-        assertSame(replacement, ruleManager.getRuleByName("order-api", Proxy.class));
+        assertSame(replacement, ruleManager.getRuleByIdOrName("order-api", Proxy.class));
     }
 
     private static ServiceProxy proxy(int port, String id) {

@@ -207,7 +207,7 @@ public class AdminApiInterceptor extends AbstractInterceptor {
 
     private Outcome handleApiDetails(Exchange exc, String name) {
         try {
-            Proxy proxy = router.getRuleManager().getRuleByName(decode(name, UTF_8), Proxy.class);
+            Proxy proxy = router.getRuleManager().getRuleByIdOrName(decode(name, UTF_8), Proxy.class);
 
             if (proxy == null) {
                 exc.setResponse(Response.notFound().build());

@@ -333,9 +333,10 @@ public class RuleManager {
     }
 
     /**
+     * Finds the proxy with the given id or, if there is none, the first proxy with the given name.
      * An id wins over a name, because ids are unique and names are not.
      */
-    public <T extends Proxy> T getRuleByName(String name, Class<T> type) {
+    public <T extends Proxy> T getRuleByIdOrName(String name, Class<T> type) {
         for (Proxy r : proxies) {
             if (name.equals(r.getId())) return type.cast(r);
         }
