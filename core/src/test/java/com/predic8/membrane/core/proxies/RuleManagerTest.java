@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.proxies;
 
+import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
 
@@ -21,11 +22,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RuleManagerTest {
 
+    private TestRouter router;
     private RuleManager ruleManager;
 
     @BeforeEach
     void setUp() {
-        ruleManager = new RuleManager();
+        router = new TestRouter();
+        router.init();
+        ruleManager = router.getRuleManager();
     }
 
     @Test
@@ -47,6 +51,34 @@ class RuleManagerTest {
         proxy.setName("Orders");
         ruleManager.addProxy(proxy, SPRING);
         assertSame(proxy, ruleManager.getRuleByName("order-api", Proxy.class));
+    }
+
+    @Test
+    void idWinsOverTheNameOfAnEarlierProxy() {
+        final var shipping = proxy(2000, "shipping-api");
+        shipping.setName("orders-api");
+        ruleManager.addProxy(shipping, SPRING);
+        final var orders = proxy(2001, "orders-api");
+        ruleManager.addProxy(orders, SPRING);
+        assertSame(orders, ruleManager.getRuleByName("orders-api", Proxy.class));
+    }
+
+    @Test
+    void replacementWithTheIdOfAnotherProxyIsRejected() {
+        ruleManager.addProxy(proxy(2000, "order-api"), SPRING);
+        final var billing = proxy(2001, "billing-api");
+        ruleManager.addProxy(billing, SPRING);
+        assertThrows(ConfigurationException.class, () -> ruleManager.replaceRule(billing, proxy(2001, "order-api")));
+        assertSame(billing, ruleManager.getRuleByName("billing-api", Proxy.class));
+    }
+
+    @Test
+    void replacementMayKeepItsId() {
+        final var orders = proxy(2000, "order-api");
+        ruleManager.addProxy(orders, SPRING);
+        final var replacement = proxy(2000, "order-api");
+        ruleManager.replaceRule(orders, replacement);
+        assertSame(replacement, ruleManager.getRuleByName("order-api", Proxy.class));
     }
 
     private static ServiceProxy proxy(int port, String id) {

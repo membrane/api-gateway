@@ -226,9 +226,16 @@ public class SSLProxy implements Proxy {
 
     @Override
     public String getName() {
+        if (id != null)
+            return id;
         return "SSL %s:%d".formatted(getHost(), getPort());
     }
 
+    /**
+     * @description Identifier of the proxy, unique within the gateway.
+     * @example tls-edge
+     */
+    @MCAttribute
     @Override
     public void setId(String id) {
         this.id = id;

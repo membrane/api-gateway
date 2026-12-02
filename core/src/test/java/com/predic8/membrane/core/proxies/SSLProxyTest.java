@@ -139,6 +139,13 @@ class SSLProxyTest {
     }
 
     @Test
+    void nameFallsBackToId() {
+        final var proxy = new SSLProxy();
+        proxy.setId("tls-edge");
+        assertEquals("tls-edge", proxy.getName());
+    }
+
+    @Test
     @DisplayName("An sslProxy without a host is rejected: without a server name to match there is nothing to route on")
     void rejectsConfigurationWithoutHost() throws Exception {
         Path config = Files.writeString(tempDir.resolve("apis.yaml"), """

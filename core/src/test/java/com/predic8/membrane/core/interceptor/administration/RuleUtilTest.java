@@ -1,0 +1,37 @@
+/* Copyright 2026 predic8 GmbH, www.predic8.com
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License. */
+package com.predic8.membrane.core.interceptor.administration;
+
+import com.predic8.membrane.core.proxies.*;
+import com.predic8.membrane.core.router.*;
+import org.junit.jupiter.api.*;
+
+import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class RuleUtilTest {
+
+    @Test
+    void idWinsOverTheIdentifierOfAProxyWithoutId() {
+        final var router = new TestRouter();
+        final var withoutId = new ServiceProxy(new ServiceProxyKey(2000), null, 0);
+        withoutId.setName("Orders");
+        router.getRuleManager().addProxy(withoutId, SPRING);
+        final var withId = new ServiceProxy(new ServiceProxyKey(2001), null, 0);
+        withId.setId("Orders:2000");
+        router.getRuleManager().addProxy(withId, SPRING);
+
+        assertSame(withId, RuleUtil.findRuleByIdentifier(router, "Orders:2000"));
+    }
+}

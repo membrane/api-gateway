@@ -97,10 +97,14 @@ public class RuleManager {
     }
 
     private void checkIdIsUnique(Proxy proxy) {
+        checkIdIsUnique(proxy, null);
+    }
+
+    private void checkIdIsUnique(Proxy proxy, Proxy replaced) {
         if (proxy.getId() == null)
             return;
         for (Proxy other : proxies) {
-            if (proxy.getId().equals(other.getId()))
+            if (other != replaced && proxy.getId().equals(other.getId()))
                 throw new ConfigurationException("The id '%s' is used by more than one API. IDs must be unique.".formatted(proxy.getId()));
         }
     }
@@ -307,6 +311,7 @@ public class RuleManager {
     }
 
     public synchronized void replaceRule(Proxy proxy, Proxy newProxy) {
+        checkIdIsUnique(newProxy, proxy);
         getExchangeStore().removeAllExchanges(proxy);
 
         int i = proxies.indexOf(proxy);
@@ -327,9 +332,15 @@ public class RuleManager {
         return router.getExchangeStore();
     }
 
+    /**
+     * An id wins over a name, because ids are unique and names are not.
+     */
     public <T extends Proxy> T getRuleByName(String name, Class<T> type) {
         for (Proxy r : proxies) {
-            if (name.equals(r.getName()) || name.equals(r.getId())) return type.cast(r);
+            if (name.equals(r.getId())) return type.cast(r);
+        }
+        for (Proxy r : proxies) {
+            if (name.equals(r.getName())) return type.cast(r);
         }
         return null;
     }
