@@ -61,6 +61,37 @@ class RuleUtilTest {
     }
 
     @Test
+    void removingAnApiDoesNotHandItsIdentifierToAnother() {
+        final var first = addApi("shop", "/a");
+        final var second = addApi("shop", "/b");
+        final var third = addApi("shop", "/c");
+        final var secondId = RuleUtil.getRuleIdentifier(router, second);
+        final var thirdId = RuleUtil.getRuleIdentifier(router, third);
+
+        router.getRuleManager().removeRule(first);
+
+        assertSame(second, RuleUtil.findRuleByIdentifier(router, secondId));
+        assertSame(third, RuleUtil.findRuleByIdentifier(router, thirdId));
+
+        router.getRuleManager().removeRule(second);
+
+        assertNull(RuleUtil.findRuleByIdentifier(router, secondId));
+        assertSame(third, RuleUtil.findRuleByIdentifier(router, thirdId));
+    }
+
+    @Test
+    void apiAddedAfterRemovalGetsAFreshIdentifier() {
+        final var removed = addApi("shop", "/a");
+        assertEquals("shop:3998", RuleUtil.getRuleIdentifier(router, removed));
+        router.getRuleManager().removeRule(removed);
+
+        final var added = addApi("shop", "/b");
+
+        assertEquals("shop:3998#2", RuleUtil.getRuleIdentifier(router, added));
+        assertNull(RuleUtil.findRuleByIdentifier(router, "shop:3998"));
+    }
+
+    @Test
     void unknownIdentifierFindsNothing() {
         addApi("shop", "/a");
         addApi("shop", "/b");
