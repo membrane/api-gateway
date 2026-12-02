@@ -428,16 +428,18 @@ public class HttpKeepAliveTest {
 	}
 
 	/**
-	 * A client that keeps sending is cut off after the drain's byte limit.
+	 * A client that keeps sending is cut off after the drain's byte limit, whether the response was sent without
+	 * reading the body (413) or the request was rejected before its body (501).
 	 */
-	@Test
-	void drainingStopsAfterByteLimit() throws Exception {
+	@ParameterizedTest
+	@ValueSource(strings = {"Content-Length: 100000000", "Transfer-Encoding: gzip, chunked"})
+	void drainingStopsAfterByteLimit(String framingField) throws Exception {
 		rejectBodyWithoutReadingIt();
 
 		try (final var socket = new Socket("localhost", 2003)) {
 			socket.setSoTimeout(3000);
 			final var out = socket.getOutputStream();
-			sendStartOfLargeRequest(out, "POST /foo HTTP/1.1\r\nHost: localhost:2003\r\nContent-Length: 100000000\r\n\r\n");
+			sendStartOfLargeRequest(out, "POST /foo HTTP/1.1\r\nHost: localhost:2003\r\n%s\r\n\r\n".formatted(framingField));
 			readHeaderSection(socket.getInputStream());
 
 			// Writing 64 times the limit, more than the socket buffers hold, takes far less than the drain's time limit on a local connection.
