@@ -87,8 +87,9 @@ public class FileExchangeStore extends AbstractExchangeStore {
         timerManager.schedulePeriodicTask(createTimerTask(() -> {
                     try {
                         deleteOldFolders(Calendar.getInstance());
-                    } catch (IOException e) {
-                        log.error("", e);
+                    } catch (IOException | RuntimeException e) {
+                        // An uncaught exception would cancel the router's shared timer and all its tasks.
+                        log.error("Could not clean up old exchange files in {}.", dir, e);
                     }
                 }),
                 Math.max(0, firstRun.getTimeInMillis() - System.currentTimeMillis()),

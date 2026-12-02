@@ -50,6 +50,16 @@ class FileExchangeStoreTest {
     }
 
     @Test
+    void cleanupFailureDoesNotEscapeSharedTimerTask() throws Exception {
+        final var timerManager = new RecordingTimerManager();
+        createStore(2).init(routerWith(timerManager));
+
+        Files.createDirectories(dir.resolve("2020/01/not-a-day"));
+
+        assertDoesNotThrow(() -> timerManager.tasks.getFirst().run());
+    }
+
+    @Test
     void firstCleanupRunsWithinOneDay() {
         final var timerManager = new RecordingTimerManager();
 
