@@ -27,7 +27,7 @@ class ApisJsonRendererTest {
 
     private static final ObjectMapper om = new ObjectMapper();
 
-    private final ApisJsonRenderer renderer = new ApisJsonRenderer("gateway", COLLECTION, null, null, DAY, DAY,
+    private final ApisJsonRenderer renderer = new ApisJsonRenderer("gateway", COLLECTION, null, null, null, DAY, DAY,
             List.of(new CatalogEntry.Contact("API Team", "api@example.com", "https://example.com/team")));
 
     private static JsonNode render(ApisJsonRenderer renderer, Catalog catalog) throws Exception {
@@ -136,7 +136,7 @@ class ApisJsonRendererTest {
 
     @Test
     void aMaintainerCarriesOnlyTheDetailsItHas() throws Exception {
-        final var maintainer = render(new ApisJsonRenderer("gateway", COLLECTION, null, null, DAY, DAY,
+        final var maintainer = render(new ApisJsonRenderer("gateway", COLLECTION, null, null, null, DAY, DAY,
                 List.of(new CatalogEntry.Contact(null, "api@example.com", null))), catalog())
                 .path("maintainers").get(0);
 
@@ -163,17 +163,29 @@ class ApisJsonRendererTest {
 
     @Test
     void withoutMaintainersTheCollectionHasNone() throws Exception {
-        final var document = render(new ApisJsonRenderer("gateway", COLLECTION, null, null, DAY, DAY, List.of()), catalog());
+        final var document = render(new ApisJsonRenderer("gateway", COLLECTION, null, null, null, DAY, DAY, List.of()), catalog());
 
         assertTrue(document.path("maintainers").isMissingNode());
     }
 
     @Test
     void typeAndKindAreRenderedWhenSet() throws Exception {
-        final var document = render(new ApisJsonRenderer("gateway", COLLECTION, "Index", "company", DAY, DAY, List.of()), catalog());
+        final var document = render(new ApisJsonRenderer("gateway", COLLECTION, "Index", "company", null, DAY, DAY, List.of()), catalog());
 
         assertEquals("Index", document.path("type").asText());
         assertEquals("company", document.path("kind").asText());
+    }
+
+    @Test
+    void theImageIsRenderedWhenSet() throws Exception {
+        final var document = render(new ApisJsonRenderer("gateway", COLLECTION, null, null, "https://example.com/logo.svg", DAY, DAY, List.of()), catalog());
+
+        assertEquals("https://example.com/logo.svg", document.path("image").asText());
+    }
+
+    @Test
+    void withoutImageTheCollectionHasNone() throws Exception {
+        assertTrue(render(catalog()).path("image").isMissingNode());
     }
 
     @Test

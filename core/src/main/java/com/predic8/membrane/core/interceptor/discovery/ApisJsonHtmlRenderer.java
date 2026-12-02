@@ -31,7 +31,7 @@ import static org.apache.commons.text.StringEscapeUtils.*;
  * <p>
  * Names, descriptions and links come from OpenAPI documents the gateway operator did not
  * necessarily write, so every value is escaped, and only <code>http</code> and <code>https</code>
- * URLs become links. The page's own filter script is the only one {@link #CONTENT_SECURITY_POLICY}
+ * URLs become links or the logo. The page's own filter script is the only one {@link #CONTENT_SECURITY_POLICY}
  * lets run.
  */
 public class ApisJsonHtmlRenderer implements CatalogRenderer {
@@ -48,6 +48,10 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
             "TermsOfService", "Terms of service",
             "InterfaceLicense", "License");
 
+    // The "M" of distribution/media/membrane-logo.svg, inline so the page needs no request of its own for it.
+    private static final String MEMBRANE_LOGO = """
+            <svg class="logo" viewBox="20 8 228 231" role="img" aria-label="Membrane"><path fill="#2eccf1" d="m 131.28516,236.75186 -9.03521,0.0696 v -33.31892 -33.31893 l 0.30503,-0.10167 0.30503,-0.10168 16.32208,-79.890683 16.32208,-79.890683 33.77602,-0.06715 33.77601,-0.06715 v 86.779871 86.779868 l 6.72593,0.0706 6.72593,0.0706 -16.79379,25.79687 -16.79379,25.79688 -0.46894,0.73715 -0.46893,0.73715 -17.20136,-26.53403 -17.20136,-26.53402 6.83607,-0.0705 6.83607,-0.0705 V 119.73202 55.839539 l -0.33073,0.0011 -0.33073,0.0011 -20.13509,90.420219 -20.1351,90.42022 z"/><path fill="#2f93f1" d="M 42.874951,236.81454 H 21.972868 V 123.43958 10.064618 l 33.932812,0.06715 33.932812,0.06715 16.186138,79.904166 16.18613,79.90417 0.0196,33.40721 0.0196,33.40721 -8.7725,-0.0697 -8.77251,-0.0697 -20.133222,-90.41973 -20.133226,-90.419741 -0.330729,-0.0016 -0.330729,-0.0016 v 90.487501 90.4875 z"/></svg>""";
+
     private static final String STYLE = """
             :root { color-scheme: light dark; --bg: #eeeeee; --box: #ffffff; --text: #1f2328; --muted: #59636e;
                     --line: #dddddd; --link: #0b5cad; --stripe: #f6f6f6; }
@@ -61,6 +65,11 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
                    border-radius: 10px; box-shadow: 0 0 20px rgba(0, 0, 0, 0.15); }
             h1, h2 { margin: 0 0 0.4em; overflow-wrap: anywhere; }
             h2 { font-size: 1.25em; }
+            .title { display: flex; align-items: center; gap: 0.8em; margin: 0 0 0.4em; }
+            .title h1 { margin: 0; }
+            .logo { flex: none; height: 3em; width: auto; max-width: 12em; object-fit: contain; }
+            summary { cursor: pointer; }
+            summary h2 { display: inline; margin: 0; }
             a { color: var(--link); }
             dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1em; margin: 0.8em 0 0; }
             dt { color: var(--muted); }
@@ -78,6 +87,8 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
                              background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
             .toolbar :focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
             .matches { font-size: 0.9em; white-space: nowrap; }
+            footer { max-width: 70em; margin: 2em auto 0; padding: 1.5em; text-align: center; font-size: 0.9em;
+                     color: var(--muted); border-top: 1px solid var(--line); }
             [hidden] { display: none !important; }
             """;
 
@@ -89,7 +100,7 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
               const filter = document.getElementById("filter");
               const matches = document.getElementById("matches");
               const noMatch = document.getElementById("no-match");
-              const apis = Array.from(document.querySelectorAll("section.api"));
+              const apis = Array.from(document.querySelectorAll("details.api"));
               function apply() {
                 const terms = filter.value.toLowerCase().split(/\\s+/).filter(Boolean);
                 let count = 0;
@@ -113,10 +124,10 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
 
     /**
      * Allows the page's own script by its hash and nothing else, so markup that slipped past the
-     * escaping still cannot run a script.
+     * escaping still cannot run a script. Images may come from anywhere, as the logo can.
      */
     static final String CONTENT_SECURITY_POLICY =
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-%s'".formatted(sha256(SCRIPT));
+            "default-src 'none'; style-src 'unsafe-inline'; img-src http: https:; script-src 'sha256-%s'".formatted(sha256(SCRIPT));
 
     private final ApisJsonRenderer apisJson;
 
@@ -161,16 +172,14 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
         if (apis.isEmpty())
             html.append("<p class=\"box empty\">No APIs are published here.</p>\n");
         else
-            renderToolbar(html);
-        apis.forEach(api -> renderApi(html, api));
-        if (!apis.isEmpty())
-            html.append("<script>").append(SCRIPT).append("</script>\n");
+            renderApis(html, apis);
+        html.append("<footer>Powered by <a href=\"https://www.membrane-api.io\">Membrane API Gateway</a></footer>\n");
         html.append("</body>\n</html>\n");
         return html.toString().getBytes(UTF_8);
     }
 
     private static void renderHeader(StringBuilder html, JsonNode document) {
-        html.append("<header class=\"box\">\n<h1>%s</h1>\n".formatted(escape(text(document, "name"))));
+        html.append("<header class=\"box\">\n<div class=\"title\">%s<h1>%s</h1></div>\n".formatted(logo(document), escape(text(document, "name"))));
         if (text(document, "description") != null)
             html.append("<p class=\"description\">%s</p>\n".formatted(escape(text(document, "description"))));
         final var details = new StringBuilder();
@@ -186,6 +195,21 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
         html.append("</header>\n");
     }
 
+    private static String logo(JsonNode document) {
+        final var image = text(document, "image");
+        if (!isHttpUrl(image))
+            return MEMBRANE_LOGO;
+        return "<img class=\"logo\" src=\"%s\" alt=\"\">".formatted(escape(image));
+    }
+
+    private static void renderApis(StringBuilder html, JsonNode apis) {
+        html.append("<details class=\"apis\" open>\n<summary class=\"box\"><h2>APIs</h2></summary>\n");
+        renderToolbar(html);
+        apis.forEach(api -> renderApi(html, api));
+        html.append("</details>\n");
+        html.append("<script>").append(SCRIPT).append("</script>\n");
+    }
+
     private static void renderToolbar(StringBuilder html) {
         html.append("""
                 <div class="box toolbar" id="toolbar" hidden>
@@ -198,10 +222,10 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
 
     private static void renderApi(StringBuilder html, JsonNode api) {
         final var name = text(api, "name");
-        html.append("<section class=\"box api\" data-search=\"%s\">\n<h2>%s".formatted(escape(searchText(api)), escape(name)));
+        html.append("<details class=\"box api\" open data-search=\"%s\">\n<summary><h2>%s".formatted(escape(searchText(api)), escape(name)));
         if (text(api, "version") != null)
             html.append(" <span class=\"version\">%s</span>".formatted(escape(text(api, "version"))));
-        html.append("</h2>\n");
+        html.append("</h2></summary>\n");
         // A proxy without a description of its own repeats its name there, which says nothing new.
         final var description = text(api, "description");
         if (description != null && !description.equals(name))
@@ -217,7 +241,7 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
             definition(html, "Contact", contact);
             html.append("</dl>\n");
         }
-        html.append("</section>\n");
+        html.append("</details>\n");
     }
 
     private static String searchText(JsonNode api) {

@@ -17,10 +17,12 @@ import com.predic8.membrane.annot.*;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.proxies.*;
+import com.predic8.membrane.core.util.*;
 import org.slf4j.*;
 import org.springframework.http.MediaType;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.*;
 import java.util.*;
@@ -49,7 +51,8 @@ import static com.predic8.membrane.core.util.URLParamUtil.*;
  * </p>
  * <p>
  * With <code>html</code> enabled, a browser gets an HTML overview of the same document, with
- * links to the documentation, the OpenAPI documents and the WSDLs of the APIs.
+ * links to the documentation, the OpenAPI documents and the WSDLs of the APIs. The page shows the
+ * Membrane logo unless <code>image</code> names another one.
  * </p>
  * <p>
  * Answers every request that reaches it and ends the flow, so give it an api of its own. RFC 9727
@@ -66,6 +69,7 @@ import static com.predic8.membrane.core.util.URLParamUtil.*;
  *   [ description: &lt;text&gt; ]
  *   [ type: index | collection | blueprint ]
  *   [ kind: &lt;kind&gt; ]
+ *   [ image: &lt;url&gt; ]
  *   [ created: &lt;yyyy-mm-dd&gt; ]
  *   [ modified: &lt;yyyy-mm-dd&gt; ]
  *   [ maintainers:
@@ -107,6 +111,7 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     private String collectionId = "apis";
     private CollectionType type;
     private String kind;
+    private String image;
     private LocalDate created = LocalDate.now();
     private LocalDate modified = LocalDate.now();
     private List<ProxyContact> maintainers = List.of();
@@ -123,7 +128,7 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
 
     @Override
     protected ApisJsonRenderer createRenderer() {
-        return new ApisJsonRenderer(collectionId, collection(), type == null ? null : type.value, kind, created, modified, maintainers.stream()
+        return new ApisJsonRenderer(collectionId, collection(), type == null ? null : type.value, kind, image, created, modified, maintainers.stream()
                 .map(maintainer -> new CatalogEntry.Contact(maintainer.getName(), maintainer.getEmail(), maintainer.getUrl()))
                 .toList());
     }
@@ -236,6 +241,33 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     @MCAttribute
     public void setKind(String kind) {
         this.kind = kind;
+    }
+
+    public String getImage() {
+        return image;
+    }
+
+    /**
+     * @description Absolute URL of the collection's logo. It becomes the <code>image</code> of the
+     * APIs.json document and replaces the Membrane logo on the HTML overview.
+     * @example https://example.com/logo.svg
+     */
+    @MCAttribute
+    public void setImage(String image) {
+        this.image = validImage(image);
+    }
+
+    private String validImage(String image) {
+        try {
+            final var uri = new URI(image);
+            final var scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            if ((scheme.equals("http") || scheme.equals("https")) && uri.getHost() != null)
+                return image;
+        } catch (URISyntaxException ignored) {
+            // Reported below together with every other malformed value.
+        }
+        throw new ConfigurationException("Cannot use %s/@image \"%s\". Expected an absolute http or https URL, such as https://example.com/logo.svg."
+                .formatted(elementName(), image));
     }
 
     public LocalDate getCreated() {

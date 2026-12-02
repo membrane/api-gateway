@@ -15,6 +15,7 @@ package com.predic8.membrane.core.interceptor.discovery;
 
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.*;
 import org.junit.jupiter.params.*;
@@ -212,6 +213,12 @@ class ApisJsonInterceptorTest {
         return initialized(interceptor, router);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"logo.svg", "/logo.svg", "ftp://example.com/logo.svg", "javascript:alert(1)", "https:///logo.svg"})
+    void theImageMustBeAnAbsoluteHttpUrl(String image) {
+        assertThrows(ConfigurationException.class, () -> new ApisJsonInterceptor().setImage(image));
+    }
+
     @Test
     void typeKindDatesAndContactLoadFromYamlIntoTheDocument(@TempDir Path dir) throws Exception {
         final var file = dir.resolve("apis.yaml");
@@ -232,6 +239,7 @@ class ApisJsonInterceptorTest {
                     - apisJson:
                         type: collection
                         kind: company
+                        image: https://example.com/logo.svg
                 """);
         final var yamlRouter = new DefaultRouter();
         try {
@@ -244,6 +252,7 @@ class ApisJsonInterceptorTest {
 
             assertEquals("Collection", document.path("type").asText());
             assertEquals("company", document.path("kind").asText());
+            assertEquals("https://example.com/logo.svg", document.path("image").asText());
             final var orders = document.path("apis").get(0);
             assertEquals("Orders", orders.path("name").asText());
             assertEquals("2025-03-01", orders.path("created").asText());

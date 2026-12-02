@@ -51,6 +51,7 @@ public class ApisJsonRenderer implements CatalogRenderer {
     private final CollectionInfo collection;
     private final String type;
     private final String kind;
+    private final String image;
     private final LocalDate created;
     private final LocalDate modified;
     private final List<CatalogEntry.Contact> maintainers;
@@ -59,13 +60,15 @@ public class ApisJsonRenderer implements CatalogRenderer {
      * @param collectionId second half of the collection's <code>aid</code>, the domain being the first
      * @param type         <code>Index</code>, <code>Collection</code> or <code>Blueprint</code>, or null to leave it out
      * @param kind         kind of entity the collection describes, or null to leave it out
+     * @param image        URL of the collection's logo, or null to leave it out
      */
-    public ApisJsonRenderer(String collectionId, CollectionInfo collection, String type, String kind,
+    public ApisJsonRenderer(String collectionId, CollectionInfo collection, String type, String kind, String image,
                             LocalDate created, LocalDate modified, List<CatalogEntry.Contact> maintainers) {
         this.collectionId = collectionId;
         this.collection = collection;
         this.type = type;
         this.kind = kind;
+        this.image = image;
         this.created = created;
         this.modified = modified;
         this.maintainers = List.copyOf(maintainers);
@@ -86,6 +89,7 @@ public class ApisJsonRenderer implements CatalogRenderer {
         collection.put("aid", catalog.domain() + ":" + collectionId);
         collection.put("name", this.collection.name());
         collection.put("description", this.collection.description());
+        putIfPresent(collection, "image", image);
         putIfPresent(collection, "type", type);
         putIfPresent(collection, "kind", kind);
         putIfPresent(collection, "url", catalog.url());

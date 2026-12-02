@@ -30,7 +30,7 @@ class ApisJsonHtmlRendererTest {
     private static final ObjectMapper om = new ObjectMapper();
 
     private final ApisJsonHtmlRenderer renderer = new ApisJsonHtmlRenderer(new ApisJsonRenderer("gateway", COLLECTION,
-            null, null, DAY, DAY, List.of(new CatalogEntry.Contact("API Team", "api@example.com", null))));
+            null, null, null, DAY, DAY, List.of(new CatalogEntry.Contact("API Team", "api@example.com", null))));
 
     private String render(Catalog catalog) throws Exception {
         return new String(renderer.render(catalog), UTF_8);
@@ -95,6 +95,53 @@ class ApisJsonHtmlRendererTest {
 
         assertTrue(html.contains("No APIs are published here."));
         assertFalse(html.contains("<script>"));
+    }
+
+    @Test
+    void showsTheMembraneLogoByDefault() throws Exception {
+        assertTrue(render(catalog(describedApi())).contains("<div class=\"title\"><svg class=\"logo\" viewBox="));
+    }
+
+    @Test
+    void showsTheImageOfTheCollectionInsteadOfTheMembraneLogo() throws Exception {
+        final var html = render("""
+                {"name": "Shop", "image": "https://example.com/logo.svg?size=2&dark=1", "apis": []}
+                """);
+
+        assertTrue(html.contains("<div class=\"title\"><img class=\"logo\" src=\"https://example.com/logo.svg?size=2&amp;dark=1\" alt=\"\"><h1>Shop</h1></div>"));
+        assertFalse(html.contains("<svg"));
+    }
+
+    @Test
+    void anImageThatIsNoHttpUrlKeepsTheMembraneLogo() throws Exception {
+        final var html = render("""
+                {"name": "Shop", "image": "javascript:alert(1)", "apis": []}
+                """);
+
+        assertTrue(html.contains("<svg class=\"logo\""));
+        assertFalse(html.contains("alert(1)"));
+    }
+
+    @Test
+    void everyApiAndTheWholeListCanBeCollapsed() throws Exception {
+        final var html = render(catalog(describedApi(), soapProxy()));
+
+        assertTrue(html.contains("<details class=\"apis\" open>\n<summary class=\"box\"><h2>APIs</h2></summary>"));
+        assertEquals(2, occurrences(html, "<details class=\"box api\" open "));
+        assertTrue(html.contains("<summary><h2>Fruit Shop API <span class=\"version\">2.0.0</span></h2></summary>"));
+    }
+
+    @Test
+    void theFooterLinksToMembrane() throws Exception {
+        final var footer = "<footer>Powered by <a href=\"https://www.membrane-api.io\">Membrane API Gateway</a></footer>";
+
+        assertTrue(render(catalog(describedApi())).contains(footer));
+        assertTrue(render(catalog()).contains(footer));
+    }
+
+    @Test
+    void theContentSecurityPolicyAllowsAnImageFromElsewhere() {
+        assertTrue(ApisJsonHtmlRenderer.CONTENT_SECURITY_POLICY.contains("img-src http: https:;"));
     }
 
     @Test
