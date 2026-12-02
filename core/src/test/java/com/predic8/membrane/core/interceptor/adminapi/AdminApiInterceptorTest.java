@@ -17,6 +17,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.proxies.NullProxy;
+import com.predic8.membrane.core.proxies.SSLProxy;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.TestRouter;
@@ -39,6 +40,7 @@ import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.MANUAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,6 +80,21 @@ class AdminApiInterceptorTest {
         final var exc = get("/admin/api/admin-api").buildExchange();
         assertEquals(RETURN, interceptor.handleRequest(exc));
         assertEquals(200, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void apiDetailsOfProxyWithoutFlow() throws Exception {
+        final var sslProxy = new SSLProxy();
+        sslProxy.setId("tls-edge");
+        router.getRuleManager().addProxy(sslProxy, MANUAL);
+        try {
+            final var exc = get("/admin/api/tls-edge").buildExchange();
+            assertEquals(RETURN, interceptor.handleRequest(exc));
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals("[]", exc.getResponse().getBodyAsStringDecoded());
+        } finally {
+            router.getRuleManager().removeRule(sslProxy);
+        }
     }
 
     @Test
