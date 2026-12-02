@@ -19,6 +19,8 @@ import com.predic8.membrane.core.router.*;
 
 public class RuleUtil {
 	public static String getRuleIdentifier(Proxy proxy) {
+		if (proxy.getId() != null)
+			return proxy.getId();
 		return proxy.toString() + (proxy.getKey().getPort() == -1 ? "" : ":" + proxy.getKey().getPort());
 	}
 

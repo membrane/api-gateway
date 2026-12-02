@@ -155,6 +155,8 @@ public class AdminApiInterceptor extends AbstractInterceptor {
 
                     gen.writeNumberField("order", i + 1);
                     gen.writeStringField("name", p.toString());
+                    if (p.getId() != null)
+                        gen.writeStringField("id", p.getId());
                     gen.writeBooleanField("active", p.isActive());
                     if (!p.isActive())
                         gen.writeStringField("error", p.getErrorState());
@@ -205,8 +207,9 @@ public class AdminApiInterceptor extends AbstractInterceptor {
 
     private Outcome handleApiDetails(Exchange exc, String name) {
         try {
+            final var decoded = decode(name, UTF_8);
             Proxy proxy = router.getRuleManager().getRules().stream().filter(p ->
-                    p.getName().equals(decode(name, UTF_8))
+                    decoded.equals(p.getId()) || p.getName().equals(decoded)
             ).findFirst().orElse(null);
 
             if (proxy == null) {

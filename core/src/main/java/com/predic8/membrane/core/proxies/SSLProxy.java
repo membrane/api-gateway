@@ -75,6 +75,7 @@ public class SSLProxy implements Proxy {
     private final RuleStatisticCollector ruleStatisticCollector = new RuleStatisticCollector();
     private boolean useAsDefault = true;
     private List<SSLInterceptor> interceptors = new ArrayList<>();
+    private String id;
 
     public ConnectionConfiguration getConnectionConfiguration() {
         return connectionConfiguration;
@@ -226,6 +227,16 @@ public class SSLProxy implements Proxy {
     @Override
     public String getName() {
         return "SSL %s:%d".formatted(getHost(), getPort());
+    }
+
+    @Override
+    public void setId(String id) {
+        this.id = id;
+    }
+
+    @Override
+    public String getId() {
+        return id;
     }
 
     @Override

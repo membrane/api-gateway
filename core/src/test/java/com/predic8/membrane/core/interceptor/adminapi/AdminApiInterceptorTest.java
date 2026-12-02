@@ -52,6 +52,8 @@ class AdminApiInterceptorTest {
         router = new TestRouter();
         router.setExchangeStore(new LimitedMemoryExchangeStore()); // Needed by the AdminApiInterceptor
         ServiceProxy sp = new ServiceProxy(new ServiceProxyKey(3065), null, 0);
+        sp.setName("Admin");
+        sp.setId("admin-api");
         interceptor = new AdminApiInterceptor();
         interceptor.getMemoryWatcher().setIntervalMilliseconds(50); // speeds up test execution
         sp.getFlow().add(interceptor);
@@ -69,6 +71,20 @@ class AdminApiInterceptorTest {
         final var exc = get("/admin/api/unknown/").buildExchange();
         assertEquals(RETURN, interceptor.handleRequest(exc));
         assertEquals(404, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void apiDetailsById() throws Exception {
+        final var exc = get("/admin/api/admin-api").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(200, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void apisListContainsId() throws Exception {
+        final var exc = get("/admin/apis").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("\"id\":\"admin-api\""));
     }
 
     @Test

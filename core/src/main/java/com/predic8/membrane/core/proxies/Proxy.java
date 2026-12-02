@@ -36,6 +36,10 @@ public interface Proxy extends Cloneable {
 
 	String getName();
 
+	void setId(String id);
+
+	String getId();
+
 	RuleStatisticCollector getStatisticCollector();
 
 	void init(Router router);

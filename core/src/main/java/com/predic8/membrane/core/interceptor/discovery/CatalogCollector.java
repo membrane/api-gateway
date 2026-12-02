@@ -310,9 +310,9 @@ public class CatalogCollector {
      * entry needs an identifier of its own.
      */
     private static String id(AbstractServiceProxy proxy, String recordId) {
-        if (proxy instanceof APIProxy api && api.getId() != null) {
-            if (recordId != null && api.getApiRecords().size() > 1) return api.getId() + ":" + recordId;
-            return api.getId();
+        if (proxy.getId() != null) {
+            if (recordId != null && proxy instanceof APIProxy api && api.getApiRecords().size() > 1) return proxy.getId() + ":" + recordId;
+            return proxy.getId();
         }
         if (recordId != null) return recordId;
         return slug(keyId(proxy));

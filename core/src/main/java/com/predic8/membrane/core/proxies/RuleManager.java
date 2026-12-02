@@ -23,6 +23,7 @@ import com.predic8.membrane.core.transport.http.IpPort;
 import com.predic8.membrane.core.transport.ssl.SSLContext;
 import com.predic8.membrane.core.transport.ssl.SSLContextCollection;
 import com.predic8.membrane.core.transport.ssl.SSLProvider;
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.URLUtil;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
@@ -75,6 +76,7 @@ public class RuleManager {
     }
 
     public synchronized void addProxyAndOpenPortIfNew(SSLableProxy proxy, RuleDefinitionSource source) throws IOException {
+        checkIdIsUnique(proxy);
         if (skipDuplicate(proxy))
             return;
 
@@ -90,7 +92,17 @@ public class RuleManager {
      * cannot be recognized here, see {@link #warnAboutUnreachableProxies()}.
      */
     public synchronized void addProxy(Proxy proxy, RuleDefinitionSource source) {
+        checkIdIsUnique(proxy);
         proxies.add(proxy);
+    }
+
+    private void checkIdIsUnique(Proxy proxy) {
+        if (proxy.getId() == null)
+            return;
+        for (Proxy other : proxies) {
+            if (proxy.getId().equals(other.getId()))
+                throw new ConfigurationException("The id '%s' is used by more than one API. IDs must be unique.".formatted(proxy.getId()));
+        }
     }
 
     public synchronized void openPorts() throws IOException {
@@ -317,7 +329,7 @@ public class RuleManager {
 
     public <T extends Proxy> T getRuleByName(String name, Class<T> type) {
         for (Proxy r : proxies) {
-            if (name.equals(r.getName())) return type.cast(r);
+            if (name.equals(r.getName()) || name.equals(r.getId())) return type.cast(r);
         }
         return null;
     }

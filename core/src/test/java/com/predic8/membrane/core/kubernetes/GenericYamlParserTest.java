@@ -106,6 +106,18 @@ public class GenericYamlParserTest {
         assertTrue(e.getMessage().contains("port"), e.getMessage());
     }
 
+    @Test
+    void idIsParsedOnServiceProxy() {
+        final var proxy = GenericYamlParser.createAndPopulateNode(
+                new ParsingContext<>("serviceProxy", new TestBeanRegistry(), K8S_HELPER, null, null, null),
+                ServiceProxy.class,
+                parse("""
+                        id: order-proxy
+                        port: 2000
+                        """));
+        assertEquals("order-proxy", proxy.getId());
+    }
+
     private static List<BeanDefinition> parseMembraneResources(String yaml) throws IOException {
         return GenericYamlParser.parseMembraneResources(new ByteArrayInputStream(yaml.getBytes(UTF_8)), K8S_HELPER, null);
     }

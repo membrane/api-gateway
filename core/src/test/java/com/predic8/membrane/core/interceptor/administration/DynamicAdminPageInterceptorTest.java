@@ -133,6 +133,18 @@ class DynamicAdminPageInterceptorTest {
     }
 
     @Test
+    void proxyWithIdIsDeletedById() throws Exception {
+        final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", 3995, null), "localhost", 80);
+        proxy.setName("Orders");
+        proxy.setId("order-api");
+        proxy.init(router);
+        router.getRuleManager().addProxy(proxy, MANUAL);
+
+        dispatch(Request.post("/admin/service-proxy/delete?name=order-api"));
+        assertFalse(router.getRuleManager().getRules().contains(proxy));
+    }
+
+    @Test
     void proxyDeleteIsRenderedAsPostForm() throws Exception {
         final var proxy = new ProxyRule(new ProxyRuleKey(3997, null));
         proxy.setName("p");

@@ -41,4 +41,19 @@ class AbstractProxyTest {
     void getFirstInterceptorOfTypeNotFound() {
         assertEquals( empty(), proxy.getFirstInterceptorOfType(EXCEPTION.getClass()));
     }
+
+    @Test
+    void nameFallsBackToId() {
+        final var proxy = new AbstractProxy() {};
+        proxy.setId("order-api");
+        assertEquals("order-api", proxy.getName());
+    }
+
+    @Test
+    void nameWinsOverId() {
+        final var proxy = new AbstractProxy() {};
+        proxy.setId("order-api");
+        proxy.setName("Orders");
+        assertEquals("Orders", proxy.getName());
+    }
 }
