@@ -25,6 +25,8 @@ import com.predic8.membrane.core.util.URLUtil;
 import java.math.BigInteger;
 import java.security.SecureRandom;
 
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
+
 public class CodeFlow extends OAuth2Flow{
 
     public CodeFlow(OAuth2AuthorizationServerInterceptor authServer, Exchange exc, SessionManager.Session s) {
@@ -51,9 +53,9 @@ public class CodeFlow extends OAuth2Flow{
         String state = null;
         String redirectUrl;
 
-        String rawQuery = URLUtil.getPathQuery(authServer.getRouter().getConfiguration().getUriFactory(),exc.getOriginalRelativeURI());
-        if(rawQuery.startsWith(authServer.getBasePath() + "/"))
-            rawQuery = rawQuery.substring(authServer.getBasePath().length() + 1);
+        String rawQuery = toRoutingPath(URLUtil.getPathQuery(authServer.getRouter().getConfiguration().getUriFactory(),exc.getOriginalRelativeURI()));
+        if(rawQuery.startsWith(authServer.getRoutingBasePath() + "/"))
+            rawQuery = rawQuery.substring(authServer.getRoutingBasePath().length() + 1);
         if(rawQuery.startsWith("?"))
             rawQuery = rawQuery.substring(1);
         if(!rawQuery.isEmpty())

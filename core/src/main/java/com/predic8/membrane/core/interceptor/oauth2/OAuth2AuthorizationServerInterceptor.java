@@ -29,6 +29,8 @@ import org.slf4j.*;
 import java.io.*;
 import java.util.*;
 
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
+
 /**
  * @description OAuth2/OIDC authorization server endpoints (auth/token/userinfo/revocation/.well-known) with session + consent/login UI.
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/oauth2/10-OAuth2-Basics.yaml">tutorials/oauth2/10-OAuth2-Basics.yaml</a>.</p>
@@ -53,6 +55,7 @@ public class OAuth2AuthorizationServerInterceptor extends AbstractInterceptor {
     private String issuer;
     private String location;
     private String basePath;
+    private String routingBasePath;
     private String path = "/login/";
     private String message;
     private String consentFile;
@@ -88,6 +91,7 @@ public class OAuth2AuthorizationServerInterceptor extends AbstractInterceptor {
         basePath = computeBasePath();
         if (basePath.endsWith("/"))
             throw new RuntimeException("When <oauth2AuthorizationServer> is nested in a <serviceProxy> with a <path>, the path should not end in a '/'.");
+        routingBasePath = toRoutingPath(basePath);
 
         if (refreshTokenConfig != null)
             refreshTokenGenerator = refreshTokenConfig.tokenGenerator;
@@ -473,5 +477,21 @@ public class OAuth2AuthorizationServerInterceptor extends AbstractInterceptor {
 
     public String getBasePath() {
         return basePath;
+    }
+
+    /**
+     * The base path in the form routing compares it in, see {@link com.predic8.membrane.core.http.Request#getRoutingPath()}.
+     * Compare it with {@link #getRoutingRelativeURI(Exchange)}. Published URLs and redirects use {@link #getBasePath()}.
+     */
+    public String getRoutingBasePath() {
+        return routingBasePath;
+    }
+
+    /**
+     * The original request target in the form routing compares it in, so that every spelling that reaches this
+     * server is recognized by its endpoints.
+     */
+    public String getRoutingRelativeURI(Exchange exc) {
+        return toRoutingPath(exc.getOriginalRelativeURI());
     }
 }

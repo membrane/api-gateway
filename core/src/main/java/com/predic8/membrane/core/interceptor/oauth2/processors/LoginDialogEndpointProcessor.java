@@ -46,8 +46,8 @@ public class LoginDialogEndpointProcessor extends EndpointProcessor {
 
     @Override
     public boolean isResponsible(Exchange exc) {
-        URI uri = uriFactory.createWithoutException(exc.getRequest().getUri());
-        return uri.getPath().startsWith(authServer.getBasePath() + authServer.getPath()) && authServer.getSessionManager().getSession(exc) != null; // TODO: check session for parameters
+        URI uri = uriFactory.createWithoutException(exc.getRequest().getRoutingPath());
+        return uri.getPath().startsWith(authServer.getRoutingBasePath() + authServer.getPath()) && authServer.getSessionManager().getSession(exc) != null; // TODO: check session for parameters
     }
 
     @Override

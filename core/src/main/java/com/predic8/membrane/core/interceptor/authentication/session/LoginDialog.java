@@ -47,6 +47,7 @@ public class LoginDialog {
 	private final String dialogLocation;
 	private final String locationBaseLocation;
 	private final String basePath;
+	private final String routingBasePath;
 	private final String path;
 	private final String message;
 	private final boolean exposeUserCredentialsToSession;
@@ -73,6 +74,7 @@ public class LoginDialog {
 		this.dialogLocation = dialogLocation;
 		this.locationBaseLocation = locationBaseLocation;
 		this.basePath = basePath;
+		this.routingBasePath = URIUtil.toRoutingPath(basePath);
 		this.path = path;
 		if (!basePath.isEmpty())
 			if ((basePath.endsWith("/") ? 1 : 0) + (path.startsWith("/") ? 1 : 0) != 1)
@@ -161,7 +163,8 @@ public class LoginDialog {
 	public void handleLoginRequest(Exchange exc) throws Exception {
 		Session s = sessionManager.getSession(exc);
 
-		String uri = exc.getRequest().getUri().substring(basePath.length() + path.length()-1);
+		// Routing accepts the base path with duplicate slashes or path parameters, so cut it off in routing form
+		String uri = exc.getRequest().getRoutingPath().substring(routingBasePath.length() + path.length()-1);
 		if (uri.indexOf('?') >= 0)
 			uri = uri.substring(0, uri.indexOf('?'));
 		exc.getDestinations().set(0, uri);

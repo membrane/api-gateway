@@ -33,7 +33,7 @@ public class UserinfoEndpointProcessor extends EndpointProcessor {
 
     @Override
     public boolean isResponsible(Exchange exc) {
-        return exc.getOriginalRelativeURI().startsWith(authServer.getBasePath() + "/oauth2/userinfo");
+        return authServer.getRoutingRelativeURI(exc).startsWith(authServer.getRoutingBasePath() + "/oauth2/userinfo");
     }
 
     @Override

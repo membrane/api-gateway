@@ -41,7 +41,7 @@ public class RevocationEndpointProcessor extends EndpointProcessor {
 
     @Override
     public boolean isResponsible(Exchange exc) {
-        return exc.getOriginalRelativeURI().startsWith(authServer.getBasePath() + "/oauth2/revoke");
+        return authServer.getRoutingRelativeURI(exc).startsWith(authServer.getRoutingBasePath() + "/oauth2/revoke");
     }
 
     @Override

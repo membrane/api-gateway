@@ -42,7 +42,8 @@ public class EmptyEndpointProcessor extends EndpointProcessor {
     @Override
     public boolean isResponsible(Exchange exc) {
         SessionManager.Session s = authServer.getSessionManager().getSession(exc);
-        return (exc.getOriginalRelativeURI().equals(authServer.getBasePath() + "/") || exc.getOriginalRelativeURI().startsWith(authServer.getBasePath() + "/?")) && s != null && (s.isPreAuthorized() || s.isAuthorized() );
+        String uri = authServer.getRoutingRelativeURI(exc);
+        return (uri.equals(authServer.getRoutingBasePath() + "/") || uri.startsWith(authServer.getRoutingBasePath() + "/?")) && s != null && (s.isPreAuthorized() || s.isAuthorized() );
     }
 
     @Override

@@ -33,7 +33,7 @@ public class TokenEndpointProcessor extends EndpointProcessor {
 
     @Override
     public boolean isResponsible(Exchange exc) {
-        return exc.getOriginalRelativeURI().startsWith(authServer.getBasePath() + "/oauth2/token");
+        return authServer.getRoutingRelativeURI(exc).startsWith(authServer.getRoutingBasePath() + "/oauth2/token");
     }
 
     @Override
