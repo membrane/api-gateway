@@ -105,7 +105,7 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
             .toolbar :focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
             .matches { font-size: 0.9em; white-space: nowrap; }
             footer { max-width: 70rem; margin: 2em auto 0; padding: 1.5em; text-align: center; font-size: 0.9em;
-                     color: var(--muted); border-top: 1px solid var(--line); }
+                     color: var(--muted); }
             @media (max-width: 40em) {
                 body { padding: 0.5em; }
                 .box, .toolbar { padding: 0.8em 1em; }

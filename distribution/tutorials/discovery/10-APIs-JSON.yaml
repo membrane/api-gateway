@@ -9,8 +9,18 @@
 #
 # Specification: https://apisjson.org/format/apisjson_0.24.txt
 #
-# 1.) Start Membrane:
-#     ./membrane.sh -c 10-APIs-JSON.yaml
+# 1.) Start Membrane
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 10-APIs-JSON.yaml
+#       Windows:
+#         run-docker.cmd -c 10-APIs-JSON.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 10-APIs-JSON.yaml
+#       Windows:
+#         membrane.cmd -c 10-APIs-JSON.yaml
 #
 # 2.) Fetch the APIs.json document:
 #     curl localhost:2000/.well-known/apis.json
