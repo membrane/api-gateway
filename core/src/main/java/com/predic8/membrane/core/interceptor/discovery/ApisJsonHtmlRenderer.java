@@ -54,53 +54,89 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
 
     private static final String STYLE = """
             :root { color-scheme: light dark; --bg: #eeeeee; --box: #ffffff; --text: #1f2328; --muted: #59636e;
-                    --line: #dddddd; --link: #0b5cad; --stripe: #f6f6f6; }
+                    --line: #dddddd; --link: #087bc1; --stripe: #f6f6f6; }
             @media (prefers-color-scheme: dark) {
                 :root { --bg: #16181c; --box: #22252a; --text: #e6e6e6; --muted: #9aa1a9;
                         --line: #363a40; --link: #7ab7ff; --stripe: #272a30; }
             }
             * { box-sizing: border-box; }
-            body { margin: 0; padding: 1em; background: var(--bg); color: var(--text); font-family: sans-serif; line-height: 1.4; }
-            .box { max-width: 70em; margin: 0 auto 1em; padding: 1em 1.5em; background: var(--box);
+            body { margin: 0; padding: 1em; background: var(--bg); color: var(--text); line-height: 1.4;
+                   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; }
+            .box { max-width: 70rem; margin: 0 auto 1em; padding: 1em 1.5em; background: var(--box);
                    border-radius: 10px; box-shadow: 0 0 20px rgba(0, 0, 0, 0.15); }
             h1, h2 { margin: 0 0 0.4em; overflow-wrap: anywhere; }
             h2 { font-size: 1.25em; }
-            .title { display: flex; align-items: center; gap: 0.8em; margin: 0 0 0.4em; }
+            .title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8em; margin: 0 0 0.4em; }
             .title h1 { margin: 0; }
             .logo { flex: none; height: 3em; width: auto; max-width: 12em; object-fit: contain; }
+            .json { margin-left: auto; font-size: 0.9em; }
+            a { color: var(--link); }
             summary { cursor: pointer; }
             summary h2 { display: inline; margin: 0; }
-            a { color: var(--link); }
-            dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.2em 1em; margin: 0.8em 0 0; }
+            summary:hover h2, .toggle:hover { color: var(--link); }
+            details[open] > summary { margin-bottom: 0.6em; }
+            dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.3em 1em; margin: 0.8em 0 0; align-items: baseline; }
+            details dl { margin: 0; }
             dt { color: var(--muted); }
             dd { margin: 0; overflow-wrap: anywhere; }
-            .description { white-space: pre-wrap; }
+            .description { white-space: pre-wrap; margin: 0 0 0.8em; }
+            .description:last-child, .description + dl { margin-bottom: 0; margin-top: 0; }
             .version { font-size: 0.7em; font-weight: normal; padding: 0.15em 0.6em; border-radius: 1em;
                        border: 1px solid var(--line); vertical-align: middle; }
-            .empty, .matches { color: var(--muted); }
-            .endpoint { overflow-wrap: anywhere; font-family: monospace; }
+            .empty, .matches, .count { color: var(--muted); }
+            .endpoint { font-family: monospace; }
+            .endpoint a { text-decoration: none; }
+            .endpoint a:hover { text-decoration: underline; }
             .links a { margin-right: 1em; }
-            .tags { list-style: none; padding: 0; margin: 0.6em 0 0; display: flex; flex-wrap: wrap; gap: 0.4em; }
+            .tags { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4em; }
             .tags li { background: var(--stripe); border: 1px solid var(--line); border-radius: 1em; padding: 0.1em 0.7em; font-size: 0.85em; }
-            .toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 1em; padding: 0.7em 1.5em; }
-            .toolbar input { flex: 1 1 16em; min-width: 0; font: inherit; color: inherit; padding: 0.45em 0.7em;
+            .toolbar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6em 1em; padding: 0.7em 1.5em; }
+            .toolbar h2 { margin: 0; }
+            .count { font-weight: normal; }
+            .controls { flex: 1 1 24em; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6em; }
+            .controls input { flex: 1 1 14em; min-width: 0; }
+            .controls input, .controls button { font: inherit; color: inherit; padding: 0.4em 0.7em;
                              background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+            .controls button { cursor: pointer; }
+            .controls button:hover { border-color: var(--link); }
+            .toggle { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+            .toggle::before { content: "\\25BE\\00A0"; }
+            .toggle[aria-expanded="false"]::before { content: "\\25B8\\00A0"; }
             .toolbar :focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
             .matches { font-size: 0.9em; white-space: nowrap; }
-            footer { max-width: 70em; margin: 2em auto 0; padding: 1.5em; text-align: center; font-size: 0.9em;
+            footer { max-width: 70rem; margin: 2em auto 0; padding: 1.5em; text-align: center; font-size: 0.9em;
                      color: var(--muted); border-top: 1px solid var(--line); }
+            @media (max-width: 40em) {
+                body { padding: 0.5em; }
+                .box, .toolbar { padding: 0.8em 1em; }
+                .toolbar { position: static; }
+            }
             [hidden] { display: none !important; }
             """;
 
     /**
-     * An API is shown when every search term occurs in its name, description, URL or tags.
+     * An API is shown when every search term occurs in its name, description, URL or tags. The
+     * script turns the list heading into the button that shows and hides the whole list, as
+     * without the script there is nothing to toggle it.
      */
     private static final String SCRIPT = """
             (() => {
+              const list = document.getElementById("api-list");
               const filter = document.getElementById("filter");
               const matches = document.getElementById("matches");
               const noMatch = document.getElementById("no-match");
               const apis = Array.from(document.querySelectorAll("details.api"));
+              const title = document.getElementById("list-title");
+              const toggle = document.createElement("button");
+              toggle.type = "button";
+              toggle.className = "toggle";
+              toggle.setAttribute("aria-controls", "api-list");
+              toggle.append(...title.childNodes);
+              title.append(toggle);
+              function showList(shown) {
+                list.hidden = !shown;
+                toggle.setAttribute("aria-expanded", String(shown));
+              }
               function apply() {
                 const terms = filter.value.toLowerCase().split(/\\s+/).filter(Boolean);
                 let count = 0;
@@ -110,7 +146,13 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
                 }
                 matches.textContent = terms.length === 0 ? "" : count + " of " + apis.length + " APIs";
                 noMatch.hidden = count > 0;
+                if (terms.length > 0) showList(true);
               }
+              function openAll(open) {
+                apis.forEach(api => api.open = open);
+                showList(true);
+              }
+              toggle.addEventListener("click", () => showList(list.hidden));
               filter.addEventListener("input", apply);
               filter.addEventListener("keydown", event => {
                 if (event.key === "Escape") {
@@ -118,7 +160,10 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
                   apply();
                 }
               });
-              document.getElementById("toolbar").hidden = false;
+              document.getElementById("expand-all").addEventListener("click", () => openAll(true));
+              document.getElementById("collapse-all").addEventListener("click", () => openAll(false));
+              showList(true);
+              document.getElementById("controls").hidden = false;
             })();
             """;
 
@@ -179,19 +224,19 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
     }
 
     private static void renderHeader(StringBuilder html, JsonNode document) {
-        html.append("<header class=\"box\">\n<div class=\"title\">%s<h1>%s</h1></div>\n".formatted(logo(document), escape(text(document, "name"))));
+        // A browser always prefers HTML, so the JSON is only reachable through the query parameter.
+        html.append("<header class=\"box\">\n<div class=\"title\">%s<h1>%s</h1><a class=\"json\" href=\"?%s=%s\">View as APIs.json</a></div>\n"
+                .formatted(logo(document), escape(text(document, "name")), FORMAT_PARAMETER, JSON_FORMAT));
         if (text(document, "description") != null)
             html.append("<p class=\"description\">%s</p>\n".formatted(escape(text(document, "description"))));
         final var details = new StringBuilder();
-        definition(details, "APIs", String.valueOf(document.path("apis").size()));
         final var maintainers = contacts(document.path("maintainers"));
         if (!maintainers.isEmpty())
             definition(details, "Maintainers", maintainers);
         if (text(document, "modified") != null)
             definition(details, "Modified", escape(text(document, "modified")));
-        html.append("<dl>\n").append(details).append("</dl>\n");
-        // A browser always prefers HTML, so the JSON is only reachable through the query parameter.
-        html.append("<p class=\"links\"><a href=\"?%s=%s\">View as APIs.json</a></p>\n".formatted(FORMAT_PARAMETER, JSON_FORMAT));
+        if (!details.isEmpty())
+            html.append("<dl>\n").append(details).append("</dl>\n");
         html.append("</header>\n");
     }
 
@@ -203,21 +248,25 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
     }
 
     private static void renderApis(StringBuilder html, JsonNode apis) {
-        html.append("<details class=\"apis\" open>\n<summary class=\"box\"><h2>APIs</h2></summary>\n");
-        renderToolbar(html);
+        renderToolbar(html, apis.size());
+        html.append("<div id=\"api-list\">\n<p class=\"box empty\" id=\"no-match\" hidden>No API matches the filter.</p>\n");
         apis.forEach(api -> renderApi(html, api));
-        html.append("</details>\n");
+        html.append("</div>\n");
         html.append("<script>").append(SCRIPT).append("</script>\n");
     }
 
-    private static void renderToolbar(StringBuilder html) {
+    private static void renderToolbar(StringBuilder html, int count) {
         html.append("""
-                <div class="box toolbar" id="toolbar" hidden>
+                <div class="box toolbar">
+                <h2 id="list-title">APIs <span class="count">%d</span></h2>
+                <div class="controls" id="controls" hidden>
                 <input type="search" id="filter" placeholder="Filter by name, description, URL or tag" aria-label="Filter APIs" autocomplete="off">
                 <span class="matches" id="matches" aria-live="polite"></span>
+                <button type="button" id="expand-all">Expand all</button>
+                <button type="button" id="collapse-all">Collapse all</button>
                 </div>
-                <p class="box empty" id="no-match" hidden>No API matches the filter.</p>
-                """);
+                </div>
+                """.formatted(count));
     }
 
     private static void renderApi(StringBuilder html, JsonNode api) {
@@ -230,17 +279,20 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
         final var description = text(api, "description");
         if (description != null && !description.equals(name))
             html.append("<p class=\"description\">%s</p>\n".formatted(escape(description)));
+        final var details = new StringBuilder();
         final var baseUrl = url(api, "baseURL", "baseUrl");
         if (baseUrl != null)
-            html.append("<p class=\"endpoint\">%s</p>\n".formatted(link(baseUrl, baseUrl)));
-        renderLinks(html, api);
-        renderTags(html, api.path("tags"));
+            details.append("<dt>Endpoint</dt><dd class=\"endpoint\">%s</dd>\n".formatted(link(baseUrl, baseUrl)));
+        final var links = links(api);
+        if (!links.isEmpty())
+            details.append("<dt>Links</dt><dd class=\"links\">%s</dd>\n".formatted(links));
+        if (!api.path("tags").isEmpty())
+            definition(details, "Tags", tags(api.path("tags")));
         final var contact = contacts(api.path("contact"));
-        if (!contact.isEmpty()) {
-            html.append("<dl>\n");
-            definition(html, "Contact", contact);
-            html.append("</dl>\n");
-        }
+        if (!contact.isEmpty())
+            definition(details, "Contact", contact);
+        if (!details.isEmpty())
+            html.append("<dl>\n").append(details).append("</dl>\n");
         html.append("</details>\n");
     }
 
@@ -255,7 +307,7 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
      * The human URL leads, as it is the page a reader most likely wants. A
      * <code>Documentation</code> property pointing at the same page is not repeated.
      */
-    private static void renderLinks(StringBuilder html, JsonNode api) {
+    private static String links(JsonNode api) {
         final var links = new ArrayList<String>();
         final var humanUrl = url(api, "humanURL", "humanUrl");
         if (isHttpUrl(humanUrl))
@@ -266,8 +318,7 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
                 continue;
             links.add(link(url, propertyLabel(property)));
         }
-        if (!links.isEmpty())
-            html.append("<p class=\"links\">%s</p>\n".formatted(String.join("\n", links)));
+        return String.join("\n", links);
     }
 
     private static String propertyLabel(JsonNode property) {
@@ -281,12 +332,8 @@ public class ApisJsonHtmlRenderer implements CatalogRenderer {
         return type != null ? type : "Link";
     }
 
-    private static void renderTags(StringBuilder html, JsonNode tags) {
-        if (tags.isEmpty())
-            return;
-        html.append("<ul class=\"tags\">");
-        tags.forEach(tag -> html.append("<li>%s</li>".formatted(escape(tag.asText()))));
-        html.append("</ul>\n");
+    private static String tags(JsonNode tags) {
+        return stream(tags).map(tag -> "<li>%s</li>".formatted(escape(tag.asText()))).collect(joining("", "<ul class=\"tags\">", "</ul>"));
     }
 
     /**

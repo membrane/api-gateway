@@ -50,8 +50,9 @@ import static com.predic8.membrane.core.util.URLParamUtil.*;
  * listed APIs become the tags of the collection.
  * </p>
  * <p>
- * With <code>html</code> enabled, a browser gets an HTML overview of the same document, with
- * links to the documentation, the OpenAPI documents and the WSDLs of the APIs. The page shows the
+ * A client that prefers <code>text/html</code>, such as a browser, gets an HTML overview of the
+ * same document, with links to the documentation, the OpenAPI documents and the WSDLs of the APIs.
+ * Every other client gets the JSON, and so does <code>?format=json</code>, which the page links to. The page shows the
  * Membrane logo unless <code>image</code> names another one.
  * </p>
  * <p>
@@ -61,7 +62,6 @@ import static com.predic8.membrane.core.util.URLParamUtil.*;
  * <pre>
  * apisJson:
  *   [ baseUrl: &lt;url&gt; ]
- *   [ html: true | false ]
  *   [ tags:
  *       - include | exclude: &lt;tag&gt; ]
  *   [ collectionId: &lt;id&gt; ]
@@ -115,15 +115,13 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     private LocalDate created = LocalDate.now();
     private LocalDate modified = LocalDate.now();
     private List<ProxyContact> maintainers = List.of();
-    private boolean html;
 
     private CatalogRenderer htmlRenderer;
 
     @Override
     public void init() {
         super.init();
-        if (html)
-            htmlRenderer = new ApisJsonHtmlRenderer(createRenderer());
+        htmlRenderer = new ApisJsonHtmlRenderer(createRenderer());
     }
 
     @Override
@@ -135,7 +133,7 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
 
     @Override
     protected CatalogRenderer negotiate(Exchange exc, CatalogRenderer renderer) {
-        if (htmlRenderer == null || asksForJson(exc))
+        if (asksForJson(exc))
             return renderer;
         return acceptsHtml(exc) ? htmlRenderer : renderer;
     }
@@ -190,8 +188,6 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
 
     @Override
     protected void addHeaders(Response.ResponseBuilder response, Catalog catalog, CatalogRenderer negotiated) {
-        if (htmlRenderer == null)
-            return;
         // The answer is HTML or JSON depending on Accept, so caches must key on it.
         response.header(VARY, ACCEPT);
         if (negotiated == htmlRenderer)
@@ -311,22 +307,6 @@ public class ApisJsonInterceptor extends AbstractCollectionDiscoveryInterceptor 
     @MCChildElement(order = 1)
     public void setMaintainers(List<ProxyContact> maintainers) {
         this.maintainers = List.copyOf(maintainers);
-    }
-
-    public boolean isHtml() {
-        return html;
-    }
-
-    /**
-     * @description Answers a browser with an HTML overview of the APIs.json document instead of the
-     * document itself. Only clients that prefer <code>text/html</code> get it, every other client
-     * still gets the JSON, and the page links to it.
-     * @default false
-     * @example true
-     */
-    @MCAttribute
-    public void setHtml(boolean html) {
-        this.html = html;
     }
 
     @Override

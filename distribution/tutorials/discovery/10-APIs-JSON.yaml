@@ -20,9 +20,9 @@
 # 3.) Open the same URL in a browser:
 #     http://localhost:2000/.well-known/apis.json
 #
-#     With html: true, the Accept header decides the format. A request that
-#     prefers text/html, as browsers send, gets an overview page with links to
-#     the documentation and the OpenAPI documents. Any other request, like the
+#     The Accept header decides the format. A request that prefers
+#     text/html, as browsers send, gets an overview page with links to the
+#     documentation and the OpenAPI documents. Any other request, like the
 #     curl call above, gets JSON, and so does ?format=json.
 
 api:
@@ -32,7 +32,6 @@ api:
   flow:
     - beautifier: {} # Make JSON pretty for humans
     - apisJson:
-        html: true
         collectionId: shop
         name: Example Shop
         description: Public APIs of the example shop

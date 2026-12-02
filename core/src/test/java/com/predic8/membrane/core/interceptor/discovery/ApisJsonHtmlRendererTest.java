@@ -54,7 +54,7 @@ class ApisJsonHtmlRendererTest {
         assertTrue(html.contains("Every API of this gateway"));
         assertTrue(html.contains("<dt>Maintainers</dt><dd>API Team, <a href=\"mailto:api@example.com\">api@example.com</a></dd>"));
         assertTrue(html.contains("<dt>Modified</dt><dd>2026-01-15</dd>"));
-        assertTrue(html.contains("<a href=\"?format=json\">View as APIs.json</a>"));
+        assertTrue(html.contains("<a class=\"json\" href=\"?format=json\">View as APIs.json</a>"));
     }
 
     @Test
@@ -63,8 +63,8 @@ class ApisJsonHtmlRendererTest {
 
         assertTrue(html.contains("<h2>Fruit Shop API <span class=\"version\">2.0.0</span></h2>"));
         assertTrue(html.contains("<p class=\"description\">Showcases REST API design</p>"));
-        assertTrue(html.contains("<a href=\"https://example.com/shop/v2/\">https://example.com/shop/v2/</a>"));
-        assertTrue(html.contains("<li>Products</li><li>Orders</li>"));
+        assertTrue(html.contains("<dt>Endpoint</dt><dd class=\"endpoint\"><a href=\"https://example.com/shop/v2/\">https://example.com/shop/v2/</a></dd>"));
+        assertTrue(html.contains("<dt>Tags</dt><dd><ul class=\"tags\"><li>Products</li><li>Orders</li></ul></dd>"));
         assertTrue(html.contains("<dt>Contact</dt><dd>Predic8, "));
     }
 
@@ -108,7 +108,7 @@ class ApisJsonHtmlRendererTest {
                 {"name": "Shop", "image": "https://example.com/logo.svg?size=2&dark=1", "apis": []}
                 """);
 
-        assertTrue(html.contains("<div class=\"title\"><img class=\"logo\" src=\"https://example.com/logo.svg?size=2&amp;dark=1\" alt=\"\"><h1>Shop</h1></div>"));
+        assertTrue(html.contains("<div class=\"title\"><img class=\"logo\" src=\"https://example.com/logo.svg?size=2&amp;dark=1\" alt=\"\"><h1>Shop</h1>"));
         assertFalse(html.contains("<svg"));
     }
 
@@ -126,7 +126,10 @@ class ApisJsonHtmlRendererTest {
     void everyApiAndTheWholeListCanBeCollapsed() throws Exception {
         final var html = render(catalog(describedApi(), soapProxy()));
 
-        assertTrue(html.contains("<details class=\"apis\" open>\n<summary class=\"box\"><h2>APIs</h2></summary>"));
+        assertTrue(html.contains("<h2 id=\"list-title\">APIs <span class=\"count\">2</span></h2>"));
+        assertTrue(html.contains("<div id=\"api-list\">"));
+        assertTrue(html.contains("<button type=\"button\" id=\"expand-all\">Expand all</button>"));
+        assertTrue(html.contains("<button type=\"button\" id=\"collapse-all\">Collapse all</button>"));
         assertEquals(2, occurrences(html, "<details class=\"box api\" open "));
         assertTrue(html.contains("<summary><h2>Fruit Shop API <span class=\"version\">2.0.0</span></h2></summary>"));
     }

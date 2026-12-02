@@ -94,23 +94,19 @@ class ApisJsonInterceptorTest {
         assertNull(interceptor.getKind());
     }
 
-    /**
-     * APIs.json is a standard format, so it answers with its JSON even in a browser.
-     */
     @Test
-    void answersEveryClientWithTheSameJson() throws Exception {
-        final var exc = browserRequest();
-        exc.setProxy(shop());
+    void aClientWithoutAcceptGetsTheJson() throws Exception {
+        final var exc = request("GET");
         interceptor().handleRequest(exc);
 
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
-        assertNull(header(exc, VARY));
+        assertEquals(ACCEPT, header(exc, VARY));
     }
 
     @Test
-    void withHtmlABrowserGetsTheOverview() throws Exception {
+    void aBrowserGetsTheOverview() throws Exception {
         final var exc = browserRequest();
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
 
         assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
         assertEquals(ACCEPT, header(exc, VARY));
@@ -119,10 +115,10 @@ class ApisJsonInterceptorTest {
     }
 
     @Test
-    void withHtmlEveryOtherClientStillGetsTheJson() throws Exception {
+    void everyOtherClientStillGetsTheJson() throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().setValue(ACCEPT, "*/*");
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
 
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
         assertEquals(ACCEPT, header(exc, VARY));
@@ -130,10 +126,10 @@ class ApisJsonInterceptorTest {
     }
 
     @Test
-    void withHtmlABrowserGetsTheJsonWhenItAsksForIt() throws Exception {
+    void aBrowserGetsTheJsonWhenItAsksForIt() throws Exception {
         final var exc = browserRequest();
         exc.getRequest().setUri("/apis.json?format=json");
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
 
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
         assertEquals("Gateway APIs", body(exc).path("name").asText());
@@ -141,28 +137,28 @@ class ApisJsonInterceptorTest {
 
     // Spring validates only a lowercase q while parsing, an uppercase Q fails later when it is read.
     @Test
-    void withHtmlAMalformedQualityValueGetsTheJson() throws Exception {
+    void aMalformedQualityValueGetsTheJson() throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=bogus");
 
-        assertEquals(RETURN, htmlInterceptor().handleRequest(exc));
+        assertEquals(RETURN, interceptor().handleRequest(exc));
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
     }
 
     @Test
-    void withHtmlAQualityValueOutOfRangeGetsTheJson() throws Exception {
+    void aQualityValueOutOfRangeGetsTheJson() throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=1.5, application/json");
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
 
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
     }
 
     @Test
-    void withHtmlAValidUppercaseQualityValueStillCounts() throws Exception {
+    void aValidUppercaseQualityValueStillCounts() throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=0.9, application/json;q=0.5");
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
 
         assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
     }
@@ -173,7 +169,7 @@ class ApisJsonInterceptorTest {
             "text/*",
             "*/*, application/json;q=0.1, text/html;q=0.5",
     })
-    void withHtmlTheRepresentationWithTheHigherEffectiveQualityWins(String accept) throws Exception {
+    void theRepresentationWithTheHigherEffectiveQualityWins(String accept) throws Exception {
         assertEquals(TEXT_HTML_UTF8, contentTypeFor(accept));
     }
 
@@ -184,17 +180,17 @@ class ApisJsonInterceptorTest {
             "text/html;q=0.5, */*;q=0.5",
             "text/html;q=0.5, application/*;q=0.9",
     })
-    void withHtmlJsonWinsWhenItIsAtLeastAsAcceptable(String accept) throws Exception {
+    void jsonWinsWhenItIsAtLeastAsAcceptable(String accept) throws Exception {
         assertEquals(APPLICATION_JSON, contentTypeFor(accept));
     }
 
     // RFC 9110 §5.3: several Accept field lines count as one, joined with commas.
     @Test
-    void withHtmlAllAcceptFieldLinesCount() throws Exception {
+    void allAcceptFieldLinesCount() throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().add(ACCEPT, "application/json;q=0.1");
         exc.getRequest().getHeader().add(ACCEPT, "text/html");
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
 
         assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
     }
@@ -202,15 +198,8 @@ class ApisJsonInterceptorTest {
     private String contentTypeFor(String accept) throws Exception {
         final var exc = request("GET");
         exc.getRequest().getHeader().setValue(ACCEPT, accept);
-        htmlInterceptor().handleRequest(exc);
+        interceptor().handleRequest(exc);
         return exc.getResponse().getHeader().getContentType();
-    }
-
-    private ApisJsonInterceptor htmlInterceptor() {
-        final var interceptor = new ApisJsonInterceptor();
-        interceptor.setCollectionName("Gateway APIs");
-        interceptor.setHtml(true);
-        return initialized(interceptor, router);
     }
 
     @ParameterizedTest
