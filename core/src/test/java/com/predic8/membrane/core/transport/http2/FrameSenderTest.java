@@ -229,6 +229,82 @@ class FrameSenderTest {
     }
 
     /**
+     * The reset must follow the END_STREAM of the response: writing it closes the stream, which drops the DATA still
+     * buffered for it.
+     */
+    @Test
+    void resetAfterResponseFollowsEndStream() throws Exception {
+        final var settings = new Settings();
+        final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
+        final var out = new ByteArrayOutputStream();
+        final var sender = new FrameSender(out, new Encoder(4096), settings, streams, "test");
+        final var streamInfo = new StreamInfo(1, sender, settings, settings);
+        streams.put(1, streamInfo);
+        streamInfo.receivedHeaders();
+        streamInfo.resetAfterResponse();
+
+        sendResponse(sender, streamInfo);
+
+        assertEquals(List.of(TYPE_HEADERS, TYPE_DATA, TYPE_DATA, TYPE_RST_STREAM), frameTypes(out.toByteArray()));
+        assertEquals(StreamState.CLOSED, streamInfo.getState());
+        assertFalse(streams.containsKey(1));
+    }
+
+    @Test
+    void noResetAfterResponseWhenThePeerEndedItsSide() throws Exception {
+        final var settings = new Settings();
+        final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
+        final var out = new ByteArrayOutputStream();
+        final var sender = new FrameSender(out, new Encoder(4096), settings, streams, "test");
+        final var streamInfo = new StreamInfo(1, sender, settings, settings);
+        streams.put(1, streamInfo);
+        streamInfo.receivedHeaders();
+        streamInfo.receivedEndStream(false);
+        streamInfo.resetAfterResponse();
+
+        sendResponse(sender, streamInfo);
+
+        assertEquals(List.of(TYPE_HEADERS, TYPE_DATA, TYPE_DATA), frameTypes(out.toByteArray()));
+        assertEquals(StreamState.CLOSED, streamInfo.getState());
+    }
+
+    /**
+     * The client sends END_STREAM with its request, long before the response: the stream must stay open for it.
+     */
+    @Test
+    void noResetAfterEndStreamUnlessRequested() throws Exception {
+        final var settings = new Settings();
+        final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
+        final var out = new ByteArrayOutputStream();
+        final var sender = new FrameSender(out, new Encoder(4096), settings, streams, "test");
+        final var streamInfo = new StreamInfo(1, sender, settings, settings);
+        streams.put(1, streamInfo);
+        streamInfo.receivedHeaders();
+
+        sendResponse(sender, streamInfo);
+
+        assertEquals(List.of(TYPE_HEADERS, TYPE_DATA, TYPE_DATA), frameTypes(out.toByteArray()));
+        assertEquals(StreamState.HALF_CLOSED_LOCAL, streamInfo.getState());
+    }
+
+    /**
+     * Queues HEADERS and a body ending the stream before the sender runs, then sends them.
+     */
+    private static void sendResponse(FrameSender sender, StreamInfo streamInfo) throws Exception {
+        sender.send(1, (encoder, peerSettings) ->
+                List.of(headerFrame(TYPE_HEADERS, FLAG_END_HEADERS, 1, encodeHeader(encoder, ":status", "200"))));
+        sender.sendData(dataFrame());
+        sender.sendData(endStreamDataFrame());
+
+        final var thread = new Thread(sender);
+        thread.start();
+        while (!streamInfo.getDataFramesToBeSent().isEmpty())
+            Thread.sleep(10);
+        sender.stop();
+        thread.join(2000);
+    }
+
+    /**
      * A frame can be queued after the sender found none and before it waits for the next one, here while it
      * flushes. Its signal must not get lost, otherwise the sender only finds the frame once its wait times out.
      */

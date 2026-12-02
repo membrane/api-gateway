@@ -55,6 +55,7 @@ public class StreamInfo {
     private long receivedContentLength;
     /** Whether we reset the stream because of a stream error the peer caused. Accessed on the receiver thread only. */
     private boolean resetForStreamError;
+    private volatile boolean resetAfterResponse;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -130,6 +131,29 @@ public class StreamInfo {
      */
     boolean isResetForStreamError() {
         return resetForStreamError;
+    }
+
+    /**
+     * Nobody reads the rest of the request body. Once the response has ended the stream on our side, the stream is
+     * reset if the peer has not ended it yet (RFC 9113 §8.1), see {@link #closeForResetAfterResponse()}.
+     */
+    void resetAfterResponse() {
+        resetAfterResponse = true;
+    }
+
+    /**
+     * Called by the frame sender once our END_STREAM is written. Closes a stream marked by
+     * {@link #resetAfterResponse()} whose peer has not ended its side, dropping the DATA received but never read.
+     *
+     * @return whether the frame sender has to write RST_STREAM(NO_ERROR)
+     */
+    synchronized boolean closeForResetAfterResponse() {
+        if (!resetAfterResponse || state != StreamState.HALF_CLOSED_LOCAL)
+            return false;
+        dataFramesReceived.clear();
+        abortReceiving(new IOException("HTTP/2 stream %d was reset after the response, its request body was not read.".formatted(streamId)));
+        setState(StreamState.CLOSED);
+        return true;
     }
 
     /** The number of received DATA frames waiting for the body reader, including the marker of an abort. */

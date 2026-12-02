@@ -14,7 +14,9 @@
 package com.predic8.membrane.core.transport.http2;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.AbstractMessageObserver;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.transport.http.Connection;
 import com.predic8.membrane.core.transport.http.HttpServerThreadFactory;
@@ -191,7 +193,16 @@ public class Http2Client implements Runnable, AutoCloseable {
 
             writeMessageBody(streamId, streamInfo, logic.sender, logic.peerSettings, logic.peerFlowControl, exc.getRequest(), retainBody);
 
-            return ri.await();
+            final var response = ri.await();
+            // E.g. a body over the limit fails unread: the peer would wait for window to send the rest, and the
+            // stream would count against its concurrent stream limit
+            response.getBody().addObserver(new AbstractMessageObserver() {
+                @Override
+                public void bodyFailed(ReadingBodyException e) {
+                    cancel(streamId);
+                }
+            });
+            return response;
         } catch (Exception e) {
             // E.g. the request body could not be read or the caller was interrupted: cancel the stream, otherwise it
             // stays open and the connection never gets idle. Even if the response already arrived, our side may still

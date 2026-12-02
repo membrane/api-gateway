@@ -33,22 +33,39 @@ import com.predic8.membrane.core.transport.http.HttpServerHandler;
 import com.predic8.membrane.core.transport.http.client.ConnectionConfiguration;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.transport.http.client.protocol.Http2ProtocolHandler;
+import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.predic8.membrane.core.util.URIFactory;
+import com.twitter.hpack.Encoder;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.SocketTimeoutException;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.createHeadersFrames;
+import static com.predic8.membrane.core.transport.http2.Http2ServerHandler.PREFACE;
+import static com.predic8.membrane.core.transport.http2.frame.DataFrame.FLAG_END_STREAM;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_INTERNAL_ERROR;
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
+import static com.predic8.membrane.core.transport.http2.frame.Frame.*;
+import static com.predic8.membrane.core.transport.http2.frame.SettingsFrame.FLAG_ACK;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
@@ -334,6 +351,102 @@ public class Http2ClientServerTest {
         assertEquals(200, r.getStatusCode());
         final var e = assertThrows(ReadingBodyException.class, r::getBodyAsStringDecoded);
         assertTrue(e.getCause().getMessage().contains("error code %d".formatted(ERROR_INTERNAL_ERROR)), e.getCause().getMessage());
+    }
+
+    /**
+     * The flow answers without reading the request body while the client still uploads. Nobody gives the stream's
+     * window back, so the client would wait for it forever: the server resets the stream with NO_ERROR after the
+     * complete response (RFC 9113 §8.1).
+     */
+    @Test
+    void unreadRequestBodyResetsStreamAfterResponse() throws Exception {
+        this.response = Response.ok("rejected").build();
+        this.requestAsserter = null;
+
+        try (final var socket = openHttp2Connection()) {
+            final var out = socket.getOutputStream();
+            final var encoder = new Encoder(4096);
+            sendHeaders(out, encoder, Request.post("/upload").build(), 1, false);
+            // Uses up the stream's initial window of 65535 bytes, so the client cannot send more.
+            for (final var length : List.of(16384, 16384, 16384, 16383))
+                frame(TYPE_DATA, 0, 1, new byte[length]).write(out);
+            out.flush();
+
+            final var upload = readStream(socket, 1, true);
+            assertEquals(TYPE_HEADERS, upload.getFirst().getType());
+            assertEquals(TYPE_RST_STREAM, upload.getLast().getType(), "frames: " + types(upload));
+            assertEquals(ERROR_NO_ERROR, upload.getLast().asRstStream().getErrorCode());
+            final var lastData = upload.get(upload.size() - 2);
+            assertEquals(TYPE_DATA, lastData.getType(), "frames: " + types(upload));
+            assertNotEquals(0, lastData.getFlags() & FLAG_END_STREAM, "the response must be complete before the reset");
+
+            sendHeaders(out, encoder, Request.get("/next").build(), 3, true);
+            out.flush();
+            assertEquals(TYPE_HEADERS, readStream(socket, 3, false).getFirst().getType());
+        }
+    }
+
+    private static SSLSocket openHttp2Connection() throws Exception {
+        final var context = SSLContext.getInstance("TLS");
+        context.init(null, new TrustManager[]{new X509TrustManager() {
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        }}, null);
+        final var socket = (SSLSocket) context.getSocketFactory().createSocket("localhost", 3049);
+        final var parameters = socket.getSSLParameters();
+        parameters.setApplicationProtocols(new String[]{"h2"});
+        socket.setSSLParameters(parameters);
+        socket.setSoTimeout(5000);
+        socket.startHandshake();
+        assertEquals("h2", socket.getApplicationProtocol());
+
+        final var out = socket.getOutputStream();
+        out.write(PREFACE);
+        frame(TYPE_SETTINGS, 0, 0, new byte[0]).write(out);
+        out.flush();
+        return socket;
+    }
+
+    private static void sendHeaders(OutputStream out, Encoder encoder, Request request, int streamId, boolean endStream) throws IOException {
+        for (final var frame : createHeadersFrames(request, request.getHeader(), streamId, encoder, new Settings(), endStream))
+            frame.write(out);
+    }
+
+    /**
+     * Reads the frames of one stream until it is reset or, unless a reset is expected, until it ends.
+     */
+    private static List<Frame> readStream(SSLSocket socket, int streamId, boolean untilReset) throws IOException {
+        final var frames = new ArrayList<Frame>();
+        try {
+            while (true) {
+                final var frame = new Frame(new Settings());
+                frame.read(socket.getInputStream());
+                if (frame.getType() == TYPE_SETTINGS && (frame.getFlags() & FLAG_ACK) == 0) {
+                    frame(TYPE_SETTINGS, FLAG_ACK, 0, new byte[0]).write(socket.getOutputStream());
+                    socket.getOutputStream().flush();
+                }
+                if (frame.getStreamId() != streamId)
+                    continue;
+                frames.add(frame);
+                if (frame.getType() == TYPE_RST_STREAM)
+                    return frames;
+                if (!untilReset && (frame.getFlags() & FLAG_END_STREAM) != 0)
+                    return frames;
+            }
+        } catch (SocketTimeoutException e) {
+            return fail("No more frames on stream %d within 5s, got %s".formatted(streamId, types(frames)));
+        }
+    }
+
+    private static Frame frame(int type, int flags, int streamId, byte[] content) {
+        final var frame = new Frame();
+        frame.fill(type, flags, streamId, content, 0, content.length);
+        return frame;
+    }
+
+    private static List<String> types(List<Frame> frames) {
+        return frames.stream().map(Frame::getTypeString).toList();
     }
 
     @Test

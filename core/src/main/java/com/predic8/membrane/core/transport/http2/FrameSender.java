@@ -17,6 +17,7 @@ package com.predic8.membrane.core.transport.http2;
 import com.predic8.membrane.core.transport.http.HttpServerThreadFactory;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.predic8.membrane.core.transport.http2.frame.HeadersFrame;
+import com.predic8.membrane.core.transport.http2.frame.RstStreamFrame;
 import com.twitter.hpack.Encoder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
 
 /**
  * The FrameSender instance synchronized access to the OutputStream as well as the Encoder.
@@ -193,6 +196,8 @@ public class FrameSender implements Runnable {
     public void run() {
         try {
             updateThreadName(true);
+            // Stream to reset with NO_ERROR once its header block is complete, 0 if none
+            var resetAfterEndStream = 0;
             while (true) {
                 Frame frame = getNextFrame();
                 if (frame == null) {
@@ -231,8 +236,12 @@ public class FrameSender implements Runnable {
                         if (frame.getType() == Frame.TYPE_HEADERS)
                             streamInfo.sendHeaders();
 
-                        if (frame.getType() != Frame.TYPE_RST_STREAM && (frame.getFlags() & HeadersFrame.FLAG_END_STREAM) != 0)
+                        if (frame.getType() != Frame.TYPE_RST_STREAM && (frame.getFlags() & HeadersFrame.FLAG_END_STREAM) != 0) {
                             streamInfo.sendEndStream();
+                            // Queued with the END_STREAM, the reset can neither overtake the response nor be overtaken
+                            if (streamInfo.closeForResetAfterResponse())
+                                resetAfterEndStream = frame.getStreamId();
+                        }
                     }
                 }
 
@@ -242,6 +251,13 @@ public class FrameSender implements Runnable {
                     log.debug("sending: " + frame.getTypeString() + " length=" + frame.getLength());
 
                 frame.write(out);
+
+                // A header block must not be interrupted by other frames (RFC 9113 §6.10)
+                if (resetAfterEndStream != 0 && !continuesHeaderBlock(frame)) {
+                    log.debug("Resetting stream {}, its request body was not read.", resetAfterEndStream);
+                    RstStreamFrame.construct(resetAfterEndStream, ERROR_NO_ERROR).write(out);
+                    resetAfterEndStream = 0;
+                }
             }
         } catch (IOException e) {
             // Usually the connection was closed, deliberately or by the peer.
@@ -252,6 +268,11 @@ public class FrameSender implements Runnable {
             updateThreadName(false);
         }
         log.debug("frame sender shutdown");
+    }
+
+    private static boolean continuesHeaderBlock(Frame frame) {
+        return (frame.getType() == Frame.TYPE_HEADERS || frame.getType() == Frame.TYPE_CONTINUATION)
+                && (frame.getFlags() & HeadersFrame.FLAG_END_HEADERS) == 0;
     }
 
     public void stop() {

@@ -123,6 +123,7 @@ public class Http2ExchangeHandler implements Runnable {
             log.debug("Rejecting HTTP/2 request with invalid method: {}", exchange.getRequest().getMethod());
             var response = notImplemented().build();
             exchange.setResponse(response);
+            removeBodyFromBuffer();
             writeResponse(response);
             return;
         }
@@ -363,8 +364,12 @@ public class Http2ExchangeHandler implements Runnable {
         return offset + maxFrameSize >= buffer.length;
     }
 
+    /**
+     * The flow may have left the request body unread, e.g. when it rejects the request. The client would wait for
+     * window to send the rest, so the stream is reset after the response instead (RFC 9113 §8.1).
+     */
     private void removeBodyFromBuffer() {
-        // TODO: is there anything to do here?
+        streamInfo.resetAfterResponse();
     }
 
     private void closeConnections() {

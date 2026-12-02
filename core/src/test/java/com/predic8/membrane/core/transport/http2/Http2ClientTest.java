@@ -42,6 +42,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import static com.predic8.membrane.core.http.BodyLengthCheck.TOO_LONG;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_CANCEL;
@@ -636,6 +637,36 @@ class Http2ClientTest {
                 final var response = call.get(2, TimeUnit.SECONDS);
                 final var e = assertThrows(ReadingBodyException.class, response::getBodyAsStringDecoded);
                 assertTrue(e.getCause().getMessage().contains("header size limit"), e.getCause().getMessage());
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A body over the limit is left unread. The peer would wait for window to send the rest, and the stream would count
+     * against its concurrent stream limit.
+     */
+    @Test
+    void failedResponseBodyCancelsStream() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200);
+                peer.getOutputStream().write(DATA_1_AB);
+                peer.getOutputStream().flush();
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                assertEquals(TOO_LONG, response.getBody().readUpTo(1));
+                assertEquals(ERROR_CANCEL, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+                awaitIdle(client);
             }
         } finally {
             router.stop();
