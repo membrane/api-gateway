@@ -39,6 +39,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_BYTE_LIMIT;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static java.lang.Thread.sleep;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -510,6 +511,77 @@ public class HttpKeepAliveTest {
 	void unsupportedHttpVersionIsRejected() throws Exception {
 		final var response = sendRaw("POST /foo HTTP/2.0\r\nHost: localhost:2003\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 		assertTrue(response.startsWith("HTTP/1.1 505 "), response);
+	}
+
+	/**
+	 * RFC 9112 3: a request line longer than the server wishes to parse is answered with 414 (#3382).
+	 */
+	@Test
+	void tooLongRequestLineIsRejected() throws Exception {
+		// Exactly the bytes the server reads before it gives up: unread input would make it reset the connection
+		final var response = sendRaw("GET /" + "a".repeat(MAX_LINE_LENGTH - 5));
+		assertTrue(response.startsWith("HTTP/1.1 414 "), response);
+		assertTrue(response.contains("Connection: close"), response);
+	}
+
+	/**
+	 * RFC 6585 5: a header field line that is too long is answered with 431 (#3382).
+	 */
+	@Test
+	void tooLongHeaderLineIsRejected() throws Exception {
+		// Exactly the bytes the server reads before it gives up: unread input would make it reset the connection
+		final var response = sendRaw("GET /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH - 7));
+		assertTrue(response.startsWith("HTTP/1.1 431 "), response);
+		assertTrue(response.contains("Connection: close"), response);
+	}
+
+	/**
+	 * A client may still be sending the rest of its request when the rejection arrives. Closing the connection while
+	 * input is unread resets it, so the client fails to send and may report that instead of the rejection.
+	 */
+	@ParameterizedTest
+	@MethodSource("tooLongLines")
+	void clientCanFinishSendingAfterRejectionOfTooLongLine(String request, String expectedStatusLine) throws Exception {
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			final var out = socket.getOutputStream();
+			out.write((request + "\r\nX-More: more").getBytes(ISO_8859_1));
+			out.flush();
+
+			final var response = new String(socket.getInputStream().readAllBytes(), US_ASCII);
+			assertTrue(response.startsWith(expectedStatusLine), response);
+
+			final var moreInput = ("X-More: " + "c".repeat(1000) + "\r\n").getBytes(ISO_8859_1);
+			for (var i = 0; i < 100; i++) {
+				out.write(moreInput);
+				out.flush();
+			}
+		}
+	}
+
+	static List<Arguments> tooLongLines() {
+		return List.of(
+				Arguments.of("GET /" + "a".repeat(MAX_LINE_LENGTH) + " HTTP/1.1", "HTTP/1.1 414 "),
+				Arguments.of("GET /foo HTTP/1.1\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH), "HTTP/1.1 431 "));
+	}
+
+	/**
+	 * RFC 9110 9.3.2: a response to HEAD has no content, also when the request is rejected while it is read.
+	 */
+	@ParameterizedTest
+	@MethodSource("rejectedHeadRequests")
+	void rejectedHeadRequestIsAnsweredWithoutBody(String request) throws Exception {
+		final var response = sendRaw(request);
+		assertTrue(response.startsWith("HTTP/1.1 4") || response.startsWith("HTTP/1.1 5"), response);
+		assertTrue(response.endsWith("\r\n\r\n"), response);
+	}
+
+	static List<String> rejectedHeadRequests() {
+		return List.of(
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH - 7),
+				"HEAD /foo HTTP/2.0\r\nHost: localhost:2003\r\n\r\n",
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n");
 	}
 
 	/**
