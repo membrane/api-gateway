@@ -14,7 +14,10 @@
 package com.predic8.membrane.core.interceptor.administration;
 
 import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.interceptor.rest.QueryParameter;
+import com.predic8.membrane.core.proxies.ServiceProxy;
+import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.TestRouter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +29,7 @@ import java.util.regex.Pattern;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
+import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.SPRING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +81,43 @@ class AdminRESTInterceptorTest {
         final var res = interceptor.getRequestBody(bodyParams(exc.getId(), "request"), "");
 
         assertEquals("gzip, br", res.getHeader().getValuesAsString(CONTENT_ENCODING));
+    }
+
+    @Test
+    void proxiesCarryTheirIdentifier() throws Exception {
+        router.getRuleManager().addProxy(orderApi(), SPRING);
+
+        final var res = interceptor.getProxies(params("/admin/rest/proxies", "/admin/rest/proxies(/?\\?.*)?"), "");
+
+        final var proxy = new ObjectMapper().readTree(res.getBodyAsStringDecoded()).get("proxies").get(0);
+        assertEquals("Orders", proxy.get("name").asText());
+        assertEquals("order-api", proxy.get("identifier").asText());
+    }
+
+    @Test
+    void exchangeCarriesTheIdentifierOfItsProxy() throws Exception {
+        final var exc = post("/foo").body("x").buildExchange();
+        exc.setProxy(orderApi());
+        store.snap(exc, REQUEST);
+
+        final var res = interceptor.getExchange(params("/admin/rest/exchanges/" + exc.getId(), "/admin/rest/exchanges/(-?\\d+)"), "");
+
+        final var json = new ObjectMapper().readTree(res.getBodyAsStringDecoded());
+        assertEquals("Orders", json.get("proxy").asText());
+        assertEquals("order-api", json.get("identifier").asText());
+    }
+
+    private static ServiceProxy orderApi() {
+        final var proxy = new ServiceProxy(new ServiceProxyKey(3995), null, 0);
+        proxy.setId("order-api");
+        proxy.setName("Orders");
+        return proxy;
+    }
+
+    private static QueryParameter params(String path, String regex) {
+        final var matcher = Pattern.compile(regex).matcher(path);
+        assertTrue(matcher.matches());
+        return new QueryParameter(Map.of(), matcher);
     }
 
     private static QueryParameter bodyParams(long id, String direction) {
