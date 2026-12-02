@@ -56,4 +56,9 @@ class AbstractProxyTest {
         proxy.setName("Orders");
         assertEquals("Orders", proxy.getName());
     }
+
+    @Test
+    void nameIsEmptyWithoutNameIdAndKey() {
+        assertEquals("", new InternalProxy().getName());
+    }
 }

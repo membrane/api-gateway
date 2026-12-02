@@ -74,7 +74,7 @@ public abstract class AbstractProxy implements Proxy {
     }
 
     public String getName() {
-        return StringUtils.firstNonEmpty(name, id, getKey() != null ? getKey().toString() : "");
+        return StringUtils.defaultIfEmpty(StringUtils.defaultIfEmpty(name, id), getKey() != null ? getKey().toString() : "");
     }
 
     public RuleKey getKey() {
