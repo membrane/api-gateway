@@ -257,8 +257,8 @@ public class GenericYamlParserTest {
                         a -> {
                             final var proxy = ((CallInterceptor) a.getFlow().getFirst()).getHttpClientConfig().getProxy();
                             assertEquals(List.of("localhost", "10.0.0.0/8"), proxy.getNoProxy());
-                            assertTrue(proxy.isBypassed("10.1.2.3"));
-                            assertFalse(proxy.isBypassed("example.com"));
+                            assertTrue(proxy.isBypassed("10.1.2.3", 80));
+                            assertFalse(proxy.isBypassed("example.com", 80));
                         }
                 ),
                 ok(

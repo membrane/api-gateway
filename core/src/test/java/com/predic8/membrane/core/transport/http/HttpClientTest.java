@@ -32,6 +32,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -275,16 +277,19 @@ class HttpClientTest {
     }
 
     @Nested
-    class NoProxy {
+    class ThroughProxy {
 
         static final String INBOUND = "Basic aW5ib3VuZA==";
         static final String PROXY_CREDENTIALS = "Basic YWxpY2U6c2VjcmV0";
+        static final List<String> PROXY_PROPERTIES = List.of("http.proxyHost", "http.proxyPort", "http.nonProxyHosts");
 
         final AtomicInteger proxyRequests = new AtomicInteger();
         volatile boolean failFirstProxyRequest;
         TestRouter backend;
         TestRouter proxy;
+        final Properties savedProperties = new Properties();
         HttpClient proxiedClient;
+        HttpClient client;
         int backendPort;
         int tlsBackendPort;
         int proxyPort;
@@ -328,6 +333,12 @@ class HttpClientTest {
             proxy.start();
 
             proxiedClient = createProxiedClient("localhost");
+
+            for (var name : PROXY_PROPERTIES) {
+                var value = System.getProperty(name);
+                if (value != null)
+                    savedProperties.setProperty(name, value);
+            }
         }
 
         private HttpClient createProxiedClient(String noProxy) {
@@ -347,7 +358,15 @@ class HttpClientTest {
 
         @AfterEach
         void tearDown() {
+            for (var name : PROXY_PROPERTIES) {
+                if (savedProperties.containsKey(name))
+                    System.setProperty(name, savedProperties.getProperty(name));
+                else
+                    System.clearProperty(name);
+            }
             try {
+                if (client != null)
+                    client.close();
                 if (proxiedClient != null)
                     proxiedClient.close();
             } finally {
@@ -444,13 +463,100 @@ class HttpClientTest {
             assertEquals(0, proxyRequests.get());
         }
 
+        @Test
+        void retryToHostBypassedBySystemProxyDropsItsCredentials() throws Exception {
+            client = clientWithSystemProxyFromEnvironment();
+            final var exc = callProxiedThenBypassed(client, get("/foo"));
+
+            assertEquals(1, proxyRequests.get());
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals("", exc.getResponse().getBodyAsStringDecoded());
+        }
+
+        @Test
+        void inboundProxyAuthorizationIsKeptForHostBypassedBySystemProxy() throws Exception {
+            client = clientWithSystemProxyFromEnvironment();
+            final var exc = get("http://localhost:%d/foo".formatted(backendPort))
+                    .header(PROXY_AUTHORIZATION, INBOUND)
+                    .buildExchange();
+            client.call(exc);
+
+            assertEquals(INBOUND, exc.getResponse().getBodyAsStringDecoded());
+        }
+
+        @Test
+        void systemProxyIsUsedWhenEnabled() throws Exception {
+            setProxyProperties();
+            final var hcc = new HttpClientConfiguration();
+            hcc.setUseSystemProxy(true);
+
+            final var exc = call(hcc, "http://127.0.0.1:%d/foo".formatted(backendPort));
+
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals(1, proxyRequests.get());
+        }
+
+        @Test
+        void systemProxyIsIgnoredByDefault() throws Exception {
+            setProxyProperties();
+
+            final var exc = call(new HttpClientConfiguration(), "http://127.0.0.1:%d/foo".formatted(backendPort));
+
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals(0, proxyRequests.get());
+        }
+
+        @Test
+        void explicitProxyWinsOverSystemProxy() throws Exception {
+            setProxyProperties();
+            final var pc = new ProxyConfiguration();
+            pc.setHost("localhost");
+            pc.setPort(proxyPort);
+            pc.setNoProxy(List.of("*"));
+            final var hcc = new HttpClientConfiguration();
+            hcc.setProxy(pc);
+            hcc.setUseSystemProxy(true);
+
+            final var exc = call(hcc, "http://127.0.0.1:%d/foo".formatted(backendPort));
+
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals(0, proxyRequests.get());
+        }
+
+        private void setProxyProperties() {
+            System.setProperty("http.proxyHost", "localhost");
+            System.setProperty("http.proxyPort", String.valueOf(proxyPort));
+            // Without it, the JDK default would bypass the proxy for 127.*
+            System.setProperty("http.nonProxyHosts", "");
+        }
+
+        private HttpClient clientWithSystemProxyFromEnvironment() {
+            final var systemProxy = SystemProxy.read(Map.of(
+                    "http_proxy", "http://alice:secret@localhost:%d".formatted(proxyPort),
+                    "no_proxy", "localhost"), new Properties());
+            final var hcc = new HttpClientConfiguration();
+            hcc.setUseSystemProxy(true);
+            return new HttpClient(hcc, null, () -> systemProxy);
+        }
+
+        private Exchange call(HttpClientConfiguration hcc, String url) throws Exception {
+            client = new HttpClient(hcc);
+            final var exc = get(url).buildExchange();
+            client.call(exc);
+            return exc;
+        }
+
         private Exchange callProxiedThenBypassed(Request.Builder builder) throws Exception {
+            return callProxiedThenBypassed(proxiedClient, builder);
+        }
+
+        private Exchange callProxiedThenBypassed(HttpClient httpClient, Request.Builder builder) throws Exception {
             failFirstProxyRequest = true;
             final var exc = builder.buildExchange();
             exc.setDestinations(List.of(
                     "http://127.0.0.1:%d/foo".formatted(backendPort),
                     "http://localhost:%d/foo".formatted(backendPort)));
-            proxiedClient.call(exc);
+            httpClient.call(exc);
             return exc;
         }
 

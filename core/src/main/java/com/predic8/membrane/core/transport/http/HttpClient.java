@@ -17,6 +17,7 @@ package com.predic8.membrane.core.transport.http;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http.client.SystemProxy;
 import com.predic8.membrane.core.transport.http.client.protocol.ProtocolHandlerFactory;
 import com.predic8.membrane.core.transport.http.streampump.StreamPump;
 import com.predic8.membrane.core.util.TimerManager;
@@ -26,6 +27,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 import java.net.MalformedURLException;
+import java.util.function.Supplier;
 
 import static com.predic8.membrane.core.http.Header.PROXY_AUTHORIZATION;
 import static com.predic8.membrane.core.transport.http.client.protocol.Http2ProtocolHandler.UPGRADED_PROTOCOL;
@@ -61,8 +63,12 @@ public class HttpClient implements AutoCloseable {
     }
 
     public HttpClient(@Nullable HttpClientConfiguration clientConfiguration, @Nullable TimerManager timerManager) {
+        this(clientConfiguration, timerManager, SystemProxy::read);
+    }
+
+    HttpClient(@Nullable HttpClientConfiguration clientConfiguration, @Nullable TimerManager timerManager, Supplier<SystemProxy> systemProxy) {
         configuration = clientConfiguration != null ? clientConfiguration : new HttpClientConfiguration();
-        connectionFactory = new ConnectionFactory(this.configuration, timerManager);
+        connectionFactory = new ConnectionFactory(this.configuration, timerManager, systemProxy);
         protocolHandlerFactory = new ProtocolHandlerFactory(configuration, connectionFactory);
     }
 
