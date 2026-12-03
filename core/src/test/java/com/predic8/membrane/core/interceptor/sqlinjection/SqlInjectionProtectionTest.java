@@ -18,6 +18,9 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.sqlinjection.SqlInjectionProtection.Detection;
 import com.predic8.membrane.core.util.URIFactory;
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
@@ -26,6 +29,7 @@ import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,6 +56,40 @@ class SqlInjectionProtectionTest {
         Optional<Detection> hit = PROTECTION.scan(get("/users/%27%20OR%20sleep(5)").build());
         assertTrue(hit.isPresent());
         assertEquals("path", hit.get().location());
+    }
+
+    @AfterEach
+    void resetJsonLimits() {
+        JsonReadLimits.reset();
+    }
+
+    @Test
+    void escapedJsonValueIsDecoded() throws Exception {
+        assertTrue(PROTECTION.scan(post("/api").contentType(APPLICATION_JSON).body("{\"q\":{\"v\":\"\\u0055\\u004e\\u0049\\u004f\\u004e\\u0020\\u0053\\u0045\\u004c\\u0045\\u0043\\u0054\\u0020\\u0070\\u0077\\u0020\\u0046\\u0052\\u004f\\u004d\\u0020\\u0075\\u0073\\u0065\\u0072\\u0073\"}}").build()).isPresent());
+    }
+
+    /**
+     * A JSON body over the read limits is not scanned as text: the text still holds the JSON escapes.
+     */
+    @Test
+    void jsonBodyOverReadLimitsCannotBeInspected() {
+        maxDepth(1);
+        assertThrows(SqlInjectionProtection.UninspectableBodyException.class, () -> PROTECTION.scan(
+                post("/api").contentType(APPLICATION_JSON).body("{\"q\":{\"v\":\"\\u0055\\u004e\\u0049\\u004f\\u004e\\u0020\\u0053\\u0045\\u004c\\u0045\\u0043\\u0054\\u0020\\u0070\\u0077\\u0020\\u0046\\u0052\\u004f\\u004d\\u0020\\u0075\\u0073\\u0065\\u0072\\u0073\"}}").build()));
+    }
+
+    @Test
+    void malformedJsonIsScannedAsText() throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
+                .body("{\"q\": information_schema.tables").build());
+        assertTrue(hit.isPresent());
+        assertEquals("body", hit.get().location());
+    }
+
+    private static void maxDepth(int depth) {
+        final var limits = new JsonLimits();
+        limits.setMaxDepth(depth);
+        JsonReadLimits.apply(limits);
     }
 
     @Test
