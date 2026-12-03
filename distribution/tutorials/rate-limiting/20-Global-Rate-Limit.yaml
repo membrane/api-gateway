@@ -90,8 +90,8 @@ api:
 # NOTE:
 #   - When several rate limiters apply to a request, the X-RateLimit-* headers
 #     describe the one with the fewest requests left.
-#   - Each rateLimiter has its own counters. The global one counts the requests
-#     of all APIs together.
+#   - With the default in-memory store, each rateLimiter has its own counters.
+#     The global one counts the requests of all APIs together.
 #
 # See also:
 #   - ../advanced/120-Interceptor-Chains.yaml to share interceptors between some APIs
