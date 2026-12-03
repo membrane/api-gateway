@@ -43,6 +43,7 @@ import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCRequest.parse;
+import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INTERNAL_ERROR;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INVALID_REQUEST;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.error;
 import static com.predic8.membrane.core.mcp.MCPToolsList.METHOD;
@@ -69,7 +70,10 @@ import static java.util.EnumSet.of;
  * <code>deny: ".*"</code> rule to change this into an allowlist.</p>
  *
  * <p>Denied tools are also removed from <code>tools/list</code> responses so
- * clients do not discover tools they are not allowed to call.</p>
+ * clients do not discover tools they are not allowed to call. A JSON
+ * <code>tools/list</code> response that cannot be parsed, e.g. because it
+ * exceeds the JSON limits, is answered with <code>502</code> and a JSON-RPC
+ * error.</p>
  *
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/20-MCP-Protection.yaml">tutorials/mcp/20-MCP-Protection.yaml</a>.</p>
  *
@@ -136,15 +140,22 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
 
         String body = exc.getRequest().getBodyAsStringDecoded();
         ValidationError error = getValidator().validate(body);
-        if (error == null && isToolsListRequest(body)) {
-            exc.setProperty(TOOLS_LIST_REQUEST, Boolean.TRUE);
+        if (error == null) {
+            final var toolsList = toolsListRequest(body);
+            if (toolsList != null)
+                exc.setProperty(TOOLS_LIST_REQUEST, toolsList);
         }
         return reject(exc, error, false);
     }
 
     @Override
     public Outcome handleResponse(Exchange exc) {
-        if (exc.getResponse() == null || !Boolean.TRUE.equals(exc.getProperty(TOOLS_LIST_REQUEST))) {
+        if (exc.getResponse() == null || !(exc.getProperty(TOOLS_LIST_REQUEST) instanceof ToolsListRequest toolsList)) {
+            return CONTINUE;
+        }
+
+        // Filtering event streams is #3881
+        if (!exc.getResponse().isJSON()) {
             return CONTINUE;
         }
 
@@ -172,17 +183,33 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
                 exc.getResponse().setBodyContent(OM.get().writeValueAsBytes(response));
             }
         } catch (JsonProcessingException e) {
-            log.debug("Could not filter MCP tools/list response.", e);
+            // Forwarding the catalog unfiltered would disclose denied tools
+            log.info("Rejected MCP tools/list response that cannot be filtered: {}", escapeControlCharsForLog(e.getOriginalMessage()));
+            exc.setResponse(createErrorResponse(new ValidationError(
+                    toolsList.id(),
+                    false,
+                    502,
+                    ERR_INTERNAL_ERROR,
+                    "The tools/list response of the MCP server could not be filtered."
+            ), false));
+            return ABORT;
         }
         return CONTINUE;
     }
 
-    private boolean isToolsListRequest(String body) {
+    /**
+     * @return the tools/list request in body, or <code>null</code> if body is another request
+     */
+    private ToolsListRequest toolsListRequest(String body) {
         try {
-            return METHOD.equals(parse(body).getMethod());
+            final var request = parse(body);
+            return METHOD.equals(request.getMethod()) ? new ToolsListRequest(request.getId()) : null;
         } catch (IOException | RuntimeException e) {
-            return false;
+            return null;
         }
+    }
+
+    private record ToolsListRequest(Object id) {
     }
 
     /**
