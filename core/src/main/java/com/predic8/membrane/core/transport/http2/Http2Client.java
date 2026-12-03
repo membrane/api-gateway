@@ -89,6 +89,12 @@ public class Http2Client implements Runnable, AutoCloseable {
                 throw new IOException(failure.getMessage(), failure);
             return response;
         }
+
+        /** @return the failure that completed the call if the peer did not process it, else null. Waits for the completion. */
+        StreamNotProcessedException notProcessed() throws InterruptedException {
+            cdl.await();
+            return failure instanceof StreamNotProcessedException notProcessed ? notProcessed : null;
+        }
     }
 
     public Http2Client(Connection con, boolean showSSLExceptions) {
@@ -197,8 +203,14 @@ public class Http2Client implements Runnable, AutoCloseable {
             // stays open and the connection never gets idle. Even if the response already arrived, our side may still
             // be open. For a stream that is already closed, the frame sender drops the RST_STREAM.
             if (streamOpened) {
-                ri.fail(new IOException("HTTP/2 call aborted", e));
+                final var aborted = ri.fail(new IOException("HTTP/2 call aborted", e));
                 cancel(streamId);
+                // E.g. the peer refused the stream while its body was sent. Keeps the type, the RetryHandler decides by it.
+                if (!aborted) {
+                    final var notProcessed = ri.notProcessed();
+                    if (notProcessed != null)
+                        throw new StreamNotProcessedException(notProcessed.getMessage(), notProcessed);
+                }
             }
             throw e;
         } finally {

@@ -90,7 +90,7 @@ class Http2ExchangeHandlerTest {
     @Test
     void bodyIsSentThroughASmallConnectionWindow() throws Exception {
         final var streamInfo = openStream(peerSettings.getInitialWindowSize());
-        sender.getConnectionFlowControl().reserve(peerSettings.getInitialWindowSize() - 1, 3);
+        sender.getConnectionFlowControl().reserve(peerSettings.getInitialWindowSize() - 1, new StreamInfo(3, sender, peerSettings, new Settings()));
         final var write = writeBodyAsync(streamInfo);
 
         assertEquals(BODY, receiveBody(streamInfo, length -> {
