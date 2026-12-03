@@ -17,6 +17,7 @@ package com.predic8.membrane.core.transport.http;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http.client.SystemProxy;
 import com.predic8.membrane.core.transport.http.client.protocol.ProtocolHandlerFactory;
 import com.predic8.membrane.core.transport.http.streampump.StreamPump;
 import com.predic8.membrane.core.util.TimerManager;
@@ -61,8 +62,12 @@ public class HttpClient implements AutoCloseable {
     }
 
     public HttpClient(@Nullable HttpClientConfiguration clientConfiguration, @Nullable TimerManager timerManager) {
+        this(clientConfiguration, timerManager, null);
+    }
+
+    HttpClient(@Nullable HttpClientConfiguration clientConfiguration, @Nullable TimerManager timerManager, @Nullable SystemProxy systemProxy) {
         configuration = clientConfiguration != null ? clientConfiguration : new HttpClientConfiguration();
-        connectionFactory = new ConnectionFactory(this.configuration, timerManager);
+        connectionFactory = new ConnectionFactory(this.configuration, timerManager, systemProxy);
         protocolHandlerFactory = new ProtocolHandlerFactory(configuration, connectionFactory);
     }
 

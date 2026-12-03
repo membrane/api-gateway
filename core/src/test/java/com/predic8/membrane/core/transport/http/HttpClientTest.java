@@ -32,6 +32,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -285,6 +286,7 @@ class HttpClientTest {
         TestRouter backend;
         TestRouter proxy;
         HttpClient proxiedClient;
+        HttpClient systemProxyClient;
         int backendPort;
         int tlsBackendPort;
         int proxyPort;
@@ -348,6 +350,8 @@ class HttpClientTest {
         @AfterEach
         void tearDown() {
             try {
+                if (systemProxyClient != null)
+                    systemProxyClient.close();
                 if (proxiedClient != null)
                     proxiedClient.close();
             } finally {
@@ -444,13 +448,76 @@ class HttpClientTest {
             assertEquals(0, proxyRequests.get());
         }
 
+        @Test
+        void systemProxyIsUsed() throws Exception {
+            systemProxyClient = clientWithSystemProxy();
+            final var exc = get("http://127.0.0.1:%d/foo".formatted(backendPort)).buildExchange();
+            systemProxyClient.call(exc);
+
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals(1, proxyRequests.get());
+            assertEquals(PROXY_CREDENTIALS, exc.getResponse().getBodyAsStringDecoded());
+        }
+
+        @Test
+        void hostInNoProxyOfSystemProxyIsCalledDirectly() throws Exception {
+            systemProxyClient = clientWithSystemProxy();
+            final var exc = get("http://localhost:%d/foo".formatted(backendPort))
+                    .header(PROXY_AUTHORIZATION, INBOUND)
+                    .buildExchange();
+            systemProxyClient.call(exc);
+
+            assertEquals(0, proxyRequests.get());
+            assertEquals(INBOUND, exc.getResponse().getBodyAsStringDecoded());
+        }
+
+        @Test
+        void retryToHostBypassedBySystemProxyDropsItsCredentials() throws Exception {
+            systemProxyClient = clientWithSystemProxy();
+            final var exc = callProxiedThenBypassed(systemProxyClient, get("/foo"));
+
+            assertEquals(1, proxyRequests.get());
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals("", exc.getResponse().getBodyAsStringDecoded());
+        }
+
+        @Test
+        void configuredProxyWinsOverSystemProxy() throws Exception {
+            final var pc = new ProxyConfiguration();
+            pc.setHost("localhost");
+            pc.setPort(proxyPort);
+            pc.setNoProxy(List.of("*"));
+            final var hcc = new HttpClientConfiguration();
+            hcc.setProxy(pc);
+            systemProxyClient = new HttpClient(hcc, null, systemProxy());
+            final var exc = get("http://127.0.0.1:%d/foo".formatted(backendPort)).buildExchange();
+            systemProxyClient.call(exc);
+
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals(0, proxyRequests.get());
+        }
+
+        private HttpClient clientWithSystemProxy() {
+            return new HttpClient(new HttpClientConfiguration(), null, systemProxy());
+        }
+
+        private SystemProxy systemProxy() {
+            return SystemProxy.fromEnvironment(Map.of(
+                    "http_proxy", "http://alice:secret@localhost:%d".formatted(proxyPort),
+                    "no_proxy", "localhost"));
+        }
+
         private Exchange callProxiedThenBypassed(Request.Builder builder) throws Exception {
+            return callProxiedThenBypassed(proxiedClient, builder);
+        }
+
+        private Exchange callProxiedThenBypassed(HttpClient httpClient, Request.Builder builder) throws Exception {
             failFirstProxyRequest = true;
             final var exc = builder.buildExchange();
             exc.setDestinations(List.of(
                     "http://127.0.0.1:%d/foo".formatted(backendPort),
                     "http://localhost:%d/foo".formatted(backendPort)));
-            proxiedClient.call(exc);
+            httpClient.call(exc);
             return exc;
         }
 
