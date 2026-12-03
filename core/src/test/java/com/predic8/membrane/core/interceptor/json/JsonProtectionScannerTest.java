@@ -131,7 +131,7 @@ public class JsonProtectionScannerTest {
 
     /**
      * The configured limits are the effective ones: Jackson's own, lower defaults (20,000,000 chars
-     * per string, 1000 levels, 50,000 chars per key) must not cap them.
+     * per string, 1000 levels) must not cap them.
      */
     @Test
     void stringLongerThanJacksonDefaultPassesWhenAllowed() throws Exception {
@@ -145,13 +145,6 @@ public class JsonProtectionScannerTest {
         final var s = new JsonProtection(
                 new JsonLimits(4096, JsonLimits.UNLIMITED, 2000, 20, 10, 10, 2048, true));
         s.scan(stream(repeat("[", 1001) + repeat("]", 1001)));
-    }
-
-    @Test
-    void keyLongerThanJacksonDefaultPassesWhenAllowed() throws Exception {
-        final var s = new JsonProtection(
-                new JsonLimits(4096, JsonLimits.UNLIMITED, 10, 60_000, 60_000, 10, 2048, true));
-        s.scan(stream("{\"" + repeat("k", 50_001) + "\":1}"));
     }
 
     private static String object(int members) {

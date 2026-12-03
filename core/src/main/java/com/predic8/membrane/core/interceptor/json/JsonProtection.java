@@ -58,12 +58,14 @@ public class JsonProtection {
      * configured value: that value is then the effective one, and a document just over it is still
      * reported with the message of the limit it exceeds. Jackson's default stays where it is
      * higher, so that it can still abort buffering an oversized token early.
+     *
+     * <p>Jackson's key length limit is kept as it is: Jackson counts a key in UTF-8 bytes, and it
+     * buffers and interns a key before {@link #scan} sees it, so its limit is what stops a huge one.</p>
      */
     private static StreamReadConstraints streamReadConstraints(JsonLimits limits) {
         final var defaults = StreamReadConstraints.defaults();
         return StreamReadConstraints.builder()
                 .maxStringLength(ceiling(limits.maxStringLength(), defaults.getMaxStringLength()))
-                .maxNameLength(ceiling(limits.maxKeyLength(), defaults.getMaxNameLength()))
                 .maxNestingDepth(ceiling(limits.maxDepth(), defaults.getMaxNestingDepth()))
                 .build();
     }
