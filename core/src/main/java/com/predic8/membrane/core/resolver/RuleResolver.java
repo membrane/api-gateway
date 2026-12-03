@@ -44,7 +44,7 @@ public class RuleResolver implements SchemaResolver {
     }
 
     /**
-     * Resolves an <code>internal://proxyName/path</code> URL by running the named proxy's flow and
+     * Resolves an <code>internal://proxyIdOrName/path</code> URL by running that proxy's flow and
      * returning the body of the response it produced. The flow has to answer the request itself,
      * for example with a <code>static</code> or <code>template</code> plugin: no call to the
      * proxy's target is made here.
