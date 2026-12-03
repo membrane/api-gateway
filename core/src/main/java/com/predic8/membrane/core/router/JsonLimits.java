@@ -20,12 +20,25 @@ import com.predic8.membrane.core.util.*;
 import static com.fasterxml.jackson.core.StreamReadConstraints.*;
 
 /**
- * @description <p>Limits for parsing JSON in request and response bodies, for every API. They apply wherever Membrane
- * parses a body as JSON: OpenAPI and JSON Schema validation, JSONPath, SpEL and scripts, json2Xml, JSON-RPC, MCP and
- * GraphQL. JSON from other sources, such as tokens, identity provider responses and configuration files, keeps the
- * default limits.</p>
+ * @description <p>Limits for parsing JSON in request and response bodies, for every API. These parts of Membrane use
+ * them:</p>
+ * <ul>
+ * <li>OpenAPI validation (<code>openapi</code>)</li>
+ * <li><code>validator</code> with a JSON Schema</li>
+ * <li>JSONPath and SpEL expressions, and <code>jsonPath()</code> in Groovy expressions</li>
+ * <li><code>groovy</code>, <code>javascript</code> and <code>template</code></li>
+ * <li><code>json2Xml</code>, <code>json2Soap</code> and <code>wsdl2openapi</code></li>
+ * <li><code>beautifier</code></li>
+ * <li><code>sqlInjectionProtection</code></li>
+ * <li><code>jsonRPCProtection</code>, <code>mcpProtection</code> and <code>membraneMCPServer</code></li>
+ * <li><code>graphQLProtection</code></li>
+ * <li><code>llmGateway</code></li>
+ * <li><code>greaser</code></li>
+ * <li><code>kubernetesValidation</code></li>
+ * </ul>
  * <p>Raise them for APIs that send large values, e.g. files as Base64 strings. Higher limits weaken the protection
- * against oversized JSON for all APIs; use <code>jsonProtection</code> to restrict single APIs again.</p>
+ * against oversized JSON for all APIs; use <code>jsonProtection</code>, globally or in single APIs, for stricter
+ * limits.</p>
  * @yaml <pre><code>
  * configuration:
  *   jsonLimits:
