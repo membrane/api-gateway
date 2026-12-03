@@ -29,6 +29,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.schemavalidation.ValidatorInterceptor.FailureHandler.VOID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class JSONSchemaValidationTest {
 
@@ -253,6 +254,29 @@ public class JSONSchemaValidationTest {
                     }
                     """).validateMessage(post("/foo").body("""
                     {"p1": "x"}""").buildExchange(), REQUEST));
+        } finally {
+            JsonReadLimits.reset();
+        }
+    }
+
+    @Test
+    void bodyOverJsonLimitsIsReportedAsValidationFailure() throws Exception {
+        final var validator = getValidator("""
+                {
+                    "type": "object"
+                }
+                """);
+        final var limits = new JsonLimits();
+        limits.setMaxDepth(1);
+        JsonReadLimits.apply(limits);
+        try {
+            final var exc = post("/foo").body("""
+                    {"x": {}}""").buildExchange();
+            assertEquals(ABORT, validator.validateMessage(exc, REQUEST));
+
+            final var jn = om.readTree(exc.getResponse().getBodyAsStream());
+            assertEquals("JSON validation failed", jn.get("title").textValue());
+            assertTrue(jn.get("errors").get(0).textValue().contains("nesting depth"), jn.toString());
         } finally {
             JsonReadLimits.reset();
         }

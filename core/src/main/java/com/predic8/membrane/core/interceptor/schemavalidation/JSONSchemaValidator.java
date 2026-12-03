@@ -17,6 +17,7 @@ package com.predic8.membrane.core.interceptor.schemavalidation;
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.fge.jsonschema.core.report.ProcessingMessage;
 import com.github.fge.jsonschema.core.report.ProcessingReport;
@@ -99,7 +100,7 @@ public class JSONSchemaValidator extends AbstractMessageValidator {
                 return CONTINUE;
             }
             errors = getErrors(report);
-        } catch (JsonParseException e) {
+        } catch (JsonParseException | StreamConstraintsException e) {
             errors = List.of(e.getOriginalMessage() != null ? e.getOriginalMessage() : e.getMessage());
         }
 
