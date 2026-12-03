@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.grease.strategies;
 
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import com.predic8.membrane.annot.*;
@@ -23,12 +24,13 @@ import java.io.*;
 import java.util.*;
 import java.util.function.*;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static com.predic8.membrane.core.http.MimeType.isJson;
 
 @MCElement(name = "greaseJson", component = false)
 public class JsonGrease extends Greaser {
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
     private static final Logger log = LoggerFactory.getLogger(JsonGrease.class);
 
     boolean shuffleFields = true;
@@ -37,14 +39,14 @@ public class JsonGrease extends Greaser {
     @Override
     protected Message process(Message msg) {
         try {
-            ObjectNode json = (ObjectNode) om.readTree(msg.getBody().getContentAsStream());
+            ObjectNode json = (ObjectNode) om.get().readTree(msg.getBody().getContentAsStream());
             if (additionalProperties) {
                 processJson(json, JsonGrease::injectField);
             }
             if (shuffleFields) {
                 processJson(json, JsonGrease::shuffleNodeFields);
             }
-            msg.setBodyContent(om.writeValueAsBytes(json));
+            msg.setBodyContent(om.get().writeValueAsBytes(json));
 
             return msg;
         } catch (IOException e) {
@@ -93,7 +95,7 @@ public class JsonGrease extends Greaser {
         while (fields.equals(fieldsOrdered)) {
             Collections.shuffle(fields);
         }
-        ObjectNode shuffledNode = om.createObjectNode();
+        ObjectNode shuffledNode = om.get().createObjectNode();
         for (String field : fields) {
             shuffledNode.set(field, objectNode.get(field));
         }

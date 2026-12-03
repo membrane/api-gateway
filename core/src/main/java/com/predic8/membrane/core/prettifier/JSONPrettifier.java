@@ -14,6 +14,7 @@ limitations under the License. */
 
 package com.predic8.membrane.core.prettifier;
 
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.json.*;
 import org.slf4j.*;
@@ -21,18 +22,22 @@ import org.slf4j.*;
 import java.io.*;
 import java.nio.charset.*;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static com.fasterxml.jackson.core.json.JsonReadFeature.*;
 
 public class JSONPrettifier implements Prettifier {
 
     private static final Logger log = LoggerFactory.getLogger(JSONPrettifier.class);
 
-    private static final ObjectMapper om = JsonMapper.builder()
-            .enable(ALLOW_JAVA_COMMENTS)
-            .enable(ALLOW_TRAILING_COMMA)
-            .enable(ALLOW_SINGLE_QUOTES)
-            .enable(ALLOW_UNQUOTED_FIELD_NAMES)
-            .build();
+    /**
+     * For JSON the gateway itself provides: OAuth2 metadata, <code>template</code> and <code>static</code> output.
+     */
+    private static final ObjectMapper om = lenient(JsonMapper.builder());
+
+    /**
+     * For message bodies, which follow <code>configuration: jsonLimits</code>.
+     */
+    private static final Limited<ObjectMapper> bodyMapper = limited(factory -> lenient(JsonMapper.builder(factory)));
 
     public static final JSONPrettifier INSTANCE = new JSONPrettifier();
 
@@ -59,6 +64,16 @@ public class JSONPrettifier implements Prettifier {
      */
     @Override
     public byte[] prettify(InputStream is, Charset charset) throws IOException {
-        return om.writerWithDefaultPrettyPrinter().writeValueAsBytes(om.readTree(is));
+        final var mapper = bodyMapper.get();
+        return mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(mapper.readTree(is));
+    }
+
+    private static ObjectMapper lenient(JsonMapper.Builder builder) {
+        return builder
+                .enable(ALLOW_JAVA_COMMENTS)
+                .enable(ALLOW_TRAILING_COMMA)
+                .enable(ALLOW_SINGLE_QUOTES)
+                .enable(ALLOW_UNQUOTED_FIELD_NAMES)
+                .build();
     }
 }
