@@ -47,6 +47,11 @@ public class JSONSchemaValidator extends AbstractMessageValidator {
 
     private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
+    /**
+     * The schema is configuration, so it keeps Jackson's default limits instead of <code>jsonLimits</code>.
+     */
+    private static final ObjectMapper schemaMapper = new ObjectMapper();
+
     private JsonSchema schema;
     private final Resolver resolver;
     private final String jsonSchema;
@@ -134,7 +139,7 @@ public class JSONSchemaValidator extends AbstractMessageValidator {
     private void createValidators() {
         JsonSchemaFactory factory = JsonSchemaFactory.byDefault();
         try {
-            schema = factory.getJsonSchema(om.get().readTree(resolver.resolve(jsonSchema)));
+            schema = factory.getJsonSchema(schemaMapper.readTree(resolver.resolve(jsonSchema)));
         } catch (Exception e) {
             throw new ConfigurationException("Cannot create JSON Schema Validator for Schema: %s".formatted(jsonSchema), e);
         }

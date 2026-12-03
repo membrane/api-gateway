@@ -17,6 +17,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.resolver.StaticStringResolver;
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -230,6 +232,30 @@ public class JSONSchemaValidationTest {
         JsonNode jn = om.readTree(exc.getResponse().getBodyAsStream());
         assertEquals(1, jn.get("errors").size(), "the schema is public, so its errors stay visible in production");
         assertNull(jn.get("attention"), "no development-mode warning on a production router");
+    }
+
+    /**
+     * The schema is configuration, so only the body follows <code>jsonLimits</code>.
+     */
+    @Test
+    void jsonLimitsDoNotApplyToSchema() throws Exception {
+        final var limits = new JsonLimits();
+        limits.setMaxDepth(2);
+        JsonReadLimits.apply(limits);
+        try {
+            assertEquals(CONTINUE, getValidator("""
+                    {
+                        "properties": {
+                            "p1": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                    """).validateMessage(post("/foo").body("""
+                    {"p1": "x"}""").buildExchange(), REQUEST));
+        } finally {
+            JsonReadLimits.reset();
+        }
     }
 
     private static @NotNull JSONSchemaValidator getValidator(String schema) {
