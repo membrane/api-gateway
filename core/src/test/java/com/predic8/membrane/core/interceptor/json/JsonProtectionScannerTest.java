@@ -129,6 +129,24 @@ public class JsonProtectionScannerTest {
         assertEquals(5, new JsonLimits(1, 1, 1, 100, 5, 1, 1, true).maxKeyLength());
     }
 
+    /**
+     * The configured limits are the effective ones: Jackson's own, lower defaults (20,000,000 chars
+     * per string, 1000 levels) must not cap them.
+     */
+    @Test
+    void stringLongerThanJacksonDefaultPassesWhenAllowed() throws Exception {
+        final var s = new JsonProtection(
+                new JsonLimits(4096, JsonLimits.UNLIMITED, 10, 30_000_000, 10, 10, 2048, true));
+        s.scan(stream("{\"a\":\"" + repeat("x", 20_000_001) + "\"}"));
+    }
+
+    @Test
+    void nestingDeeperThanJacksonDefaultPassesWhenAllowed() throws Exception {
+        final var s = new JsonProtection(
+                new JsonLimits(4096, JsonLimits.UNLIMITED, 2000, 20, 10, 10, 2048, true));
+        s.scan(stream(repeat("[", 1001) + repeat("]", 1001)));
+    }
+
     private static String object(int members) {
         StringBuilder sb = new StringBuilder("{");
         for (int i = 0; i < members; i++)
