@@ -292,6 +292,8 @@ public class DefaultRouter extends AbstractRouter implements ApplicationContextA
         RuleManager ruleManager = getRuleManager();
 
         if (running && proxy instanceof SSLableProxy sp) {
+            // Before init(), which may already start a schedule or consumer
+            ruleManager.checkIdIsUnique(sp);
             sp.init(this);
             ruleManager.addProxyAndOpenPortIfNew(sp);
         } else {

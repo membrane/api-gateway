@@ -96,7 +96,10 @@ public class RuleManager {
         proxies.add(proxy);
     }
 
-    private void checkIdIsUnique(Proxy proxy) {
+    /**
+     * @throws ConfigurationException if another proxy already has the id of the given proxy
+     */
+    public synchronized void checkIdIsUnique(Proxy proxy) {
         checkIdIsUnique(proxy, null);
     }
 
