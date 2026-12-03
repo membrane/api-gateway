@@ -163,7 +163,7 @@ public class AdminApiInterceptor extends AbstractInterceptor {
 
                     gen.writeObjectFieldStart("key");
                     gen.writeStringField("method", p.getKey().getMethod());
-                    gen.writeStringField("path", p.getKey().getMethod());
+                    gen.writeStringField("path", p.getKey().getPath());
                     if (p.getKey().getHost() != null) {
                         gen.writeStringField("host", p.getKey().getHost());
                     } else {

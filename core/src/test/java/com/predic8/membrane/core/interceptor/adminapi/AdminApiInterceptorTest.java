@@ -105,6 +105,21 @@ class AdminApiInterceptorTest {
     }
 
     @Test
+    void apisListContainsPath() throws Exception {
+        final var orders = new ServiceProxy(new ServiceProxyKey("*", "GET", "/orders", 3066), null, 0);
+        orders.setId("orders");
+        router.getRuleManager().addProxy(orders, MANUAL);
+        try {
+            final var exc = get("/admin/apis").buildExchange();
+            assertEquals(RETURN, interceptor.handleRequest(exc));
+            assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("\"method\":\"GET\",\"path\":\"/orders\""),
+                    exc.getResponse()::getBodyAsStringDecoded);
+        } finally {
+            router.getRuleManager().removeRule(orders);
+        }
+    }
+
+    @Test
     void webSocket() throws Exception {
         try (HttpClient client = new HttpClient()) {
             var testHandler = new TestHandler();
