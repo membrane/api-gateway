@@ -55,6 +55,11 @@ class CatalogTestFixtures {
                 .license(new CatalogEntry.License("Apache-2.0",
                         "https://www.apache.org/licenses/LICENSE-2.0"))
                 .termsOfService("https://example.com/terms")
+                .operations(List.of(
+                        new CatalogOperation("GET", "/products", "getProducts", "Get all products",
+                                List.of("Products"), false),
+                        new CatalogOperation("POST", "/products", "createProduct", "Create a product",
+                                List.of("Products"), true)))
                 .details(details)
                 .build();
     }
