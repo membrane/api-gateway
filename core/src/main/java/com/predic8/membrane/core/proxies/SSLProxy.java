@@ -232,13 +232,14 @@ public class SSLProxy implements Proxy {
     }
 
     /**
-     * @description Identifier of the proxy, unique within the gateway.
+     * @description Identifier of the proxy, unique within the gateway. May contain letters, digits and
+     * <code>-</code>, <code>.</code>, <code>_</code> and <code>~</code>.
      * @example tls-edge
      */
     @MCAttribute
     @Override
     public void setId(String id) {
-        this.id = id;
+        this.id = Proxy.checkId(id);
     }
 
     @Override

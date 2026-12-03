@@ -143,6 +143,22 @@ class RuleResolverTest {
         }
     }
 
+    /**
+     * An underscore is valid in an id, but not in a host name.
+     */
+    @Test
+    void resolvesProxyWhoseIdIsNoHostName() throws Exception {
+        final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", null, 0), null, 0);
+        proxy.setId("order_api");
+        proxy.getFlow().addAll(List.of(staticText("<definitions/>"), new ReturnInterceptor()));
+        router.add(proxy);
+        proxy.init(router);
+
+        try (final var is = router.getResolverMap().resolve("internal://order_api/?wsdl")) {
+            assertEquals("<definitions/>", new String(is.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
     private void addProxy(Interceptor... flow) {
         ServiceProxy proxy = proxy();
         proxy.getFlow().addAll(List.of(flow));

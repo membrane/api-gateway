@@ -16,6 +16,7 @@ package com.predic8.membrane.core.proxies;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.stats.*;
+import com.predic8.membrane.core.util.*;
 
 import java.util.*;
 
@@ -39,6 +40,19 @@ public interface Proxy extends Cloneable {
 	void setId(String id);
 
 	String getId();
+
+	/**
+	 * An id is used in URLs like <code>internal://&lt;id&gt;/</code>, so it is restricted to the characters that
+	 * never need encoding there: the unreserved characters of RFC 3986.
+	 *
+	 * @return the id
+	 * @throws ConfigurationException if the id contains other characters or is empty
+	 */
+	static String checkId(String id) {
+		if (id == null || id.matches("[A-Za-z0-9._~-]+"))
+			return id;
+		throw new ConfigurationException("Invalid id '%s': an id may only contain letters, digits and '-', '.', '_', '~'.".formatted(id));
+	}
 
 	RuleStatisticCollector getStatisticCollector();
 

@@ -100,12 +100,13 @@ public abstract class AbstractProxy implements Proxy {
 
     /**
      * @description Identifier of the proxy or API, unique within the gateway. Used wherever the API is referenced,
-     * for example in the admin console and when routing to it internally.
+     * for example in the admin console and when routing to it internally. May contain letters, digits and
+     * <code>-</code>, <code>.</code>, <code>_</code> and <code>~</code>.
      * @example order-api
      */
     @MCAttribute
     public void setId(String id) {
-        this.id = id;
+        this.id = Proxy.checkId(id);
     }
 
     /**

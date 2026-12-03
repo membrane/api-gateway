@@ -53,7 +53,10 @@ public class RuleResolver implements SchemaResolver {
     public InputStream resolve(String urlString) throws ResourceRetrievalException {
         log.debug("Resolving from {}", urlString);
         URI uri = URI.create(urlString);
-        String proxyName = uri.getHost();
+        // Not getHost(): it is null for ids and names that are no host names, e.g. with '_'
+        final var proxyName = uri.getAuthority();
+        if (proxyName == null)
+            throw new ResourceRetrievalException(urlString, "No proxy given");
         Proxy proxy = router.getRuleManager().getRuleByIdOrName(proxyName,Proxy.class);
 
         if (proxy == null)
