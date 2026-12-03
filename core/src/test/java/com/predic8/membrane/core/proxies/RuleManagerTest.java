@@ -32,6 +32,11 @@ class RuleManagerTest {
         ruleManager = router.getRuleManager();
     }
 
+    @AfterEach
+    void tearDown() {
+        router.stop();
+    }
+
     @Test
     void duplicateIdIsRejected() {
         ruleManager.addProxy(proxy(2000, "order-api"), SPRING);

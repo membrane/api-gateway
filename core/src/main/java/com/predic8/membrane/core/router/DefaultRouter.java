@@ -410,9 +410,6 @@ public class DefaultRouter extends AbstractRouter implements ApplicationContextA
             throw new IllegalArgumentException("Bean must be a Proxy instance, but got: " + bean.getClass().getName());
         }
 
-        if (newProxy.getName() == null)
-            newProxy.setName(bdc.bd().getName());
-
         if (bdc.action().isAdded()) {
             add(newProxy);
         } else if (bdc.action().isDeleted())

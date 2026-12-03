@@ -83,7 +83,8 @@ public abstract class AbstractProxy implements Proxy {
 
     /**
      * @description The name of the proxy or API.
-     * @default The id, or a name generated from the target, openapi, etc.
+     * @default Taken from the OpenAPI title, the WSDL service name or the topic or queue of a Kafka or JMS consumer
+     * if there is one, otherwise the id, otherwise generated from host, port and path.
      */
     @MCAttribute
     public void setName(String name) {
