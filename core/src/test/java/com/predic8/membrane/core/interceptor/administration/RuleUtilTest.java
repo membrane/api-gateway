@@ -25,13 +25,14 @@ class RuleUtilTest {
     @Test
     void idWinsOverTheIdentifierOfAProxyWithoutId() {
         final var router = new TestRouter();
-        final var withoutId = new ServiceProxy(new ServiceProxyKey(2000), null, 0);
+        // Without a port, the identifier is just the name. Ids cannot contain the ':' of "name:port".
+        final var withoutId = new ServiceProxy(new ServiceProxyKey(-1), null, 0);
         withoutId.setName("Orders");
         router.getRuleManager().addProxy(withoutId, SPRING);
         final var withId = new ServiceProxy(new ServiceProxyKey(2001), null, 0);
-        withId.setId("Orders:2000");
+        withId.setId("Orders");
         router.getRuleManager().addProxy(withId, SPRING);
 
-        assertSame(withId, RuleUtil.findRuleByIdentifier(router, "Orders:2000"));
+        assertSame(withId, RuleUtil.findRuleByIdentifier(router, "Orders"));
     }
 }

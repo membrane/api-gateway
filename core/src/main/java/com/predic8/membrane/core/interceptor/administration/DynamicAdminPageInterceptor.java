@@ -104,7 +104,8 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	public Response handleServiceProxyShowRequest(final Map<String, String> params, final String relativeRootPath) {
 		final StringWriter writer = new StringWriter();
 
-		final AbstractServiceProxy rule = (AbstractServiceProxy) RuleUtil.findRuleByIdentifier(router,params.get("name"));
+		if (!(RuleUtil.findRuleByIdentifier(router, params.get("name")) instanceof AbstractServiceProxy rule))
+			return Response.notFound().build();
 
 		return respond(new AdminPageBuilder(writer, router, relativeRootPath, params, readOnly) {
 			@Override
@@ -149,7 +150,8 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	public Response handlePruleShowRequest(final Map<String, String> params, String relativeRootPath) {
 		StringWriter writer = new StringWriter();
 
-		final ProxyRule rule = (ProxyRule) RuleUtil.findRuleByIdentifier(router,params.get("name"));
+		if (!(RuleUtil.findRuleByIdentifier(router, params.get("name")) instanceof ProxyRule rule))
+			return Response.notFound().build();
 
 		return respond(new AdminPageBuilder(writer, router, relativeRootPath, params, readOnly) {
 			@Override
@@ -237,7 +239,9 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		Proxy proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
+		final var proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
+		if (proxy == null)
+			return Response.notFound().build();
 		Proxy newProxy = proxy.clone();
 		router.getRuleManager().replaceRule(proxy, newProxy);
 		return respond(getServiceProxyPage(params, relativeRootPath));
@@ -249,8 +253,10 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		router.getRuleManager().removeRule(
-				RuleUtil.findRuleByIdentifier(router, params.get("name")));
+		final var proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
+		if (proxy == null)
+			return Response.notFound().build();
+		router.getRuleManager().removeRule(proxy);
 		return respond(getProxyPage(params, relativeRootPath));
 	}
 

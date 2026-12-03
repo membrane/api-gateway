@@ -144,6 +144,27 @@ class DynamicAdminPageInterceptorTest {
         assertFalse(router.getRuleManager().getRules().contains(proxy));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/admin/service-proxy/show?name=unknown",
+            "/admin/service-proxy/show",
+            "/admin/proxy/show?name=unknown",
+            "/admin/proxy/show?name=victim%3A3999", // a service proxy, not a proxy rule
+    })
+    void showOfUnknownProxyIsNotFound(String pathQuery) throws Exception {
+        assertEquals(404, dispatch(Request.get(pathQuery)).getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/admin/service-proxy/start?name=unknown",
+            "/admin/proxy/delete?name=unknown",
+    })
+    void actionOnUnknownProxyIsNotFound(String pathQuery) throws Exception {
+        assertEquals(404, dispatch(Request.post(pathQuery)).getResponse().getStatusCode());
+        assertNotNull(victim());
+    }
+
     @Test
     void proxyDeleteIsRenderedAsPostForm() throws Exception {
         final var proxy = new ProxyRule(new ProxyRuleKey(3997, null));

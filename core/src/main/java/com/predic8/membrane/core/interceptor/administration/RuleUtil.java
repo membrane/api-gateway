@@ -25,6 +25,8 @@ public class RuleUtil {
 	}
 
 	public static Proxy findRuleByIdentifier(Router router, String name) {
+		if (name == null)
+			return null;
 		// An id wins over the name:port identifier of a proxy without id
 		for (Proxy proxy : router.getRuleManager().getRules()) {
 			if (name.equals(proxy.getId())) return proxy;
