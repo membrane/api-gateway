@@ -127,6 +127,19 @@ class DynamicAdminPageInterceptorTest {
     }
 
     @Test
+    void deleteOfSecondApiWithSameNameKeepsTheFirst() throws Exception {
+        final var second = new ServiceProxy(new ServiceProxyKey("*", "*", "/other", 3999, null), "localhost", 80);
+        second.setName("victim");
+        second.init(router);
+        router.getRuleManager().addProxy(second, MANUAL);
+
+        dispatch(Request.post("/admin/service-proxy/delete?name=victim%3A3999%232"));
+
+        assertFalse(router.getRuleManager().getRules().contains(second));
+        assertNotNull(victim());
+    }
+
+    @Test
     void crossSiteGetOfReadOnlyPageIsAllowed() throws Exception {
         final var exc = dispatch(Request.get("/admin/proxy").header(SEC_FETCH_SITE, "cross-site"));
         assertEquals(200, exc.getResponse().getStatusCode());
