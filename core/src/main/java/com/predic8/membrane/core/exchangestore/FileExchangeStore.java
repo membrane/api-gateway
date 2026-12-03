@@ -19,6 +19,8 @@ import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.Interceptor.*;
 import com.predic8.membrane.core.proxies.*;
+import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.TimerManager;
 import org.apache.commons.io.*;
 import org.slf4j.*;
 
@@ -58,16 +60,20 @@ public class FileExchangeStore extends AbstractExchangeStore {
     private boolean saveBodyOnly = false;
     private int maxDays = -1;
 
-    public FileExchangeStore() {
-        initializeTimer();
-    }
+    private TimerManager cleanupTimerManager;
 
-    public void initializeTimer() {
+    @Override
+    public synchronized void init(Router router) {
+        super.init(router);
+
         if (this.maxDays < 0) {
             return; // don't do anything if this feature is deactivated
         }
 
-        Timer oldFilesCleanupTimer = new Timer("Clean up old log files", true);
+        final var timerManager = router.getTimerManager();
+        if (timerManager == cleanupTimerManager)
+            return;
+        cleanupTimerManager = timerManager;
 
         // schedule first run for the night
         Calendar firstRun = Calendar.getInstance();
@@ -78,15 +84,17 @@ public class FileExchangeStore extends AbstractExchangeStore {
         if (firstRun.before(Calendar.getInstance()))
             firstRun.add(DAY_OF_MONTH, 1);
 
-        oldFilesCleanupTimer.scheduleAtFixedRate(createTimerTask(() -> {
+        timerManager.schedulePeriodicTask(createTimerTask(() -> {
                     try {
                         deleteOldFolders(Calendar.getInstance());
-                    } catch (IOException e) {
-                        log.error("", e);
+                    } catch (IOException | RuntimeException e) {
+                        // An uncaught exception would cancel the router's shared timer and all its tasks.
+                        log.error("Could not clean up old exchange files in {}.", dir, e);
                     }
                 }),
-                firstRun.getTime(),
-                24 * 60 * 60 * 1000        // one day
+                Math.max(0, firstRun.getTimeInMillis() - System.currentTimeMillis()),
+                24 * 60 * 60 * 1000,        // one day
+                "Clean up old log files"
         );
     }
 
