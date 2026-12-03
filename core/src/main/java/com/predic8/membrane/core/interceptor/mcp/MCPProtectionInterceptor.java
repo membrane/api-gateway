@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.interceptor.mcp;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -91,7 +93,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(MCPProtectionInterceptor.class);
 
-    private static final ObjectMapper OM = new ObjectMapper();
+    private static final Limited<ObjectMapper> OM = limited(ObjectMapper::new);
     private MCPProtectionMethods methods = new MCPProtectionMethods();
     private static final String TOOLS_LIST_REQUEST = MCPProtectionInterceptor.class.getName() + ".toolsListRequest";
     private List<Rule> tools = List.of();
@@ -147,7 +149,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
         }
 
         try {
-            JsonNode response = OM.readTree(exc.getResponse().getBodyAsStringDecoded());
+            JsonNode response = OM.get().readTree(exc.getResponse().getBodyAsStringDecoded());
             JsonNode resultNode = response == null ? null : response.get("result");
             if (!(resultNode instanceof ObjectNode result)) {
                 return CONTINUE;
@@ -158,7 +160,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
                 return CONTINUE;
             }
 
-            var filteredTools = OM.createArrayNode();
+            var filteredTools = OM.get().createArrayNode();
             listedTools.forEach(tool -> {
                 JsonNode name = tool.get("name");
                 if (name == null || !name.isTextual() || getValidator().isToolPermitted(name.textValue())) {
@@ -167,7 +169,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             });
             if (filteredTools.size() != listedTools.size()) {
                 result.set("tools", filteredTools);
-                exc.getResponse().setBodyContent(OM.writeValueAsBytes(response));
+                exc.getResponse().setBodyContent(OM.get().writeValueAsBytes(response));
             }
         } catch (JsonProcessingException e) {
             log.debug("Could not filter MCP tools/list response.", e);

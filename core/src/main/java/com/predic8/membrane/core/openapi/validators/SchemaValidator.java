@@ -16,6 +16,8 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.NumericNode;
@@ -48,7 +50,7 @@ public class SchemaValidator implements JsonSchemaValidator {
 
     private static final Logger log = LoggerFactory.getLogger(SchemaValidator.class.getName());
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper CONTENT_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final Limited<com.fasterxml.jackson.databind.ObjectMapper> CONTENT_MAPPER = limited(com.fasterxml.jackson.databind.ObjectMapper::new);
 
     @SuppressWarnings("rawtypes")
     final private Schema schema;
@@ -241,7 +243,7 @@ public class SchemaValidator implements JsonSchemaValidator {
 
         com.fasterxml.jackson.databind.JsonNode content;
         try {
-            content = CONTENT_MAPPER.readTree(text);
+            content = CONTENT_MAPPER.get().readTree(text);
         } catch (IOException e) {
             return ValidationErrors.error(ctx, "The string content is not valid %s.".formatted(schema.getContentMediaType()));
         }

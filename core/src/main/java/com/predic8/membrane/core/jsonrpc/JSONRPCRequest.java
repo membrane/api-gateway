@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.jsonrpc;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -52,7 +54,7 @@ public class JSONRPCRequest {
 
     public static final String JSONRPC_VERSION = "2.0";
 
-    private static final ObjectMapper OM = new ObjectMapper();
+    private static final Limited<ObjectMapper> OM = limited(ObjectMapper::new);
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final TypeReference<List<Object>> LIST_TYPE = new TypeReference<>() {};
 
@@ -101,12 +103,12 @@ public class JSONRPCRequest {
 
     public static JSONRPCRequest parse(InputStream is) throws IOException {
         requireNonNull(is, "input stream must not be null");
-        return fromNode(OM.readTree(is));
+        return fromNode(OM.get().readTree(is));
     }
 
     public static JSONRPCRequest parse(String json) throws IOException {
         requireNonNull(json, "json must not be null");
-        return fromNode(OM.readTree(json));
+        return fromNode(OM.get().readTree(json));
     }
 
     public static JSONRPCRequest fromNode(JsonNode root) throws IOException {
@@ -132,9 +134,9 @@ public class JSONRPCRequest {
         JsonNode paramsNode = root.get("params");
         if (paramsNode != null && !paramsNode.isNull()) {
             if (paramsNode.isArray()) {
-                req.setParamsList(OM.convertValue(paramsNode, LIST_TYPE));
+                req.setParamsList(OM.get().convertValue(paramsNode, LIST_TYPE));
             } else if (paramsNode.isObject()) {
-                req.setParamsMap(OM.convertValue(paramsNode, MAP_TYPE));
+                req.setParamsMap(OM.get().convertValue(paramsNode, MAP_TYPE));
             } else {
                 throw new IOException("Invalid JSON-RPC request: 'params' must be array or object");
             }
@@ -152,13 +154,13 @@ public class JSONRPCRequest {
     }
 
     public String toJson() throws IOException {
-        return OM.writeValueAsString(this);
+        return OM.get().writeValueAsString(this);
     }
 
     private ObjectNode toNode() {
         validate();
 
-        ObjectNode root = OM.createObjectNode();
+        ObjectNode root = OM.get().createObjectNode();
 
         if (jsonrpc != null) {
             root.put("jsonrpc", jsonrpc);
@@ -167,16 +169,16 @@ public class JSONRPCRequest {
             if (id == null) {
                 root.putNull("id");
             } else {
-                root.set("id", OM.valueToTree(id));
+                root.set("id", OM.get().valueToTree(id));
             }
         }
         if (method != null) {
             root.put("method", method);
         }
         if (paramsMap != null) {
-            root.set("params", OM.valueToTree(paramsMap));
+            root.set("params", OM.get().valueToTree(paramsMap));
         } else if (paramsList != null) {
-            root.set("params", OM.valueToTree(paramsList));
+            root.set("params", OM.get().valueToTree(paramsList));
         }
 
         return root;

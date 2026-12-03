@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.util.http;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -219,11 +221,11 @@ public final class SSEParser {
 
     public record SSEEvent(String name, String data) {
 
-        private static final ObjectMapper om = new ObjectMapper();
+        private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
         public ObjectNode json() {
             try {
-                return (ObjectNode) om.readTree(data);
+                return (ObjectNode) om.get().readTree(data);
             } catch (JsonProcessingException e) {
                 throw new RuntimeException(e);
             }
