@@ -34,6 +34,7 @@ import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
@@ -196,6 +197,17 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .status(502)
                     .addSubSee("header-fields-too-large")
                     .detail(e.getMessage())
+                    .stacktrace(false)
+                    .buildAndSetResponse(exc);
+            return ABORT;
+        } catch (LineTooLongException e) {
+            // The message is the line itself: neither logged nor sent to the client.
+            log.warn("Backend {} returned a response with a line longer than {} characters.", uriForLog(getDestination(exc)), MAX_LINE_LENGTH);
+            gateway(router.getConfiguration().isProduction(), getDisplayName())
+                    .title("Bad Gateway")
+                    .status(502)
+                    .addSubSee("header-fields-too-large")
+                    .detail("A line of the backend response is longer than %d characters.".formatted(MAX_LINE_LENGTH))
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;

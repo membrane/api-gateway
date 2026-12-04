@@ -24,6 +24,7 @@ import com.predic8.membrane.core.transport.http.ConnectTimeoutException;
 import com.predic8.membrane.core.transport.http.EOFWhileReadingFirstLineException;
 import com.predic8.membrane.core.transport.http.HttpClientStatusEventBus;
 import com.predic8.membrane.core.transport.http.HttpClientStatusEventListener;
+import com.predic8.membrane.core.transport.http.LineTooLongException;
 import com.predic8.membrane.core.transport.http.NoResponseException;
 import com.predic8.membrane.core.transport.http2.StreamNotProcessedException;
 import org.apache.logging.log4j.Level;
@@ -342,6 +343,19 @@ class RetryHandlerTest {
             final var mock = new RetryableExchangeCallMock(new TooManyHeaderFieldsException("More than 100 header fields."));
 
             assertThrows(TooManyHeaderFieldsException.class, () -> rh.executeWithRetries(exc, mock));
+            assertEquals(1, mock.attempts);
+        }
+
+        /**
+         * The node would send the same over-long line again, so it is not asked a second time.
+         */
+        @Test
+        void responseWithTooLongLineIsNotRetriedOnANodeAgain() throws Exception {
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/"));
+            final var mock = new RetryableExchangeCallMock(new LineTooLongException("X-Long: aaa"));
+
+            assertThrows(LineTooLongException.class, () -> rh.executeWithRetries(exc, mock));
             assertEquals(1, mock.attempts);
         }
 
