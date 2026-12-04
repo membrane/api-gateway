@@ -100,6 +100,24 @@ public final class URIValidationUtil {
         return parseIPv4OrHostname(hostAndPort, validateHostCharacters);
     }
 
+    /**
+     * Checks the value of a <code>Host</code> field: <code>uri-host [ ":" port ]</code> (RFC 9112, section 3.2), where
+     * the port may be empty. An empty value is valid. Unlike an authority, it has no user-info.
+     */
+    public static boolean isValidHostFieldValue(String host) {
+        if (host.isEmpty())
+            return true;
+        // Brackets are only allowed around an IP literal
+        if (!isIP6Literal(host) && (host.indexOf('[') >= 0 || host.indexOf(']') >= 0))
+            return false;
+        try {
+            parseHostPort(host, true);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     static HostPort parseIPv4OrHostname(String hostAndPort, boolean validateHostCharacters) {
         String host;
         int port;

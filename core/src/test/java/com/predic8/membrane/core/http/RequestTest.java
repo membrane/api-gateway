@@ -1110,18 +1110,14 @@ public class RequestTest {
     @Nested
     class RejectInvalidHost {
 
-        @ParameterizedTest
-        @ValueSource(strings = {"localhost", "localhost:2000", "api.example.com", "192.0.2.1:8080", "[::1]", "[::1]:443",
-                "under_score.example", "localhost:", ""})
-        void validHost(String host) throws Exception {
-            assertDoesNotThrow(() -> readRequest("GET / HTTP/1.1\nHost: %s\n\n".formatted(host)).rejectInvalidHost());
+        @Test
+        void validHost() throws Exception {
+            assertDoesNotThrow(readRequest("GET / HTTP/1.1\nHost: localhost:2000\n\n")::rejectInvalidHost);
         }
 
-        @ParameterizedTest
-        @ValueSource(strings = {"exa mple.com", "example.com/path", "user@example.com", "example.com:80a", "a:b:c",
-                "[::1", "[::1]x", "example.com:-1", "example.com?x"})
-        void invalidHost(String host) throws Exception {
-            final var request = readRequest("GET / HTTP/1.1\nHost: %s\n\n".formatted(host));
+        @Test
+        void invalidHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: user@example.com\n\n");
             assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
         }
 

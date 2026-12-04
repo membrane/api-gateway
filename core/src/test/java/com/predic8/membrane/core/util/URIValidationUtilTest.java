@@ -16,6 +16,8 @@ package com.predic8.membrane.core.util;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.predic8.membrane.core.util.URIValidationUtil.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -91,4 +93,21 @@ class URIValidationUtilTest {
         }
     }
 
+    @Nested
+    class HostFieldValue {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"localhost", "localhost:2000", "api.example.com", "192.0.2.1:8080", "[::1]", "[::1]:443",
+                "under_score.example", "localhost:", ""})
+        void valid(String host) {
+            assertTrue(isValidHostFieldValue(host));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"exa mple.com", "example.com/path", "user@example.com", "example.com:80a", "a:b:c",
+                "[::1", "[::1]x", "example.com:-1", "example.com?x", "example.com:65536", "a]b.example", "[]:80"})
+        void invalid(String host) {
+            assertFalse(isValidHostFieldValue(host));
+        }
+    }
 }
