@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
@@ -918,6 +919,70 @@ class HeaderTest {
             h.removeFieldsNamedInConnection();
 
             assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+    }
+
+    @Nested
+    class RemoveHopByHopFieldsExcept {
+
+        @Test
+        void removesEveryFixedHopByHopFieldButTheKeptOnes() {
+            final var h = hopByHopFieldsAnd("close, X-Foo");
+
+            h.removeHopByHopFieldsExcept(CONNECTION, "upgrade");
+
+            assertEquals("close, X-Foo", h.getFirstValue(CONNECTION));
+            assertEquals("websocket", h.getFirstValue(UPGRADE));
+            assertAll(Stream.of(KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer")
+                    .map(name -> () -> assertNull(h.getFirstValue(name), name)));
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+
+        @Test
+        void withoutExceptionsRemovesThemAll() {
+            final var h = hopByHopFieldsAnd("close");
+
+            h.removeHopByHopFieldsExcept();
+
+            assertAll(HOP_BY_HOP_HEADERS.stream().map(name -> () -> assertNull(h.getFirstValue(name), name)));
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+
+        private static Header hopByHopFieldsAnd(String connection) {
+            final var h = new Header();
+            h.add(CONNECTION, connection);
+            h.add(KEEP_ALIVE, "timeout=5");
+            h.add(PROXY_CONNECTION, "keep-alive");
+            h.add("TE", "trailers");
+            h.add("Trailer", "X-Checksum");
+            h.add(UPGRADE, "websocket");
+            h.add("X-Kept", "1");
+            return h;
+        }
+    }
+
+    @Nested
+    class ReplaceConnection {
+
+        @Test
+        void replacesEveryLineWithTheGivenOptions() {
+            final var h = new Header();
+            h.add(CONNECTION, "keep-alive, X-Foo");
+            h.add(CONNECTION, "Upgrade");
+
+            h.replaceConnection(UPGRADE);
+
+            assertEquals(List.of(UPGRADE), h.getValues(new HeaderName(CONNECTION)).stream().map(HeaderField::getValue).toList());
+        }
+
+        @Test
+        void withoutOptionsRemovesConnection() {
+            final var h = new Header();
+            h.add(CONNECTION, "close, X-Foo");
+
+            h.replaceConnection();
+
+            assertNull(h.getFirstValue(CONNECTION));
         }
     }
 

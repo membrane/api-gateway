@@ -39,7 +39,9 @@ import java.time.*;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 
+import static com.predic8.membrane.core.http.Header.CONNECTION;
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
+import static com.predic8.membrane.core.http.Header.KEEP_ALIVE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
@@ -324,12 +326,58 @@ class HttpServerHandlerTest {
     class FieldsNamedInConnection {
 
         private static final int TIMEOUT_MILLIS = 5000;
+        private static final int KEEP_ALIVE_PROBE_MILLIS = 500;
 
         private final Router gateway = new TestRouter();
 
         @AfterEach
         void stopGateway() {
             gateway.stop();
+        }
+
+        /**
+         * The client's options are for its own connection. Forwarding them would let a proxy behind Membrane remove
+         * the fields they name, among them <code>X-Forwarded-For</code>, which Membrane adds.
+         */
+        @Test
+        void clientOptionsAreNotForwardedButStillApplyToTheClientConnection() throws Exception {
+            final var forwarded = forward("""
+                    GET / HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: close, X-Forwarded-For\r
+                    Keep-Alive: timeout=5\r
+                    TE: trailers\r
+                    \r
+                    """, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            final var header = forwarded.request().getHeader();
+            assertNull(header.getFirstValue(CONNECTION));
+            assertNull(header.getFirstValue(KEEP_ALIVE));
+            assertNull(header.getFirstValue("TE"));
+            assertNotNull(header.getFirstValue("X-Forwarded-For"));
+            assertTrue(forwarded.clientConnectionClosed());
+        }
+
+        @Test
+        void backendOptionsAreNotForwarded() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
+                    HTTP/1.1 200 OK\r
+                    Connection: keep-alive, X-Secret\r
+                    Keep-Alive: timeout=5\r
+                    Content-Length: 0\r
+                    \r
+                    """);
+
+            final var header = forwarded.response().getHeader();
+            assertNull(header.getFirstValue(CONNECTION));
+            assertNull(header.getFirstValue(KEEP_ALIVE));
+            assertFalse(forwarded.clientConnectionClosed());
+        }
+
+        @Test
+        void clientConnectionStaysOpenWithoutClose() throws Exception {
+            assertFalse(forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .clientConnectionClosed());
         }
 
         @Test
@@ -390,14 +438,28 @@ class HttpServerHandlerTest {
                 try (final var client = new Socket("localhost", port)) {
                     client.setSoTimeout(TIMEOUT_MILLIS);
                     client.getOutputStream().write(request.getBytes(US_ASCII));
+                    final var in = new BufferedInputStream(client.getInputStream());
                     final var response = new Response();
-                    response.read(new BufferedInputStream(client.getInputStream()), false);
-                    return new Forwarded(backendTask.get(TIMEOUT_MILLIS, MILLISECONDS), response);
+                    response.read(in, false);
+                    return new Forwarded(backendTask.get(TIMEOUT_MILLIS, MILLISECONDS), response, isClosed(client, in));
                 }
             }
         }
 
-        private record Forwarded(Request request, Response response) {}
+        /**
+         * Whether Membrane closed the client connection after the response. A connection kept alive sends nothing
+         * more, so the read times out.
+         */
+        private static boolean isClosed(final Socket client, final InputStream in) throws Exception {
+            client.setSoTimeout(KEEP_ALIVE_PROBE_MILLIS);
+            try {
+                return in.read() == -1;
+            } catch (SocketTimeoutException e) {
+                return false;
+            }
+        }
+
+        private record Forwarded(Request request, Response response, boolean clientConnectionClosed) {}
     }
 
     private static TestAppender startCapture() {

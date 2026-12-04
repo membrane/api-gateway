@@ -887,6 +887,30 @@ public class Header {
     }
 
     /**
+     * Removes the fixed hop-by-hop fields (see {@link #HOP_BY_HOP_HEADERS}) except the given ones. Call it when a
+     * message arrives: the fields describe the connection it arrived on, while those a plugin sets later are meant
+     * for the next one. <code>Connection</code> is usually kept until the connection's fate is decided, and then
+     * replaced with {@link #replaceConnection(String...)}.
+     *
+     * @param kept names of fields to keep, ignoring case
+     */
+    public void removeHopByHopFieldsExcept(String... kept) {
+        HOP_BY_HOP_HEADERS.stream()
+                .filter(name -> stream(kept).noneMatch(name::equalsIgnoreCase))
+                .forEach(this::removeFields);
+    }
+
+    /**
+     * Replaces every <code>Connection</code> field with one that lists the given options, or removes them if there
+     * are none: an HTTP/1.1 connection without <code>Connection</code> is persistent.
+     */
+    public void replaceConnection(String... options) {
+        removeFields(CONNECTION);
+        if (options.length > 0)
+            add(CONNECTION, String.join(", ", options));
+    }
+
+    /**
      * Lower-case names of the fixed hop-by-hop fields and of the fields the <code>Connection</code> header names.
      */
     public Set<String> getHopByHopHeaders() {

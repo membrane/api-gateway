@@ -40,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.http.Header.CONNECTION;
 import static com.predic8.membrane.core.http.Header.PROXY_CONNECTION;
+import static com.predic8.membrane.core.http.Header.UPGRADE;
 import static com.predic8.membrane.core.http.Response.notImplemented;
 import static com.predic8.membrane.core.transport.http.ByteStreamLogging.*;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.RequestProcessingResult.*;
@@ -91,6 +92,12 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * backend, but the client still ends the response after its header fields.
      */
     private boolean headRequest;
+
+    /**
+     * Whether the client's request allows the connection to stay open, read when it arrived: the request is sent on
+     * with Membrane's own options for the backend connection instead of the client's.
+     */
+    private boolean clientKeepAlive;
 
     /**
      * Whether the client may still be sending the request when the connection is closed, because the response was
@@ -359,6 +366,19 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             srcReq.getHeader().removeFields(PROXY_CONNECTION);
         }
         srcReq.getHeader().removeFieldsNamedInConnection();
+        clientKeepAlive = srcReq.isKeepAlive();
+        removeClientHopByHopFields(srcReq.getHeader());
+    }
+
+    /**
+     * The client's hop-by-hop fields describe its own connection. <code>Connection</code> stays until the request is
+     * sent on, see <code>Http1ProtocolHandler</code>, and so does <code>Upgrade</code> when the client asks for one.
+     */
+    private static void removeClientHopByHopFields(Header header) {
+        if (header.getUpgradeProtocol() != null)
+            header.removeHopByHopFieldsExcept(CONNECTION, UPGRADE);
+        else
+            header.removeHopByHopFieldsExcept(CONNECTION);
     }
 
     private @NotNull RequestProcessingResult determineConnectionContinuation() {
@@ -554,7 +574,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * is written, to announce the close, and afterwards, to act on it.
      */
     private boolean canKeepConnectionAlive(Response res) {
-        return exchange.canKeepConnectionAlive() && isClientBodyConsumed() && !res.isRedirect();
+        return clientKeepAlive && exchange.canKeepConnectionAlive() && isClientBodyConsumed() && !res.isRedirect();
     }
 
     /**
@@ -569,7 +589,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     }
 
     protected void writeResponse(Response res) throws IOException {
-        if (!canKeepConnectionAlive(res))
+        final var keepAlive = canKeepConnectionAlive(res);
+        replaceConnectionOptions(res);
+        if (!keepAlive)
             res.getHeader().setConnection(Header.CLOSE);
         if (headRequest)
             res.writeWithoutBody(srcOut);
@@ -578,6 +600,18 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         srcOut.flush();
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
+    }
+
+    /**
+     * Sends the response with Membrane's own options for the client connection instead of the backend's (RFC 9110,
+     * section 7.6.1). A proxy in front of Membrane would otherwise remove the fields the backend named, among them
+     * fields the response flow added. An upgrade the backend accepted is sent on.
+     */
+    private static void replaceConnectionOptions(Response res) {
+        if (res.getStatusCode() == 101 && res.getHeader().getUpgradeProtocol() != null)
+            res.getHeader().replaceConnection(UPGRADE);
+        else
+            res.getHeader().replaceConnection();
     }
 
     @Override
