@@ -13,6 +13,10 @@
    limitations under the License. */
 package com.predic8.membrane.core.proxies;
 
+import com.predic8.membrane.core.config.Path;
+import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.interceptor.AbstractInterceptor;
+import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.interceptor.templating.StaticInterceptor;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
@@ -24,14 +28,22 @@ import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
 import static io.restassured.filter.log.LogDetail.ALL;
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,6 +53,8 @@ public class SOAPProxyTest {
 
     SOAPProxy proxy;
     int port, backendPort;
+
+    final AtomicReference<String> backendUri = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
@@ -53,6 +67,13 @@ public class SOAPProxyTest {
 
         APIProxy backend = new APIProxy();
         backend.setKey(new APIProxyKey(backendPort));
+        backend.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                backendUri.set(exc.getRequest().getUri());
+                return super.handleRequest(exc);
+            }
+        });
         StaticInterceptor e = new StaticInterceptor();
         e.setSrc("<foo></foo>");
         e.setContentType(TEXT_XML);
@@ -168,5 +189,38 @@ public class SOAPProxyTest {
             router.add(proxy);
             router.start();
         });
+    }
+
+    /**
+     * Every request that routing sends to the soapProxy reaches the endpoint path from the WSDL, whatever duplicate
+     * slashes or path parameters the request contains.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "/eu/soap,      /eu/soap,                /services/cities",
+            "/eu/soap,      /eu//soap,               /services/cities",
+            "/eu/soap,      //eu/soap,               /services/cities",
+            "/eu/soap,      /eu;x=1/soap,            /services/cities",
+            "/eu/soap,      /eu/soap?wsdl=1,         /services/cities?wsdl=1",
+            "/eu/soap,      /eu/soap;jsessionid=1,   /services/cities;jsessionid=1",
+            "/eu/soap,      /eu/soap/orders,         /services/cities/orders",
+    })
+    void theConfiguredPathIsRewrittenToTheEndpointPath(String configuredPath, String requestPath, String expectedBackendPath) throws Exception {
+        proxy.setPath(new Path(false, configuredPath));
+        proxy.setWsdl("classpath:/ws/cities.wsdl");
+        router.add(proxy);
+        router.start();
+
+        // SOAP initialization reads the target port from the shared WSDL fixture.
+        proxy.getTarget().setPort(backendPort);
+
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + requestPath))
+                    .header("Content-Type", TEXT_XML)
+                    .POST(HttpRequest.BodyPublishers.ofString("<foo/>"))
+                    .build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode(), response.body());
+        }
+        assertEquals(expectedBackendPath, backendUri.get());
     }
 }
