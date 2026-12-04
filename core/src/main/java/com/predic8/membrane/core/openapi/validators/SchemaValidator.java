@@ -249,6 +249,8 @@ public class SchemaValidator implements JsonSchemaValidator {
         com.fasterxml.jackson.databind.JsonNode content;
         try {
             content = CONTENT_MAPPER.get().readTree(text);
+        } catch (StreamConstraintsException e) {
+            return ValidationErrors.error(ctx, "The string content exceeds the JSON limits (configuration: jsonLimits).");
         } catch (IOException e) {
             return ValidationErrors.error(ctx, "The string content is not valid %s.".formatted(schema.getContentMediaType()));
         }
