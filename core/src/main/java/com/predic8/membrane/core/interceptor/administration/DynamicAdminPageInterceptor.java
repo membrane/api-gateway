@@ -19,6 +19,7 @@ import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.administration.RuleUtil.Resolution.*;
 import com.predic8.membrane.core.interceptor.balancer.Balancer;
 import com.predic8.membrane.core.interceptor.balancer.BalancerUtil;
 import com.predic8.membrane.core.interceptor.balancer.Node;
@@ -226,9 +227,14 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		Proxy proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		if (proxy != null)
-			router.getRuleManager().removeRule(proxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().removeRule(proxy);
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+			}
+		}
 		return respond(getServiceProxyPage(params, relativeRootPath));
 	}
 
@@ -239,11 +245,15 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		final var proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		if (proxy == null)
-			return Response.notFound().build();
-		Proxy newProxy = proxy.clone();
-		router.getRuleManager().replaceRule(proxy, newProxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().replaceRule(proxy, proxy.clone());
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+				return Response.notFound().build();
+			}
+		}
 		return respond(getServiceProxyPage(params, relativeRootPath));
 	}
 
@@ -253,10 +263,15 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		final var proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		if (proxy == null)
-			return Response.notFound().build();
-		router.getRuleManager().removeRule(proxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().removeRule(proxy);
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+				return Response.notFound().build();
+			}
+		}
 		return respond(getProxyPage(params, relativeRootPath));
 	}
 
@@ -982,5 +997,12 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 
 	public Response createReadOnlyErrorResponse() {
 		return Response.forbidden("The admin console is configured to be readOnly.").build();
+	}
+
+	/**
+	 * Does not echo the identifier: {@link Response#fromStatusCode(int, String)} does not escape the message.
+	 */
+	private static Response createAmbiguousIdentifierResponse() {
+		return Response.fromStatusCode(409, "Several proxies have this name and port. Use the id of the proxy.").build();
 	}
 }

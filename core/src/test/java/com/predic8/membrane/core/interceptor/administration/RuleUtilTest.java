@@ -14,11 +14,14 @@
 package com.predic8.membrane.core.interceptor.administration;
 
 import com.predic8.membrane.core.exchange.snapshots.*;
+import com.predic8.membrane.core.interceptor.administration.RuleUtil.Resolution.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
+
+import java.util.*;
 
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,6 +40,40 @@ class RuleUtilTest {
         router.getRuleManager().addProxy(withId, SPRING);
 
         assertSame(withId, RuleUtil.findRuleByIdentifier(router, "Orders"));
+    }
+
+    /**
+     * The name and port of a proxy with id is only an alias for links from stored exchanges. It must not shadow
+     * the identifier of a proxy without id.
+     */
+    @Test
+    void currentIdentifierWinsOverLegacyAlias() {
+        final var router = new TestRouter();
+        final var withId = new ServiceProxy(new ServiceProxyKey("*", "*", "/v1", 2001), null, 0);
+        withId.setId("orders-v1");
+        withId.setName("Orders");
+        router.getRuleManager().addProxy(withId, SPRING);
+        final var withoutId = new ServiceProxy(new ServiceProxyKey("*", "*", "/v2", 2001), null, 0);
+        withoutId.setName("Orders");
+        router.getRuleManager().addProxy(withoutId, SPRING);
+
+        assertSame(withoutId, RuleUtil.findRuleByIdentifier(router, RuleUtil.getRuleIdentifier(withoutId)));
+    }
+
+    @Test
+    void nameAndPortOfSeveralProxiesWithIdIsAmbiguous() {
+        final var router = new TestRouter();
+        final var first = new ServiceProxy(new ServiceProxyKey("*", "*", "/v1", 2001), null, 0);
+        first.setId("orders-v1");
+        first.setName("Orders");
+        router.getRuleManager().addProxy(first, SPRING);
+        final var second = new ServiceProxy(new ServiceProxyKey("*", "*", "/v2", 2001), null, 0);
+        second.setId("orders-v2");
+        second.setName("Orders");
+        router.getRuleManager().addProxy(second, SPRING);
+
+        assertEquals(new Ambiguous(List.of(first, second)), RuleUtil.resolveRuleIdentifier(router, "Orders:2001"));
+        assertSame(first, RuleUtil.findRuleByIdentifier(router, "Orders:2001"));
     }
 
     /**

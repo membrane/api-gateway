@@ -30,6 +30,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
+
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.balancer.Balancer.DEFAULT_NAME;
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.UP;
@@ -144,6 +146,49 @@ class DynamicAdminPageInterceptorTest {
         assertFalse(router.getRuleManager().getRules().contains(proxy));
     }
 
+    @Test
+    void deleteOfProxyWithoutIdKeepsProxyWithIdOfSameNameAndPort() throws Exception {
+        final var withId = addOrdersProxy("/v1", 3994, "orders-v1");
+        final var withoutId = addOrdersProxy("/v2", 3994, null);
+
+        dispatch(Request.post("/admin/service-proxy/delete?name=Orders%3A3994"));
+
+        assertTrue(router.getRuleManager().getRules().contains(withId));
+        assertFalse(router.getRuleManager().getRules().contains(withoutId));
+    }
+
+    /**
+     * Name and port identify a proxy with id only in links from stored exchanges, see {@link RuleUtil#resolveRuleIdentifier}.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/admin/service-proxy/delete", "/admin/service-proxy/start", "/admin/proxy/delete"})
+    void stateChangingActionsRejectNameAndPortOfSeveralProxiesWithId(String path) throws Exception {
+        final var first = addOrdersProxy("/v1", 3994, "orders-v1");
+        final var second = addOrdersProxy("/v2", 3994, "orders-v2");
+
+        final var exc = dispatch(Request.post(path + "?name=Orders%3A3994"));
+
+        assertEquals(409, exc.getResponse().getStatusCode());
+        assertTrue(router.getRuleManager().getRules().containsAll(List.of(first, second)));
+    }
+
+    @Test
+    void showOfNameAndPortOfSeveralProxiesWithIdIsAllowed() throws Exception {
+        addOrdersProxy("/v1", 3994, "orders-v1");
+        addOrdersProxy("/v2", 3994, "orders-v2");
+
+        assertEquals(200, dispatch(Request.get("/admin/service-proxy/show?name=Orders%3A3994")).getResponse().getStatusCode());
+    }
+
+    @Test
+    void proxyWithIdIsDeletedByItsNameAndPort() throws Exception {
+        final var proxy = addOrdersProxy("/", 3993, "order-api");
+
+        dispatch(Request.post("/admin/service-proxy/delete?name=Orders%3A3993"));
+
+        assertFalse(router.getRuleManager().getRules().contains(proxy));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "/admin/service-proxy/show?name=unknown",
@@ -243,6 +288,15 @@ class DynamicAdminPageInterceptorTest {
         proxy.init(router);
         router.getRuleManager().addProxy(proxy, MANUAL);
         return BalancerUtil.lookupBalancer(router, DEFAULT_NAME);
+    }
+
+    private ServiceProxy addOrdersProxy(String path, int port, String id) {
+        final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", path, port, null), "localhost", 80);
+        proxy.setName("Orders");
+        proxy.setId(id);
+        proxy.init(router);
+        router.getRuleManager().addProxy(proxy, MANUAL);
+        return proxy;
     }
 
     private Exchange dispatch(Request.Builder builder) throws Exception {
