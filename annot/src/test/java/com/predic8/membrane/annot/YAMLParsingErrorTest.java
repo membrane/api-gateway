@@ -207,11 +207,51 @@ public class YAMLParsingErrorTest {
         assertTrue(c.getMessage().startsWith("Referenced component '#/components/tls' (type 'ssl') is not allowed"), c.getMessage());
     }
 
+    /**
+     * The setter of a child of an abstract type has no key of its own: the keys are those of the subclasses.
+     */
+    @Test
+    void inheritedChildWithoutKeyOfItsOwnIsValid() {
+        final var result = compile(splitSources(MC_MAIN_DEMO + EXCLUDED_INHERITED_SOURCES), false);
+        assertCompilerResult(true, result);
+
+        assertDoesNotThrow(() -> parseYAML(result, """
+                demo:
+                    tcp: {}
+                """));
+    }
+
+    @Test
+    void inheritedChildWithoutKeyOfItsOwnCanBeReferenced() {
+        final var result = compile(splitSources(MC_MAIN_DEMO + EXCLUDED_INHERITED_SOURCES), false);
+        assertCompilerResult(true, result);
+
+        assertDoesNotThrow(() -> parseYAML(result, """
+                components:
+                  transport:
+                    tcp: {}
+                ---
+                demo:
+                  $ref: "#/components/transport"
+                """));
+    }
+
+    @Test
+    void excludedInheritedKeyIsNotRequired() {
+        final var result = compile(splitSources(MC_MAIN_DEMO + EXCLUDED_INHERITED_SOURCES), false);
+        assertCompilerResult(true, result);
+
+        assertDoesNotThrow(() -> parseYAML(result, """
+                demo: {}
+                """));
+    }
+
     private static final String EXCLUDED_INHERITED_SOURCES = """
             package com.predic8.membrane.demo;
             import com.predic8.membrane.annot.*;
             import java.util.List;
             public abstract class Base {
+                @Required
                 @MCAttribute
                 public void setPort(int port) {}
                 @MCAttribute
@@ -220,6 +260,18 @@ public class YAMLParsingErrorTest {
                 public void setSslParser(SslElement ssl) {}
                 @MCChildElement(order = 2)
                 public void setItems(List<ItemElement> items) {}
+                @MCChildElement(order = 3)
+                public void setTransport(Transport transport) {}
+            }
+            ---
+            package com.predic8.membrane.demo;
+            public abstract class Transport {
+            }
+            ---
+            package com.predic8.membrane.demo;
+            import com.predic8.membrane.annot.*;
+            @MCElement(name="tcp")
+            public class TcpTransport extends Transport {
             }
             ---
             package com.predic8.membrane.demo;

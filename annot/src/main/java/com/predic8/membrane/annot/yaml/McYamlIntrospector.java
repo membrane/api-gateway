@@ -45,7 +45,8 @@ public final class McYamlIntrospector {
         final var annotation = clazz.getAnnotation(MCElement.class);
         if (annotation == null || annotation.excludeInherited().length == 0)
             return false;
-        return List.of(annotation.excludeInherited()).contains(getConfigurationKey(setter));
+        final var key = getConfigurationKey(setter);
+        return key != null && List.of(annotation.excludeInherited()).contains(key);
     }
 
     /**
@@ -161,6 +162,7 @@ public final class McYamlIntrospector {
         return stream(clazz.getMethods())
                 .filter(McYamlIntrospector::isSetter)
                 .filter(McYamlIntrospector::isRequired)
+                .filter(method -> !isExcludedInherited(clazz, method))
                 .collect(Collectors.toList());
     }
 
