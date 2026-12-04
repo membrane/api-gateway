@@ -75,6 +75,7 @@ public class SSLProxy implements Proxy {
     private final RuleStatisticCollector ruleStatisticCollector = new RuleStatisticCollector();
     private boolean useAsDefault = true;
     private List<SSLInterceptor> interceptors = new ArrayList<>();
+    private String id;
 
     public ConnectionConfiguration getConnectionConfiguration() {
         return connectionConfiguration;
@@ -225,7 +226,25 @@ public class SSLProxy implements Proxy {
 
     @Override
     public String getName() {
+        if (id != null)
+            return id;
         return "SSL %s:%d".formatted(getHost(), getPort());
+    }
+
+    /**
+     * @description Identifier of the proxy, unique within the gateway. May contain letters, digits and
+     * <code>-</code>, <code>.</code>, <code>_</code> and <code>~</code>.
+     * @example tls-edge
+     */
+    @MCAttribute
+    @Override
+    public void setId(String id) {
+        this.id = Proxy.checkId(id);
+    }
+
+    @Override
+    public String getId() {
+        return id;
     }
 
     @Override

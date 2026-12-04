@@ -44,7 +44,7 @@ public class RuleResolver implements SchemaResolver {
     }
 
     /**
-     * Resolves an <code>internal://proxyName/path</code> URL by running the named proxy's flow and
+     * Resolves an <code>internal://proxyIdOrName/path</code> URL by running that proxy's flow and
      * returning the body of the response it produced. The flow has to answer the request itself,
      * for example with a <code>static</code> or <code>template</code> plugin: no call to the
      * proxy's target is made here.
@@ -53,8 +53,11 @@ public class RuleResolver implements SchemaResolver {
     public InputStream resolve(String urlString) throws ResourceRetrievalException {
         log.debug("Resolving from {}", urlString);
         URI uri = URI.create(urlString);
-        String proxyName = uri.getHost();
-        Proxy proxy = router.getRuleManager().getRuleByName(proxyName,Proxy.class);
+        // Not getHost(): it is null for ids and names that are no host names, e.g. with '_'
+        final var proxyName = uri.getAuthority();
+        if (proxyName == null)
+            throw new ResourceRetrievalException(urlString, "No proxy given");
+        Proxy proxy = router.getRuleManager().getRuleByIdOrName(proxyName,Proxy.class);
 
         if (proxy == null)
             throw new ResourceRetrievalException(urlString, "Proxy with name '%s' not found".formatted(proxyName));

@@ -382,19 +382,12 @@ class CatalogCollectorTest {
     }
 
     @Test
-    void twoApisWithTheSameConfiguredIdGetDistinctIdentifiers() throws Exception {
-        final var first = apiProxy("fruitshop-api-v2-openapi-3.yml", 2000);
-        first.setId("shop");
-        add(first);
-        final var second = apiProxy("fruitshop-api-v2-openapi-3.yml", 2011);
-        second.setId("shop");
-        add(second);
+    void configuredIdOfAServiceProxyIsUsed() throws Exception {
+        final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", "/shop", 2000), null, 0);
+        proxy.setId("shop");
+        add(proxy);
 
-        final var apis = collector().collect(router, exchange("/apis.json")).apis();
-
-        assertEquals("gateway.example.com:shop", apis.get(0).aid());
-        assertNotEquals("shop", apis.get(1).id());
-        assertEquals("gateway.example.com:" + apis.get(1).id(), apis.get(1).aid());
+        assertEquals("shop", only(collector().collect(router, exchange("/apis.json"))).id());
     }
 
     @Test

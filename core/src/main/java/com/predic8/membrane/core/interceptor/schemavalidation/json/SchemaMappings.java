@@ -51,6 +51,11 @@ public class SchemaMappings {
 
         private String location;
 
+        /**
+         * @description The URI under which the main schema references this schema, e.g. in a <code>$ref</code>.
+         * The schema is then loaded from <code>location</code> instead.
+         * @example https://example.com/schemas/address.json
+         */
         @MCAttribute
         public void setId(String id) {
             this.id = id;

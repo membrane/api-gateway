@@ -30,6 +30,7 @@ import java.util.List;
 
 import static java.util.Collections.emptyList;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
 /**
@@ -61,6 +62,17 @@ class HelpReferenceTest {
         new HelpReference(processingEnv).writeHelp(m);
 
         assertEquals(List.of("id", "async"), ei.getAis().stream().map(AttributeInfo::getXMLName).toList());
+    }
+
+    @Test
+    void idAttributeIsDocumented() {
+        final var ei = elementInfo("api");
+        ei.getAis().add(attributeInfo("id"));
+
+        final var helpReference = new HelpReference(processingEnv);
+        helpReference.writeHelp(model(ei));
+
+        assertTrue(helpReference.getXml().contains("<attribute name=\"id\""), helpReference::getXml);
     }
 
     @Test

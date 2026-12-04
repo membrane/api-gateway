@@ -19,8 +19,8 @@ import com.predic8.membrane.core.util.*;
 import jakarta.annotation.*;
 
 /**
- * @description A named API that is not exposed on any port and can only be invoked by other APIs
- * within the gateway using the <code>internal://name</code> URL scheme.
+ * @description An API that is not exposed on any port and can only be invoked by other APIs
+ * within the gateway using the <code>internal://</code> URL scheme followed by its id or name.
  * Use it to factor out shared flow logic that multiple APIs call, or with a schedule to call it periodically.
  * @topic 1. Proxies and Flow
  * @yaml

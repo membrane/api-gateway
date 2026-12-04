@@ -23,6 +23,7 @@ import com.predic8.membrane.core.transport.http.IpPort;
 import com.predic8.membrane.core.transport.ssl.SSLContext;
 import com.predic8.membrane.core.transport.ssl.SSLContextCollection;
 import com.predic8.membrane.core.transport.ssl.SSLProvider;
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.URLUtil;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
@@ -75,6 +76,7 @@ public class RuleManager {
     }
 
     public synchronized void addProxyAndOpenPortIfNew(SSLableProxy proxy, RuleDefinitionSource source) throws IOException {
+        checkIdIsUnique(proxy);
         if (skipDuplicate(proxy))
             return;
 
@@ -84,13 +86,50 @@ public class RuleManager {
     }
 
     /**
+     * Initializes and adds a proxy while the router is running. The id is checked before init(), which may already
+     * start a schedule or consumer, and the lock is held until the proxy is added, so that no other proxy can take
+     * the id meanwhile.
+     */
+    public synchronized void initAndAddProxyAndOpenPortIfNew(SSLableProxy proxy) throws IOException {
+        checkIdIsUnique(proxy);
+        proxy.init(router);
+        addProxyAndOpenPortIfNew(proxy);
+    }
+
+    /**
      * Called while the configuration is still being parsed, before {@link Proxy#init(Router)} ran.
      * The key of an API is not complete yet at that point - APIProxy only builds its final key,
      * including the test expression and the OpenAPI base paths, in init(). Duplicates therefore
      * cannot be recognized here, see {@link #warnAboutUnreachableProxies()}.
      */
     public synchronized void addProxy(Proxy proxy, RuleDefinitionSource source) {
+        checkIdIsUnique(proxy);
         proxies.add(proxy);
+    }
+
+    /**
+     * @throws ConfigurationException if another proxy already has the id of the given proxy
+     */
+    private void checkIdIsUnique(Proxy proxy) {
+        checkIdIsUnique(proxy, null);
+    }
+
+    private void checkIdIsUnique(Proxy proxy, Proxy replaced) {
+        if (proxy.getId() == null)
+            return;
+        for (Proxy other : proxies) {
+            if (other != replaced && proxy.getId().equals(other.getId()))
+                throw new ConfigurationException("The proxies %s and %s have the same id '%s'. Give each proxy an id of its own."
+                        .formatted(describe(other), describe(proxy), proxy.getId()));
+        }
+    }
+
+    /**
+     * Name and port of a proxy, as the name alone does not tell proxies apart: it defaults to the id.
+     */
+    private static String describe(Proxy proxy) {
+        final var port = proxy.getKey().getPort();
+        return port == -1 ? "'%s'".formatted(proxy.getName()) : "'%s' (port %d)".formatted(proxy.getName(), port);
     }
 
     public synchronized void openPorts() throws IOException {
@@ -295,6 +334,7 @@ public class RuleManager {
     }
 
     public synchronized void replaceRule(Proxy proxy, Proxy newProxy) {
+        checkIdIsUnique(newProxy, proxy);
         getExchangeStore().removeAllExchanges(proxy);
 
         int i = proxies.indexOf(proxy);
@@ -315,9 +355,16 @@ public class RuleManager {
         return router.getExchangeStore();
     }
 
-    public <T extends Proxy> T getRuleByName(String name, Class<T> type) {
+    /**
+     * Finds the proxy with the given id or, if there is none, the first proxy with the given name.
+     * An id wins over a name, because ids are unique and names are not.
+     */
+    public <T extends Proxy> T getRuleByIdOrName(String idOrName, Class<T> type) {
         for (Proxy r : proxies) {
-            if (name.equals(r.getName())) return type.cast(r);
+            if (idOrName.equals(r.getId())) return type.cast(r);
+        }
+        for (Proxy r : proxies) {
+            if (idOrName.equals(r.getName())) return type.cast(r);
         }
         return null;
     }

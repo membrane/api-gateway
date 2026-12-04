@@ -49,6 +49,7 @@ import static com.predic8.membrane.core.interceptor.Interceptor.Flow.*;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.openapi.util.UriTemplateMatcher.matchTemplate;
+import static com.predic8.membrane.core.openapi.util.UriUtil.trimQueryString;
 import static com.predic8.membrane.core.transport.http2.Http2ServerHandler.HTTP2_SERVER;
 import static java.net.URLDecoder.decode;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -85,15 +86,17 @@ public class AdminApiInterceptor extends AbstractInterceptor {
     public Outcome handleRequest(Exchange exc) {
         try {
             String uri = exc.getRequest().getUri();
-            if (uri.matches(".*/health.*")) {
+            // Only the last segment of the path selects an endpoint, so that ids like health-check reach /api/{id}
+            final var path = trimQueryString(uri);
+            if (path.matches(".*/health/?")) {
                 return handleHealth(exc);
-            } else if (uri.matches(".*/apis.*")) {
+            } else if (path.matches(".*/apis/?")) {
                 return handleApis(exc);
-            } else if (uri.matches(".*/calls.*")) {
+            } else if (path.matches(".*/calls/?")) {
                 return handleCalls(exc);
-            } else if (uri.matches(".*/ws.*")) {
+            } else if (path.matches(".*/ws/?")) {
                 return new AdminApiObserver().handle(exc, connections);
-            } else if (uri.matches(".*/api/.*")) {
+            } else if (path.matches(".*/api/[^/]+/?")) {
                 Map<String, String> params = matchTemplate(".*/api/{name}/?", uri);
                 return handleApiDetails(exc, params.get("name"));
             } else if (uri.matches(".*/exchange/\\d*")) {
@@ -155,13 +158,15 @@ public class AdminApiInterceptor extends AbstractInterceptor {
 
                     gen.writeNumberField("order", i + 1);
                     gen.writeStringField("name", p.toString());
+                    if (p.getId() != null)
+                        gen.writeStringField("id", p.getId());
                     gen.writeBooleanField("active", p.isActive());
                     if (!p.isActive())
                         gen.writeStringField("error", p.getErrorState());
 
                     gen.writeObjectFieldStart("key");
                     gen.writeStringField("method", p.getKey().getMethod());
-                    gen.writeStringField("path", p.getKey().getMethod());
+                    gen.writeStringField("path", p.getKey().getPath());
                     if (p.getKey().getHost() != null) {
                         gen.writeStringField("host", p.getKey().getHost());
                     } else {
@@ -205,9 +210,7 @@ public class AdminApiInterceptor extends AbstractInterceptor {
 
     private Outcome handleApiDetails(Exchange exc, String name) {
         try {
-            Proxy proxy = router.getRuleManager().getRules().stream().filter(p ->
-                    p.getName().equals(decode(name, UTF_8))
-            ).findFirst().orElse(null);
+            Proxy proxy = router.getRuleManager().getRuleByIdOrName(decode(name, UTF_8), Proxy.class);
 
             if (proxy == null) {
                 exc.setResponse(Response.notFound().build());
@@ -217,7 +220,9 @@ public class AdminApiInterceptor extends AbstractInterceptor {
             StringWriter writer = new StringWriter();
             JsonGenerator gen = om.getFactory().createGenerator(writer);
             gen.writeStartArray();
-            writePluginRow(proxy.getFlow(), null, gen);
+            // sslProxy has no flow
+            if (proxy.getFlow() != null)
+                writePluginRow(proxy.getFlow(), null, gen);
             gen.writeEndArray();
             gen.close();
 

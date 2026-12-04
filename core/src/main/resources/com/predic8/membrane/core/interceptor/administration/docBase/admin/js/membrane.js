@@ -166,7 +166,7 @@ var membrane = function() {
 		   ["Time", escapeHtml(data.time)],
 		   ["Method", escapeHtml(data.method)],
    		   ["Path", data.method==="GET"?createLink(fullPath, data.path):escapeHtml(data.path)],
-		   ["Proxy", createLink(relativeRootPath + '/admin/service-proxy/show', data.proxy, [['name',data.proxy+':'+data.listenPort]])],
+		   ["Proxy", createLink(relativeRootPath + '/admin/service-proxy/show', data.proxy, [['name',data.identifier]])],
 		   ["Client", createLink(relativeRootPath + '/admin/calls',  data.client, [['client', data.client]])],
 		   ["Content Type", escapeHtml(data.reqContentType)],
 		   ["Length", escapeHtml(data.reqContentLength)]
@@ -294,7 +294,7 @@ $(function() {
 		  "aoColumnDefs": [ 
 	           {
 	               "fnRender": function ( o, v ) {
-	            	   r = membrane.createLink(relativeRootPath + '/admin/service-proxy/show', v, [['name',v+':'+o.aData.listenPort]]);
+	            	   r = membrane.createLink(relativeRootPath + '/admin/service-proxy/show', v, [['name',o.aData.identifier]]);
 	            	   if (!o.aData['active']) {
 	            	     error = o.aData['error'];
 	            	     if (!error)
@@ -378,7 +378,7 @@ $(function() {
 	           },
 	           {
 	               "fnRender": function ( o, v ) {
-	            	   return membrane.createLink(relativeRootPath + '/admin/service-proxy/show', v, [['name',v+':'+o.aData.listenPort]]);
+	            	   return membrane.createLink(relativeRootPath + '/admin/service-proxy/show', v, [['name',o.aData.identifier]]);
 	               },
 	               "aTargets": [ 2 ]
 	           },
