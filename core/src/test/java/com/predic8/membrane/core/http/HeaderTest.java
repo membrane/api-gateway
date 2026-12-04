@@ -681,6 +681,33 @@ class HeaderTest {
         }
 
         /**
+         * RFC 9110 5.5: a field value with NUL is rejected. A backend that reads the value as a C
+         * string ends it at the NUL and sees a different value than Membrane does.
+         */
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void nulInAFieldValueIsRejected(boolean response) {
+            final var e = assertThrows(MalformedHeaderException.class, () -> new Header(convertMessage("""
+                    X-Api-Key: secret\u0000more
+
+                    """), response));
+
+            assertTrue(e.getMessage().contains("X-Api-Key"), e.getMessage());
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+        }
+
+        /**
+         * RFC 9110 5.5 allows a recipient to keep other control characters.
+         */
+        @Test
+        void otherControlCharacterInAFieldValueIsAccepted() throws Exception {
+            assertEquals("a\u001Bb", new Header(convertMessage("""
+                    X-Foo: a\u001Bb
+
+                    """)).getFirstValue("X-Foo"));
+        }
+
+        /**
          * Whitespace after the colon is the optional whitespace RFC 9112 5.1 allows, so rejecting
          * the whitespace before the colon must not start rejecting this too.
          */

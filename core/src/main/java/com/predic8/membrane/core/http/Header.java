@@ -219,8 +219,12 @@ public class Header {
      * recognized the field, so trimming it could make Membrane read a different body length than
      * that proxy did. A backend at the end of the chain leaves nobody to disagree with.
      *
-     * @throws MalformedHeaderException if the line carries no field name followed by a colon, or
-     *                                  if the field name is not a token
+     * <p>
+     * A field value with NUL is rejected as RFC 9110 &sect;5.5 allows: a backend that reads the value
+     * as a C string ends it there. Other control characters are kept, which that section permits.
+     *
+     * @throws MalformedHeaderException if the line carries no field name followed by a colon, if
+     *                                  the field name is not a token, or if the value carries NUL
      */
     static HeaderField parseFieldLine(String line, boolean stripWhitespaceBeforeColon) {
         final int colon = line.indexOf(':');
@@ -234,6 +238,8 @@ public class Header {
                 end--;
         if (!isToken(line, end))
             throw malformedFieldLine(line.substring(0, colon), "its field name carries a character a field name must not contain, such as whitespace or a control character. Rejecting the message rather than forwarding it, because a parser that trims or ignores the character reads a different header than Membrane does.");
+        if (line.indexOf('\0', colon + 1) >= 0)
+            throw malformedFieldLine(line.substring(0, colon), "its field value carries a NUL character. Rejecting the message, because a parser that ends the value at the NUL reads a different value than Membrane does.");
         if (end == colon)
             return new HeaderField(line);
         log.debug("Stripping whitespace between field name and colon in header line \"{}\".", maskNonPrintableCharacters(truncateAfter(line.substring(0, colon), 80)));
