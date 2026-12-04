@@ -108,8 +108,17 @@ public class RuleManager {
             return;
         for (Proxy other : proxies) {
             if (other != replaced && proxy.getId().equals(other.getId()))
-                throw new ConfigurationException("The id '%s' is used by more than one API. IDs must be unique.".formatted(proxy.getId()));
+                throw new ConfigurationException("The proxies %s and %s have the same id '%s'. Give each proxy an id of its own."
+                        .formatted(describe(other), describe(proxy), proxy.getId()));
         }
+    }
+
+    /**
+     * Name and port of a proxy, as the name alone does not tell proxies apart: it defaults to the id.
+     */
+    private static String describe(Proxy proxy) {
+        final var port = proxy.getKey().getPort();
+        return port == -1 ? "'%s'".formatted(proxy.getName()) : "'%s' (port %d)".formatted(proxy.getName(), port);
     }
 
     public synchronized void openPorts() throws IOException {
@@ -339,12 +348,12 @@ public class RuleManager {
      * Finds the proxy with the given id or, if there is none, the first proxy with the given name.
      * An id wins over a name, because ids are unique and names are not.
      */
-    public <T extends Proxy> T getRuleByIdOrName(String name, Class<T> type) {
+    public <T extends Proxy> T getRuleByIdOrName(String idOrName, Class<T> type) {
         for (Proxy r : proxies) {
-            if (name.equals(r.getId())) return type.cast(r);
+            if (idOrName.equals(r.getId())) return type.cast(r);
         }
         for (Proxy r : proxies) {
-            if (name.equals(r.getName())) return type.cast(r);
+            if (idOrName.equals(r.getName())) return type.cast(r);
         }
         return null;
     }

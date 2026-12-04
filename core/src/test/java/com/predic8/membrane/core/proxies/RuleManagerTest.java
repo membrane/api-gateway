@@ -16,8 +16,13 @@ package com.predic8.membrane.core.proxies;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.*;
+
+import java.nio.file.*;
 
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.*;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static org.apache.commons.lang3.exception.ExceptionUtils.getRootCause;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RuleManagerTest {
@@ -41,6 +46,38 @@ class RuleManagerTest {
     void duplicateIdIsRejected() {
         ruleManager.addProxy(proxy(2000, "order-api"), SPRING);
         assertThrows(ConfigurationException.class, () -> ruleManager.addProxy(proxy(2001, "order-api"), SPRING));
+    }
+
+    @Test
+    void duplicateIdMessageNamesBothProxies() {
+        final var orders = proxy(2000, "order-api");
+        orders.setName("Orders");
+        ruleManager.addProxy(orders, SPRING);
+        final var shop = proxy(2001, "order-api");
+        shop.setName("Shop");
+
+        final var e = assertThrows(ConfigurationException.class, () -> ruleManager.addProxy(shop, SPRING));
+
+        assertTrue(e.getMessage().contains("'Orders' (port 2000)"), e.getMessage());
+        assertTrue(e.getMessage().contains("'Shop' (port 2001)"), e.getMessage());
+    }
+
+    @Test
+    void duplicateIdInConfigurationStopsStartup(@TempDir Path tempDir) throws Exception {
+        final var config = Files.writeString(tempDir.resolve("apis.yaml"), """
+                api:
+                  id: orders
+                  port: %d
+                ---
+                api:
+                  id: orders
+                  port: %d
+                """.formatted(NetworkTestUtil.freePort(), NetworkTestUtil.freePort()));
+
+        final var e = assertThrows(Exception.class, () -> loadIntoRouter(new DefaultRouter(), config.toString()));
+
+        final var cause = assertInstanceOf(ConfigurationException.class, getRootCause(e));
+        assertTrue(cause.getMessage().contains("'orders'"), cause.getMessage());
     }
 
     @Test
