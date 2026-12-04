@@ -594,18 +594,19 @@ public class Header {
         return getFirstValue(PROXY_CONNECTION);
     }
 
+    /**
+     * Whether any <code>Proxy-Connection</code> field line lists the option <code>close</code>.
+     */
     public boolean isProxyConnectionClose() {
-        if (getProxyConnection() == null)
-            return false;
-
-        return CLOSE.equalsIgnoreCase(getProxyConnection());
+        return getSingleValues(PROXY_CONNECTION).anyMatch(CLOSE::equalsIgnoreCase);
     }
 
+    /**
+     * Whether any <code>Connection</code> field line lists the option <code>close</code>. The field value is a
+     * comma-separated list of options (RFC 9110, section 7.6.1), e.g. <code>close, X-Foo</code>.
+     */
     public boolean isConnectionClose() {
-        if (getConnection() == null)
-            return false;
-
-        return CLOSE.equalsIgnoreCase(getConnection());
+        return getSingleValues(CONNECTION).anyMatch(CLOSE::equalsIgnoreCase);
     }
 
     public boolean hasContentLength() {

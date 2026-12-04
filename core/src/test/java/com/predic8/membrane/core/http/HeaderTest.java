@@ -826,6 +826,54 @@ class HeaderTest {
     }
 
     @Nested
+    class IsConnectionClose {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"close", "Close", "close, X-Foo", "keep-alive, close", "X-Foo,close"})
+        void closeAmongTheOptions(String value) {
+            final var h = new Header();
+            h.add(CONNECTION, value);
+            assertTrue(h.isConnectionClose());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"keep-alive", "X-Foo", "closed", "keep-alive, X-Close"})
+        void noCloseOption(String value) {
+            final var h = new Header();
+            h.add(CONNECTION, value);
+            assertFalse(h.isConnectionClose());
+        }
+
+        @Test
+        void noConnectionField() {
+            assertFalse(new Header().isConnectionClose());
+        }
+
+        @Test
+        void closeInALaterLine() {
+            final var h = new Header();
+            h.add(CONNECTION, "X-Foo");
+            h.add(CONNECTION, "close");
+            assertTrue(h.isConnectionClose());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"close", "close, X-Foo", "keep-alive, close"})
+        void proxyConnectionClose(String value) {
+            final var h = new Header();
+            h.add(PROXY_CONNECTION, value);
+            assertTrue(h.isProxyConnectionClose());
+        }
+
+        @Test
+        void proxyConnectionKeepAlive() {
+            final var h = new Header();
+            h.add(PROXY_CONNECTION, "keep-alive");
+            assertFalse(h.isProxyConnectionClose());
+        }
+    }
+
+    @Nested
     class GetHopByHopHeaders {
 
         private static final Set<String> FIXED = Set.of("connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade");
