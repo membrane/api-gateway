@@ -24,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -694,6 +695,24 @@ class HeaderTest {
 
             assertTrue(e.getMessage().contains("X-Api-Key"), e.getMessage());
             assertFalse(e.getMessage().contains("secret"), e.getMessage());
+        }
+
+        @Test
+        void maxHeaderFieldsAreAccepted() throws Exception {
+            assertEquals(MAX_HEADER_FIELDS, new Header(fields(MAX_HEADER_FIELDS)).getAllHeaderFields().length);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void moreThanMaxHeaderFieldsAreRejected(boolean response) {
+            assertThrows(TooManyHeaderFieldsException.class, () -> new Header(fields(MAX_HEADER_FIELDS + 1), response));
+        }
+
+        private static InputStream fields(int count) {
+            final var sb = new StringBuilder();
+            for (var i = 0; i < count; i++)
+                sb.append("X-%d: v\n".formatted(i));
+            return convertMessage(sb.append("\n").toString());
         }
 
         /**

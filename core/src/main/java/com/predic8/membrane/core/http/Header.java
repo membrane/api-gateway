@@ -61,6 +61,13 @@ public class Header {
 
     private static final Logger log = LoggerFactory.getLogger(Header.class.getName());
 
+    /**
+     * The most fields an HTTP/1 header section read from a stream may have, see {@link #Header(InputStream, boolean)}.
+     * Each line is already limited by {@link com.predic8.membrane.core.util.HttpUtil#MAX_LINE_LENGTH}, so this bounds
+     * the memory a header section takes. Set with the system property <code>membrane.core.http.header.maxfields</code>.
+     */
+    public static final int MAX_HEADER_FIELDS = Integer.getInteger("membrane.core.http.header.maxfields", 100);
+
     public static final String TRANSFER_ENCODING = "Transfer-Encoding";
 
     /**
@@ -177,6 +184,7 @@ public class Header {
      * @throws IOException              if an I/O error occurs while reading the stream
      * @throws EndOfStreamException     if the stream ends unexpectedly before a complete header is read
      * @throws MalformedHeaderException if a line is not a valid field line
+     * @throws TooManyHeaderFieldsException if there are more than {@link #MAX_HEADER_FIELDS} fields
      */
     public Header(InputStream in) throws IOException, EndOfStreamException {
         this(in, false);
@@ -191,8 +199,16 @@ public class Header {
      */
     public Header(InputStream in, boolean stripWhitespaceBeforeColon) throws IOException, EndOfStreamException {
         String line;
-        while (!(line = readLine(in)).isEmpty())
+        while (!(line = readLine(in)).isEmpty()) {
+            if (fields.size() == MAX_HEADER_FIELDS)
+                throw tooManyFields();
             add(parseFieldLine(line, stripWhitespaceBeforeColon));
+        }
+    }
+
+    private static TooManyHeaderFieldsException tooManyFields() {
+        log.info("Header section with more than {} fields. Rejecting the message.", MAX_HEADER_FIELDS);
+        return new TooManyHeaderFieldsException("More than %d header fields.".formatted(MAX_HEADER_FIELDS));
     }
 
     /**

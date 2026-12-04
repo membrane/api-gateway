@@ -19,6 +19,7 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.http.UnsupportedTransferCodingException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import com.predic8.membrane.core.transport.http.*;
@@ -184,6 +185,16 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .title("Bad Gateway")
                     .status(502)
                     .addSubSee("unsupported-transfer-coding")
+                    .detail(e.getMessage())
+                    .stacktrace(false)
+                    .buildAndSetResponse(exc);
+            return ABORT;
+        } catch (TooManyHeaderFieldsException e) {
+            log.warn("Backend {} returned a response with too many header fields: {}", uriForLog(getDestination(exc)), e.getMessage());
+            gateway(router.getConfiguration().isProduction(), getDisplayName())
+                    .title("Bad Gateway")
+                    .status(502)
+                    .addSubSee("header-fields-too-large")
                     .detail(e.getMessage())
                     .stacktrace(false)
                     .buildAndSetResponse(exc);

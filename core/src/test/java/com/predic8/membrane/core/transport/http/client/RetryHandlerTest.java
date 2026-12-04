@@ -16,6 +16,7 @@ package com.predic8.membrane.core.transport.http.client;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
+import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.http.UnsupportedTransferCodingException;
@@ -329,6 +330,19 @@ class RetryHandlerTest {
             }));
 
             assertEquals(List.of("http://node1.example.com/", "http://node2.example.com/"), destinations);
+        }
+
+        /**
+         * The node would send the same header section again, so it is not asked a second time.
+         */
+        @Test
+        void responseWithTooManyHeaderFieldsIsNotRetriedOnANodeAgain() throws Exception {
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/"));
+            final var mock = new RetryableExchangeCallMock(new TooManyHeaderFieldsException("More than 100 header fields."));
+
+            assertThrows(TooManyHeaderFieldsException.class, () -> rh.executeWithRetries(exc, mock));
+            assertEquals(1, mock.attempts);
         }
 
         @Test
