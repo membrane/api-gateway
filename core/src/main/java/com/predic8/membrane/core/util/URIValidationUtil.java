@@ -14,9 +14,17 @@
 
 package com.predic8.membrane.core.util;
 
+import com.predic8.membrane.core.util.ip.IPv6Util;
+
 public final class URIValidationUtil {
 
     private URIValidationUtil() {}
+
+    /**
+     * @param host an IP literal keeps its brackets, e.g. "[::1]"
+     * @param port -1 if there is none or it is empty
+     */
+    public record HostPort(String host, int port) {}
 
     public static void validateDigits(String port) {
         if (port == null)
@@ -76,5 +84,81 @@ public final class URIValidationUtil {
 
             throw new IllegalArgumentException("Invalid character in host: '" + c + "'");
         }
+    }
+
+    /**
+     * Parses <code>host [ ":" port ]</code>, the authority without user-info (RFC 3986, section 3.2).
+     *
+     * @param validateHostCharacters whether a host name is checked with {@link #validateHost(String)}
+     * @throws IllegalArgumentException if the host is empty or the value is not of that form
+     */
+    public static HostPort parseHostPort(String hostAndPort, boolean validateHostCharacters) {
+        if (hostAndPort == null)
+            throw new IllegalArgumentException("hostAndPort is null.");
+        if (isIP6Literal(hostAndPort))
+            return parseIpv6(hostAndPort);
+        return parseIPv4OrHostname(hostAndPort, validateHostCharacters);
+    }
+
+    static HostPort parseIPv4OrHostname(String hostAndPort, boolean validateHostCharacters) {
+        String host;
+        int port;
+        int colon = hostAndPort.indexOf(':');
+        if (colon >= 0) {
+            host = hostAndPort.substring(0, colon);
+            String p = hostAndPort.substring(colon + 1);
+            port = validatePortDigits(p);
+        } else {
+            host = hostAndPort;
+            port = -1;
+        }
+        if (host.isEmpty()) {
+            throw new IllegalArgumentException("Host must not be empty.");
+        }
+        if (validateHostCharacters)
+            validateHost( host);
+        return new HostPort(host, port);
+    }
+
+    static HostPort parseIpv6(String hostAndPort) {
+        int end = hostAndPort.indexOf(']');
+        if (end < 0) {
+            throw new IllegalArgumentException("Invalid IPv6 bracket literal: missing ']'.");
+        }
+        var ipv6 = hostAndPort.substring(0, end + 1);
+
+        if (ipv6.length() <= 2) {
+            throw new IllegalArgumentException("Host must not be empty.");
+        }
+
+        IPv6Util.validateIP6Address(ipv6);
+
+        int port = parsePort(hostAndPort.substring(end + 1));
+        return new HostPort(ipv6, port);
+    }
+
+    static boolean isIP6Literal(String hostAndPort) {
+        return hostAndPort.startsWith("[");
+    }
+
+    static int parsePort(String restOfAuthority) {
+        if (restOfAuthority.isEmpty())
+            return -1;
+        if (restOfAuthority.charAt(0) == ':') {
+            return validatePortDigits(restOfAuthority.substring(1));
+        } else {
+            throw new IllegalArgumentException("Invalid authority: only ':<port>' may follow the IPv6 literal.");
+        }
+    }
+
+    private static int validatePortDigits(String p) {
+        if (p == null || p.isEmpty())
+            return -1;
+
+        validateDigits(p);
+        int i = Integer.parseInt(p);
+        if (i > 65535)
+            throw new IllegalArgumentException("Invalid port: '%s'.".formatted(p));
+        return i;
     }
 }
