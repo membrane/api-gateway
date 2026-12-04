@@ -70,6 +70,17 @@ class SqlInjectionProtectionTest {
         assertEquals("form", hit.get().location());
     }
 
+    /**
+     * A raw line break in a value must not hide the parameter from the scan: the backend's form parser reads it.
+     */
+    @Test
+    void detectsInFormValueWithLineBreak() throws Exception {
+        final var hit = PROTECTION.scan(post("/login").contentType(APPLICATION_X_WWW_FORM_URLENCODED)
+                .body("user=admin&pw=sleep(5)\n").build());
+        assertTrue(hit.isPresent());
+        assertEquals("form", hit.get().location());
+    }
+
     @Test
     void detectsInRawTextBody() throws Exception {
         Optional<Detection> hit = PROTECTION.scan(post("/q").contentType(TEXT_PLAIN)

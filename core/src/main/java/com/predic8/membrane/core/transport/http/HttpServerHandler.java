@@ -219,6 +219,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             // RFC 9112 §3
             log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getMessage()));
             respondAndClose(414, "URI Too Long", "uri-too-long", lineTooLongDetail());
+        } catch (TooManyHeaderFieldsException e) {
+            // RFC 6585 §5, logged by Header
+            respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", e.getMessage());
         } catch (LineTooLongException e) {
             // RFC 6585 §5
             log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getMessage()));

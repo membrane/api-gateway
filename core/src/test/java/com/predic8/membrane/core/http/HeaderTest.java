@@ -24,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -678,6 +679,51 @@ class HeaderTest {
 
             assertFalse(e.getMessage().contains("c2VjcmV0"), e.getMessage());
             assertFalse(e.getMessage().contains("bW9yZQ=="), e.getMessage());
+        }
+
+        /**
+         * RFC 9110 5.5: a field value with NUL is rejected. A backend that reads the value as a C
+         * string ends it at the NUL and sees a different value than Membrane does.
+         */
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void nulInAFieldValueIsRejected(boolean response) {
+            final var e = assertThrows(MalformedHeaderException.class, () -> new Header(convertMessage("""
+                    X-Api-Key: secret\u0000more
+
+                    """), response));
+
+            assertTrue(e.getMessage().contains("X-Api-Key"), e.getMessage());
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+        }
+
+        @Test
+        void maxHeaderFieldsAreAccepted() throws Exception {
+            assertEquals(MAX_HEADER_FIELDS, new Header(fields(MAX_HEADER_FIELDS)).getAllHeaderFields().length);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void moreThanMaxHeaderFieldsAreRejected(boolean response) {
+            assertThrows(TooManyHeaderFieldsException.class, () -> new Header(fields(MAX_HEADER_FIELDS + 1), response));
+        }
+
+        private static InputStream fields(int count) {
+            final var sb = new StringBuilder();
+            for (var i = 0; i < count; i++)
+                sb.append("X-%d: v\n".formatted(i));
+            return convertMessage(sb.append("\n").toString());
+        }
+
+        /**
+         * RFC 9110 5.5 allows a recipient to keep other control characters.
+         */
+        @Test
+        void otherControlCharacterInAFieldValueIsAccepted() throws Exception {
+            assertEquals("a\u001Bb", new Header(convertMessage("""
+                    X-Foo: a\u001Bb
+
+                    """)).getFirstValue("X-Foo"));
         }
 
         /**

@@ -19,6 +19,7 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.http.UnsupportedTransferCodingException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import com.predic8.membrane.core.transport.http.*;
@@ -33,6 +34,7 @@ import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
@@ -185,6 +187,27 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .status(502)
                     .addSubSee("unsupported-transfer-coding")
                     .detail(e.getMessage())
+                    .stacktrace(false)
+                    .buildAndSetResponse(exc);
+            return ABORT;
+        } catch (TooManyHeaderFieldsException e) {
+            log.warn("Backend {} returned a response with too many header fields: {}", uriForLog(getDestination(exc)), e.getMessage());
+            gateway(router.getConfiguration().isProduction(), getDisplayName())
+                    .title("Bad Gateway")
+                    .status(502)
+                    .addSubSee("header-fields-too-large")
+                    .detail(e.getMessage())
+                    .stacktrace(false)
+                    .buildAndSetResponse(exc);
+            return ABORT;
+        } catch (LineTooLongException e) {
+            // The message is the line itself: neither logged nor sent to the client.
+            log.warn("Backend {} returned a response with a line longer than {} characters.", uriForLog(getDestination(exc)), MAX_LINE_LENGTH);
+            gateway(router.getConfiguration().isProduction(), getDisplayName())
+                    .title("Bad Gateway")
+                    .status(502)
+                    .addSubSee("header-fields-too-large")
+                    .detail("A line of the backend response is longer than %d characters.".formatted(MAX_LINE_LENGTH))
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;

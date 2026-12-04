@@ -41,7 +41,9 @@ import java.net.URISyntaxException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.predic8.membrane.core.http.Header.CONNECTION;
+import static com.predic8.membrane.core.http.Header.MAX_HEADER_FIELDS;
 import static com.predic8.membrane.core.http.Header.UPGRADE;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.*;
 import static com.predic8.membrane.core.util.HttpUtil.readLine;
@@ -291,6 +293,68 @@ class HTTPClientInterceptorTest {
 
             assertTrue(log.contains("Backend http://example.com/foo?api-key=*** returned a response with invalid framing: Invalid Content-Length header value: \"1\\nforged\"."), log.getMessages().toString());
             assertFalse(log.contains("secret"), log.getMessages().toString());
+        }
+
+        @Test
+        void responseWithTooManyHeaderFieldsYields502() throws Exception {
+            try (final var backend = new ServerSocket(0)) {
+                Thread.ofVirtual().start(() -> {
+                    try (final var socket = backend.accept()) {
+                        readLine(socket.getInputStream());
+                        final var response = new StringBuilder("HTTP/1.1 200 OK\r\n");
+                        for (var i = 0; i <= MAX_HEADER_FIELDS; i++)
+                            response.append("X-%d: v\r\n".formatted(i));
+                        socket.getOutputStream().write(response.append("Content-Length: 0\r\n\r\n").toString().getBytes(ISO_8859_1));
+                        socket.getOutputStream().flush();
+                    } catch (IOException ignored) {
+                        // the test fails on the missing response
+                    }
+                });
+                final var config = new HttpClientConfiguration();
+                config.getRetryHandler().setRetries(0);
+                hci.setHttpClientConfig(config);
+                hci.init(router);
+                final var url = "http://localhost:%d/foo".formatted(backend.getLocalPort());
+                final var exc = get(url).buildExchange();
+                exc.setProxy(new NullProxy());
+                exc.getDestinations().add(url);
+
+                hci.handleRequest(exc);
+
+                assertEquals(502, exc.getResponse().getStatusCode());
+                assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("header-fields-too-large"));
+            }
+        }
+
+        @Test
+        void responseWithTooLongHeaderLineYields502() throws Exception {
+            try (final var backend = new ServerSocket(0)) {
+                Thread.ofVirtual().start(() -> {
+                    try (final var socket = backend.accept()) {
+                        readLine(socket.getInputStream());
+                        final var response = "HTTP/1.1 200 OK\r\nX-Long: %s\r\nContent-Length: 0\r\n\r\n".formatted("a".repeat(MAX_LINE_LENGTH));
+                        socket.getOutputStream().write(response.getBytes(ISO_8859_1));
+                        socket.getOutputStream().flush();
+                    } catch (IOException ignored) {
+                        // the test fails on the missing response
+                    }
+                });
+                final var config = new HttpClientConfiguration();
+                config.getRetryHandler().setRetries(0);
+                hci.setHttpClientConfig(config);
+                hci.init(router);
+                final var url = "http://localhost:%d/foo".formatted(backend.getLocalPort());
+                final var exc = get(url).buildExchange();
+                exc.setProxy(new NullProxy());
+                exc.getDestinations().add(url);
+
+                hci.handleRequest(exc);
+
+                assertEquals(502, exc.getResponse().getStatusCode());
+                final var body = exc.getResponse().getBodyAsStringDecoded();
+                assertTrue(body.contains("header-fields-too-large"), body);
+                assertFalse(body.contains("aaaa"), body);
+            }
         }
 
         @Test
