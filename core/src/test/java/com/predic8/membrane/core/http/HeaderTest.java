@@ -874,6 +874,54 @@ class HeaderTest {
     }
 
     @Nested
+    class RemoveFieldsNamedInConnection {
+
+        @Test
+        void removesNamedFieldsOfEveryConnectionLineIgnoringCase() {
+            final var h = new Header();
+            h.add(CONNECTION, "close, X-Hop");
+            h.add(CONNECTION, "x-other");
+            h.add("x-hop", "1");
+            h.add("X-Other", "2");
+            h.add("X-Other", "3");
+            h.add("X-Kept", "4");
+
+            h.removeFieldsNamedInConnection();
+
+            assertNull(h.getFirstValue("X-Hop"));
+            assertNull(h.getFirstValue("X-Other"));
+            assertEquals("4", h.getFirstValue("X-Kept"));
+            assertEquals(List.of("close, X-Hop", "x-other"), h.getValues(new HeaderName(CONNECTION)).stream().map(HeaderField::getValue).toList());
+        }
+
+        /**
+         * Membrane reads these itself: the fixed hop-by-hop fields for its own connections, the framing of the body
+         * that was already read, and Host for routing.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE, CONTENT_LENGTH, TRANSFER_ENCODING, HOST})
+        void keepsFieldsMembraneReadsItself(String name) {
+            final var h = new Header();
+            h.add(CONNECTION, name);
+            h.add(name, "value");
+
+            h.removeFieldsNamedInConnection();
+
+            assertNotNull(h.getFirstValue(name));
+        }
+
+        @Test
+        void withoutConnectionNothingIsRemoved() {
+            final var h = new Header();
+            h.add("X-Kept", "1");
+
+            h.removeFieldsNamedInConnection();
+
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+    }
+
+    @Nested
     class GetHopByHopHeaders {
 
         private static final Set<String> FIXED = Set.of("connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade");

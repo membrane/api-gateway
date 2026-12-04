@@ -315,6 +315,91 @@ class HttpServerHandlerTest {
         }
     }
 
+    /**
+     * RFC 9110, section 7.6.1: the fields <code>Connection</code> names apply to the connection they arrived on, and
+     * are removed before the message is forwarded. They are removed on arrival, so a client can only remove fields it
+     * sent itself, never one Membrane adds, such as <code>X-Forwarded-For</code>.
+     */
+    @Nested
+    class FieldsNamedInConnection {
+
+        private static final int TIMEOUT_MILLIS = 5000;
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        @Test
+        void requestFieldsAreNotForwardedButMembranesOwnAre() throws Exception {
+            final var forwarded = forward("""
+                    GET / HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: X-Hop, X-Forwarded-For\r
+                    X-Hop: for this connection only\r
+                    X-Forwarded-For: 192.0.2.1\r
+                    \r
+                    """, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            final var header = forwarded.request().getHeader();
+            assertNull(header.getFirstValue("X-Hop"));
+            assertNotNull(header.getFirstValue("X-Forwarded-For"));
+            assertFalse(header.getFirstValue("X-Forwarded-For").contains("192.0.2.1"));
+        }
+
+        @Test
+        void responseFieldsAreNotForwarded() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
+                    HTTP/1.1 200 OK\r
+                    Connection: X-Secret\r
+                    X-Secret: for this connection only\r
+                    X-Kept: 1\r
+                    Content-Length: 0\r
+                    \r
+                    """);
+
+            final var header = forwarded.response().getHeader();
+            assertNull(header.getFirstValue("X-Secret"));
+            assertEquals("1", header.getFirstValue("X-Kept"));
+        }
+
+        /**
+         * Sends the request through the gateway to a backend that answers with the given response.
+         *
+         * @return the request as the backend received it and the response as the client received it
+         */
+        private Forwarded forward(final String request, final String backendResponse) throws Exception {
+            try (final var backend = new ServerSocket(0);
+                 final var executor = Executors.newSingleThreadExecutor()) {
+                backend.setSoTimeout(TIMEOUT_MILLIS);
+                final var backendTask = executor.submit(() -> {
+                    try (final var peer = backend.accept()) {
+                        final var received = new Request();
+                        received.read(peer.getInputStream(), true);
+                        peer.getOutputStream().write(backendResponse.getBytes(US_ASCII));
+                        peer.getOutputStream().flush();
+                        return received;
+                    }
+                });
+                final var port = freePort();
+                gateway.add(new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getLocalPort()));
+                gateway.start();
+
+                try (final var client = new Socket("localhost", port)) {
+                    client.setSoTimeout(TIMEOUT_MILLIS);
+                    client.getOutputStream().write(request.getBytes(US_ASCII));
+                    final var response = new Response();
+                    response.read(new BufferedInputStream(client.getInputStream()), false);
+                    return new Forwarded(backendTask.get(TIMEOUT_MILLIS, MILLISECONDS), response);
+                }
+            }
+        }
+
+        private record Forwarded(Request request, Response response) {}
+    }
+
     private static TestAppender startCapture() {
         final var appender = new TestAppender("tlsHandshake");
         appender.start();

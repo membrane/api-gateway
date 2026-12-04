@@ -159,6 +159,16 @@ public class Header {
             CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE
     );
 
+    /**
+     * Lower-case names of the fields {@link #removeFieldsNamedInConnection()} keeps, because Membrane reads them
+     * itself: the fixed hop-by-hop fields describe its own connections, <code>Content-Length</code> and
+     * <code>Transfer-Encoding</code> frame the body that was already read, and <code>Host</code> routes the request.
+     */
+    private static final Set<String> KEPT_WHEN_NAMED_IN_CONNECTION = Stream.concat(
+                    HOP_BY_HOP_HEADERS.stream(), Stream.of(CONTENT_LENGTH, TRANSFER_ENCODING, HOST))
+            .map(name -> name.toLowerCase(ROOT))
+            .collect(toUnmodifiableSet());
+
     // Header field values
     public static final String CHUNKED = "chunked";
 
@@ -859,6 +869,21 @@ public class Header {
         if (getSingleValues(CONNECTION).noneMatch(v -> v.equalsIgnoreCase(UPGRADE)))
             return null;
         return getFirstValue(UPGRADE);
+    }
+
+    /**
+     * Removes the fields the <code>Connection</code> header names, as RFC 9110, section 7.6.1 asks of an
+     * intermediary: they apply to the connection the message arrived on. Call it when the message arrives, before
+     * Membrane adds fields of its own, so that a sender can only remove fields it sent itself.
+     * <p>
+     * <code>Connection</code> itself stays, as do the other fields Membrane reads itself (see
+     * {@link #KEPT_WHEN_NAMED_IN_CONNECTION}).
+     */
+    public void removeFieldsNamedInConnection() {
+        getSingleValues(CONNECTION)
+                .filter(name -> !name.isEmpty() && !KEPT_WHEN_NAMED_IN_CONNECTION.contains(name.toLowerCase(ROOT)))
+                .toList()
+                .forEach(this::removeFields);
     }
 
     /**

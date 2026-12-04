@@ -165,6 +165,7 @@ class HttpServletHandler extends AbstractHttpHandler {
 				header.add(key, value);
 			}
 		}
+		header.removeFieldsNamedInConnection();
 		return header;
 	}
 

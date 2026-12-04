@@ -86,6 +86,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         trace(exchange.getResponse());
 
         readFinalResponse(exchange, ct.con());
+        exchange.getResponse().getHeader().removeFieldsNamedInConnection();
         closeIfContentLeftUnread(exchange, ct.con());
 
         // Only HTTP 1?
