@@ -21,7 +21,7 @@ public class RuleUtil {
 	public static String getRuleIdentifier(Proxy proxy) {
 		if (proxy.getId() != null)
 			return proxy.getId();
-		return proxy.toString() + (proxy.getKey().getPort() == -1 ? "" : ":" + proxy.getKey().getPort());
+		return nameAndPort(proxy);
 	}
 
 	public static Proxy findRuleByIdentifier(Router router, String name) {
@@ -31,9 +31,14 @@ public class RuleUtil {
 		for (Proxy proxy : router.getRuleManager().getRules()) {
 			if (name.equals(proxy.getId())) return proxy;
 		}
+		// Proxies with id as well: exchanges from a persistent store know only name and port, see FakeProxy
 		for (Proxy proxy : router.getRuleManager().getRules()) {
-			if ( name.equals(getRuleIdentifier(proxy))) return proxy;
+			if (name.equals(nameAndPort(proxy))) return proxy;
 		}
 		return null;
+	}
+
+	private static String nameAndPort(Proxy proxy) {
+		return proxy.toString() + (proxy.getKey().getPort() == -1 ? "" : ":" + proxy.getKey().getPort());
 	}
 }

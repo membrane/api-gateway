@@ -13,9 +13,12 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.administration;
 
+import com.predic8.membrane.core.exchange.snapshots.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -34,5 +37,20 @@ class RuleUtilTest {
         router.getRuleManager().addProxy(withId, SPRING);
 
         assertSame(withId, RuleUtil.findRuleByIdentifier(router, "Orders"));
+    }
+
+    /**
+     * Persistent exchange stores keep only the name and port of a proxy, see {@link FakeProxy}.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"Orders", ""})
+    void proxyWithIdIsFoundFromAStoredExchange(String name) {
+        final var router = new TestRouter();
+        final var proxy = new ServiceProxy(new ServiceProxyKey(2001), null, 0);
+        proxy.setId("order-api");
+        proxy.setName(name);
+        router.getRuleManager().addProxy(proxy, SPRING);
+
+        assertSame(proxy, RuleUtil.findRuleByIdentifier(router, RuleUtil.getRuleIdentifier(new FakeProxy(proxy))));
     }
 }
