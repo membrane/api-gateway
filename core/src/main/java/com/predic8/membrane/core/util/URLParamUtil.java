@@ -33,7 +33,11 @@ public class URLParamUtil {
 
     private static final Logger log = LoggerFactory.getLogger(URLParamUtil.class);
 
-    private static final Pattern paramsPat = Pattern.compile("([^=]*)=?(.*)");
+    /**
+     * DOTALL: a form body may carry a raw CR or LF in a value. Without it such a pair would not match and be dropped,
+     * while the backend's form parser still reads it.
+     */
+    private static final Pattern paramsPat = Pattern.compile("([^=]*)=?(.*)", Pattern.DOTALL);
 
     public static Map<String, List<String>> getParams(URIFactory uriFactory, Exchange exc) throws URISyntaxException, IOException {
         var uri = exc.getRequest().getUri();
