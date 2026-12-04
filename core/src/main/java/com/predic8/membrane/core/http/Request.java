@@ -46,6 +46,9 @@ import static com.predic8.membrane.core.util.StompUtil.COMMAND_STOMP;
 import static com.predic8.membrane.core.util.StompUtil.STOMP_VERSION;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.URIValidationUtil.isDigit;
+import static com.predic8.membrane.core.util.URIValidationUtil.isValidHostFieldValue;
+import static com.predic8.membrane.core.util.text.StringUtil.truncateAfter;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class Request extends Message {
@@ -290,6 +293,32 @@ public class Request extends Message {
     protected void createBody(InputStream in) throws IOException {
         rejectInvalidFraming();
         super.createBody(in);
+    }
+
+    /**
+     * RFC 9112, section 3.2: a server answers 400 to an HTTP/1.1 request without <code>Host</code>, and to any request
+     * with more than one <code>Host</code> line or a value that is not <code>uri-host [ ":" port ]</code>. An empty
+     * value is valid. A STOMP frame is not an HTTP request and is not checked.
+     *
+     * @throws InvalidHostException if the request has to be rejected
+     */
+    public void rejectInvalidHost() throws InvalidHostException {
+        if (STOMP_VERSION.equals(version))
+            return;
+        final var count = header.getNumberOf(HOST);
+        if (count == 0 && isHTTP11()) {
+            log.info("HTTP/1.1 request without Host header. Rejecting it.");
+            throw new InvalidHostException("HTTP/1.1 request without Host header.");
+        }
+        if (count > 1) {
+            log.info("Request with {} Host headers. Rejecting it.", count);
+            throw new InvalidHostException("Request with more than one Host header.");
+        }
+        if (count == 1 && !isValidHostFieldValue(header.getHost())) {
+            log.info("Host \"{}\" is not host[:port]. Rejecting the request.",
+                    escapeControlCharsForLog(truncateAfter(header.getHost(), 80)));
+            throw new InvalidHostException("Request with an invalid Host header.");
+        }
     }
 
     /**

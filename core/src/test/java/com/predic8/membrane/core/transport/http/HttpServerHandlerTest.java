@@ -39,7 +39,9 @@ import java.time.*;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 
+import static com.predic8.membrane.core.http.Header.CONNECTION;
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
+import static com.predic8.membrane.core.http.Header.KEEP_ALIVE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
@@ -313,6 +315,202 @@ class HttpServerHandlerTest {
             final var statusLine = line.toString(US_ASCII);
             assertTrue(statusLine.startsWith("HTTP/1.1 200 "), statusLine);
         }
+    }
+
+    /**
+     * RFC 9112, section 3.2: a request without <code>Host</code> in HTTP/1.1, with several <code>Host</code> lines or
+     * with an invalid one is answered with 400.
+     */
+    @Nested
+    class Host {
+
+        private static final int TIMEOUT_MILLIS = 5000;
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "GET / HTTP/1.1\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: a.example\r\nHost: b.example\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: user@a.example\r\n\r\n",
+                "GET / HTTP/1.0\r\nHost: a.example:x\r\n\r\n"})
+        void rejected(String request) throws Exception {
+            final var response = send(request);
+            assertTrue(response.startsWith("HTTP/1.1 400 "), response);
+            assertTrue(response.contains("invalid-host"), response);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "GET / HTTP/1.0\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: [::1]:80\r\nConnection: close\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: \r\nConnection: close\r\n\r\n"})
+        void accepted(String request) throws Exception {
+            assertTrue(send(request).startsWith("HTTP/1.1 200 "));
+        }
+
+        private String send(String request) throws Exception {
+            final var port = freePort();
+            gateway.add(HeadRequest.responding(port, "*", exc -> Response.ok("hello").build()));
+            gateway.start();
+
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(TIMEOUT_MILLIS);
+                client.getOutputStream().write(request.getBytes(US_ASCII));
+                return new String(client.getInputStream().readAllBytes(), US_ASCII);
+            }
+        }
+    }
+
+    /**
+     * RFC 9110, section 7.6.1: the fields <code>Connection</code> names apply to the connection they arrived on, and
+     * are removed before the message is forwarded. They are removed on arrival, so a client can only remove fields it
+     * sent itself, never one Membrane adds, such as <code>X-Forwarded-For</code>.
+     */
+    @Nested
+    class FieldsNamedInConnection {
+
+        private static final int TIMEOUT_MILLIS = 5000;
+        private static final int KEEP_ALIVE_PROBE_MILLIS = 500;
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        /**
+         * The client's options are for its own connection. Forwarding them would let a proxy behind Membrane remove
+         * the fields they name, among them <code>X-Forwarded-For</code>, which Membrane adds.
+         */
+        @Test
+        void clientOptionsAreNotForwardedButStillApplyToTheClientConnection() throws Exception {
+            final var forwarded = forward("""
+                    GET / HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: close, X-Forwarded-For\r
+                    Keep-Alive: timeout=5\r
+                    TE: trailers\r
+                    \r
+                    """, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            final var header = forwarded.request().getHeader();
+            assertNull(header.getFirstValue(CONNECTION));
+            assertNull(header.getFirstValue(KEEP_ALIVE));
+            assertNull(header.getFirstValue("TE"));
+            assertNotNull(header.getFirstValue("X-Forwarded-For"));
+            assertTrue(forwarded.clientConnectionClosed());
+        }
+
+        @Test
+        void backendOptionsAreNotForwarded() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
+                    HTTP/1.1 200 OK\r
+                    Connection: keep-alive, X-Secret\r
+                    Keep-Alive: timeout=5\r
+                    Content-Length: 0\r
+                    \r
+                    """);
+
+            final var header = forwarded.response().getHeader();
+            assertNull(header.getFirstValue(CONNECTION));
+            assertNull(header.getFirstValue(KEEP_ALIVE));
+            assertFalse(forwarded.clientConnectionClosed());
+        }
+
+        @Test
+        void clientConnectionStaysOpenWithoutClose() throws Exception {
+            assertFalse(forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .clientConnectionClosed());
+        }
+
+        @Test
+        void requestFieldsAreNotForwardedButMembranesOwnAre() throws Exception {
+            final var forwarded = forward("""
+                    GET / HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: X-Hop, X-Forwarded-For\r
+                    X-Hop: for this connection only\r
+                    X-Forwarded-For: 192.0.2.1\r
+                    \r
+                    """, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            final var header = forwarded.request().getHeader();
+            assertNull(header.getFirstValue("X-Hop"));
+            assertNotNull(header.getFirstValue("X-Forwarded-For"));
+            assertFalse(header.getFirstValue("X-Forwarded-For").contains("192.0.2.1"));
+        }
+
+        @Test
+        void responseFieldsAreNotForwarded() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
+                    HTTP/1.1 200 OK\r
+                    Connection: X-Secret\r
+                    X-Secret: for this connection only\r
+                    X-Kept: 1\r
+                    Content-Length: 0\r
+                    \r
+                    """);
+
+            final var header = forwarded.response().getHeader();
+            assertNull(header.getFirstValue("X-Secret"));
+            assertEquals("1", header.getFirstValue("X-Kept"));
+        }
+
+        /**
+         * Sends the request through the gateway to a backend that answers with the given response.
+         *
+         * @return the request as the backend received it and the response as the client received it
+         */
+        private Forwarded forward(final String request, final String backendResponse) throws Exception {
+            try (final var backend = new ServerSocket(0);
+                 final var executor = Executors.newSingleThreadExecutor()) {
+                backend.setSoTimeout(TIMEOUT_MILLIS);
+                final var backendTask = executor.submit(() -> {
+                    try (final var peer = backend.accept()) {
+                        final var received = new Request();
+                        received.read(peer.getInputStream(), true);
+                        peer.getOutputStream().write(backendResponse.getBytes(US_ASCII));
+                        peer.getOutputStream().flush();
+                        return received;
+                    }
+                });
+                final var port = freePort();
+                gateway.add(new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getLocalPort()));
+                gateway.start();
+
+                try (final var client = new Socket("localhost", port)) {
+                    client.setSoTimeout(TIMEOUT_MILLIS);
+                    client.getOutputStream().write(request.getBytes(US_ASCII));
+                    final var in = new BufferedInputStream(client.getInputStream());
+                    final var response = new Response();
+                    response.read(in, false);
+                    return new Forwarded(backendTask.get(TIMEOUT_MILLIS, MILLISECONDS), response, isClosed(client, in));
+                }
+            }
+        }
+
+        /**
+         * Whether Membrane closed the client connection after the response. A connection kept alive sends nothing
+         * more, so the read times out.
+         */
+        private static boolean isClosed(final Socket client, final InputStream in) throws Exception {
+            client.setSoTimeout(KEEP_ALIVE_PROBE_MILLIS);
+            try {
+                return in.read() == -1;
+            } catch (SocketTimeoutException e) {
+                return false;
+            }
+        }
+
+        private record Forwarded(Request request, Response response, boolean clientConnectionClosed) {}
     }
 
     private static TestAppender startCapture() {

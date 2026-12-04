@@ -99,6 +99,8 @@ class HttpServletHandler extends AbstractHttpHandler {
 
 	protected void writeResponse(Response res) throws Exception {
 		response.setStatus(res.getStatusCode());
+		// The backend's options are for its own connection; the servlet container manages the client's.
+		res.getHeader().replaceConnection();
 		for (HeaderField header : res.getHeader().getAllHeaderFields()) {
 			if (header.getHeaderName().hasName(TRANSFER_ENCODING))
 				continue;
@@ -165,6 +167,10 @@ class HttpServletHandler extends AbstractHttpHandler {
 				header.add(key, value);
 			}
 		}
+		header.removeFieldsNamedInConnection();
+		// The client's options are for its connection to the servlet container. Connection is replaced when the
+		// request is sent on.
+		header.removeHopByHopFieldsExcept(Header.CONNECTION);
 		return header;
 	}
 

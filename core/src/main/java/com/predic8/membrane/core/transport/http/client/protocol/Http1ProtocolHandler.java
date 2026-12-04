@@ -74,6 +74,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         trace(exchange.getRequest());
 
+        replaceConnectionOptions(exchange.getRequest());
         exchange.getRequest().write(ct.con().out, retainBodyForRetry());
 
         // TODO only for HTTP1 ?
@@ -86,6 +87,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         trace(exchange.getResponse());
 
         readFinalResponse(exchange, ct.con());
+        exchange.getResponse().getHeader().removeFieldsNamedInConnection();
         closeIfContentLeftUnread(exchange, ct.con());
 
         // Only HTTP 1?
@@ -94,6 +96,23 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         // Only HTTP 1?
         checkUpgradeResponse(exchange);
+    }
+
+    /**
+     * Sends the request with Membrane's own options for the backend connection instead of the client's (RFC 9110,
+     * section 7.6.1). A proxy behind Membrane would otherwise remove the fields the client named, among them fields
+     * Membrane added, such as <code>X-Forwarded-For</code>. An upgrade reaching this point was allowed, so it is sent
+     * on.
+     * <p>
+     * The request then shows what the backend got, which is also what decides whether the backend connection is
+     * kept. The client's own options were read when the request arrived, see
+     * {@link com.predic8.membrane.core.transport.http.HttpServerHandler}.
+     */
+    private static void replaceConnectionOptions(Request request) {
+        if (request.getHeader().getUpgradeProtocol() != null)
+            request.getHeader().replaceConnection(UPGRADE);
+        else
+            request.getHeader().replaceConnection();
     }
 
     @Override
@@ -120,12 +139,14 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             return;
 
         Connection tc = exchange.getTargetConnection();
-        if (tc == null)
-            return;
-
-        applyKeepAliveHeader(exchange.getResponse(), tc);
-        exchange.getResponse().addObserver(tc);
-        tc.setExchange(exchange);
+        if (tc != null) {
+            applyKeepAliveHeader(exchange.getResponse(), tc);
+            exchange.getResponse().addObserver(tc);
+            tc.setExchange(exchange);
+        }
+        // Read for the backend connection by now. Connection stays: it decides whether that connection is kept once
+        // the body is complete. It is replaced when the response is sent on.
+        exchange.getResponse().getHeader().removeHopByHopFieldsExcept(CONNECTION);
     }
 
     private void applyKeepAliveHeader(Response response, Connection con) {

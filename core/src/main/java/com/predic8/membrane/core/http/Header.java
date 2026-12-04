@@ -52,6 +52,7 @@ import static java.util.regex.Pattern.CASE_INSENSITIVE;
 import static java.util.regex.Pattern.compile;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toSet;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 import static org.apache.commons.codec.binary.Base64.encodeBase64;
 
 /**
@@ -149,6 +150,24 @@ public class Header {
      * compatibility (i.e. for Java's internal HTTP client).
      */
     public static final String HTTP2_SETTINGS = "HTTP2-Settings";
+
+    /**
+     * Fields that apply to one connection only: the hop-by-hop fields of RFC 9110, section 7.6.1, and
+     * <code>Trailer</code>, which announces the trailer fields of a chunked body.
+     */
+    public static final List<String> HOP_BY_HOP_HEADERS = List.of(
+            CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE
+    );
+
+    /**
+     * Lower-case names of the fields {@link #removeFieldsNamedInConnection()} keeps, because Membrane reads them
+     * itself: the fixed hop-by-hop fields describe its own connections, <code>Content-Length</code> and
+     * <code>Transfer-Encoding</code> frame the body that was already read, and <code>Host</code> routes the request.
+     */
+    private static final Set<String> KEPT_WHEN_NAMED_IN_CONNECTION = Stream.concat(
+                    HOP_BY_HOP_HEADERS.stream(), Stream.of(CONTENT_LENGTH, TRANSFER_ENCODING, HOST))
+            .map(name -> name.toLowerCase(ROOT))
+            .collect(toUnmodifiableSet());
 
     // Header field values
     public static final String CHUNKED = "chunked";
@@ -585,18 +604,19 @@ public class Header {
         return getFirstValue(PROXY_CONNECTION);
     }
 
+    /**
+     * Whether any <code>Proxy-Connection</code> field line lists the option <code>close</code>.
+     */
     public boolean isProxyConnectionClose() {
-        if (getProxyConnection() == null)
-            return false;
-
-        return CLOSE.equalsIgnoreCase(getProxyConnection());
+        return getSingleValues(PROXY_CONNECTION).anyMatch(CLOSE::equalsIgnoreCase);
     }
 
+    /**
+     * Whether any <code>Connection</code> field line lists the option <code>close</code>. The field value is a
+     * comma-separated list of options (RFC 9110, section 7.6.1), e.g. <code>close, X-Foo</code>.
+     */
     public boolean isConnectionClose() {
-        if (getConnection() == null)
-            return false;
-
-        return CLOSE.equalsIgnoreCase(getConnection());
+        return getSingleValues(CONNECTION).anyMatch(CLOSE::equalsIgnoreCase);
     }
 
     public boolean hasContentLength() {
@@ -849,6 +869,54 @@ public class Header {
         if (getSingleValues(CONNECTION).noneMatch(v -> v.equalsIgnoreCase(UPGRADE)))
             return null;
         return getFirstValue(UPGRADE);
+    }
+
+    /**
+     * Removes the fields the <code>Connection</code> header names, as RFC 9110, section 7.6.1 asks of an
+     * intermediary: they apply to the connection the message arrived on. Call it when the message arrives, before
+     * Membrane adds fields of its own, so that a sender can only remove fields it sent itself.
+     * <p>
+     * <code>Connection</code> itself stays, as do the other fields Membrane reads itself (see
+     * {@link #KEPT_WHEN_NAMED_IN_CONNECTION}).
+     */
+    public void removeFieldsNamedInConnection() {
+        getSingleValues(CONNECTION)
+                .filter(name -> !name.isEmpty() && !KEPT_WHEN_NAMED_IN_CONNECTION.contains(name.toLowerCase(ROOT)))
+                .toList()
+                .forEach(this::removeFields);
+    }
+
+    /**
+     * Removes the fixed hop-by-hop fields (see {@link #HOP_BY_HOP_HEADERS}) except the given ones. Call it when a
+     * message arrives: the fields describe the connection it arrived on, while those a plugin sets later are meant
+     * for the next one. <code>Connection</code> is usually kept until the connection's fate is decided, and then
+     * replaced with {@link #replaceConnection(String...)}.
+     *
+     * @param kept names of fields to keep, ignoring case
+     */
+    public void removeHopByHopFieldsExcept(String... kept) {
+        HOP_BY_HOP_HEADERS.stream()
+                .filter(name -> stream(kept).noneMatch(name::equalsIgnoreCase))
+                .forEach(this::removeFields);
+    }
+
+    /**
+     * Replaces every <code>Connection</code> field with one that lists the given options, or removes them if there
+     * are none: an HTTP/1.1 connection without <code>Connection</code> is persistent.
+     */
+    public void replaceConnection(String... options) {
+        removeFields(CONNECTION);
+        if (options.length > 0)
+            add(CONNECTION, String.join(", ", options));
+    }
+
+    /**
+     * Lower-case names of the fixed hop-by-hop fields and of the fields the <code>Connection</code> header names.
+     */
+    public Set<String> getHopByHopHeaders() {
+        return Stream.concat(HOP_BY_HOP_HEADERS.stream(), getSingleValues(CONNECTION))
+                .map(name -> name.toLowerCase(ROOT))
+                .collect(toUnmodifiableSet());
     }
 
     public int size() {

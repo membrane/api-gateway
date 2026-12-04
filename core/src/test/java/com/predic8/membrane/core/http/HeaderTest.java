@@ -27,6 +27,8 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
@@ -821,6 +823,187 @@ class HeaderTest {
             return Arrays.stream(h.getAllHeaderFields())
                     .map(f -> f.getHeaderName() + ": " + f.getValue())
                     .toList();
+        }
+    }
+
+    @Nested
+    class IsConnectionClose {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"close", "Close", "close, X-Foo", "keep-alive, close", "X-Foo,close"})
+        void closeAmongTheOptions(String value) {
+            final var h = new Header();
+            h.add(CONNECTION, value);
+            assertTrue(h.isConnectionClose());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"keep-alive", "X-Foo", "closed", "keep-alive, X-Close"})
+        void noCloseOption(String value) {
+            final var h = new Header();
+            h.add(CONNECTION, value);
+            assertFalse(h.isConnectionClose());
+        }
+
+        @Test
+        void noConnectionField() {
+            assertFalse(new Header().isConnectionClose());
+        }
+
+        @Test
+        void closeInALaterLine() {
+            final var h = new Header();
+            h.add(CONNECTION, "X-Foo");
+            h.add(CONNECTION, "close");
+            assertTrue(h.isConnectionClose());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"close", "close, X-Foo", "keep-alive, close"})
+        void proxyConnectionClose(String value) {
+            final var h = new Header();
+            h.add(PROXY_CONNECTION, value);
+            assertTrue(h.isProxyConnectionClose());
+        }
+
+        @Test
+        void proxyConnectionKeepAlive() {
+            final var h = new Header();
+            h.add(PROXY_CONNECTION, "keep-alive");
+            assertFalse(h.isProxyConnectionClose());
+        }
+    }
+
+    @Nested
+    class RemoveFieldsNamedInConnection {
+
+        @Test
+        void removesNamedFieldsOfEveryConnectionLineIgnoringCase() {
+            final var h = new Header();
+            h.add(CONNECTION, "close, X-Hop");
+            h.add(CONNECTION, "x-other");
+            h.add("x-hop", "1");
+            h.add("X-Other", "2");
+            h.add("X-Other", "3");
+            h.add("X-Kept", "4");
+
+            h.removeFieldsNamedInConnection();
+
+            assertNull(h.getFirstValue("X-Hop"));
+            assertNull(h.getFirstValue("X-Other"));
+            assertEquals("4", h.getFirstValue("X-Kept"));
+            assertEquals(List.of("close, X-Hop", "x-other"), h.getValues(new HeaderName(CONNECTION)).stream().map(HeaderField::getValue).toList());
+        }
+
+        /**
+         * Membrane reads these itself: the fixed hop-by-hop fields for its own connections, the framing of the body
+         * that was already read, and Host for routing.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE, CONTENT_LENGTH, TRANSFER_ENCODING, HOST})
+        void keepsFieldsMembraneReadsItself(String name) {
+            final var h = new Header();
+            h.add(CONNECTION, name);
+            h.add(name, "value");
+
+            h.removeFieldsNamedInConnection();
+
+            assertNotNull(h.getFirstValue(name));
+        }
+
+        @Test
+        void withoutConnectionNothingIsRemoved() {
+            final var h = new Header();
+            h.add("X-Kept", "1");
+
+            h.removeFieldsNamedInConnection();
+
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+    }
+
+    @Nested
+    class RemoveHopByHopFieldsExcept {
+
+        @Test
+        void removesEveryFixedHopByHopFieldButTheKeptOnes() {
+            final var h = hopByHopFieldsAnd("close, X-Foo");
+
+            h.removeHopByHopFieldsExcept(CONNECTION, "upgrade");
+
+            assertEquals("close, X-Foo", h.getFirstValue(CONNECTION));
+            assertEquals("websocket", h.getFirstValue(UPGRADE));
+            assertAll(Stream.of(KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer")
+                    .map(name -> () -> assertNull(h.getFirstValue(name), name)));
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+
+        @Test
+        void withoutExceptionsRemovesThemAll() {
+            final var h = hopByHopFieldsAnd("close");
+
+            h.removeHopByHopFieldsExcept();
+
+            assertAll(HOP_BY_HOP_HEADERS.stream().map(name -> () -> assertNull(h.getFirstValue(name), name)));
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+
+        private static Header hopByHopFieldsAnd(String connection) {
+            final var h = new Header();
+            h.add(CONNECTION, connection);
+            h.add(KEEP_ALIVE, "timeout=5");
+            h.add(PROXY_CONNECTION, "keep-alive");
+            h.add("TE", "trailers");
+            h.add("Trailer", "X-Checksum");
+            h.add(UPGRADE, "websocket");
+            h.add("X-Kept", "1");
+            return h;
+        }
+    }
+
+    @Nested
+    class ReplaceConnection {
+
+        @Test
+        void replacesEveryLineWithTheGivenOptions() {
+            final var h = new Header();
+            h.add(CONNECTION, "keep-alive, X-Foo");
+            h.add(CONNECTION, "Upgrade");
+
+            h.replaceConnection(UPGRADE);
+
+            assertEquals(List.of(UPGRADE), h.getValues(new HeaderName(CONNECTION)).stream().map(HeaderField::getValue).toList());
+        }
+
+        @Test
+        void withoutOptionsRemovesConnection() {
+            final var h = new Header();
+            h.add(CONNECTION, "close, X-Foo");
+
+            h.replaceConnection();
+
+            assertNull(h.getFirstValue(CONNECTION));
+        }
+    }
+
+    @Nested
+    class GetHopByHopHeaders {
+
+        private static final Set<String> FIXED = Set.of("connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade");
+
+        @Test
+        void fixedFieldsWithoutConnection() {
+            assertEquals(FIXED, new Header().getHopByHopHeaders());
+        }
+
+        @Test
+        void fieldsNamedInEveryConnectionLineInLowerCase() {
+            final var h = new Header();
+            h.add(CONNECTION, "Upgrade, X-Hop");
+            h.add(CONNECTION, "x-other");
+            final var expected = new HashSet<>(FIXED);
+            expected.addAll(List.of("x-hop", "x-other"));
+            assertEquals(expected, h.getHopByHopHeaders());
         }
     }
 

@@ -14,15 +14,13 @@
 
 package com.predic8.membrane.core.util;
 
-import com.predic8.membrane.core.util.ip.IPv6Util;
+import com.predic8.membrane.core.util.URIValidationUtil.HostPort;
 
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static com.predic8.membrane.core.util.URIValidationUtil.validateDigits;
-import static com.predic8.membrane.core.util.URIValidationUtil.validateHost;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
@@ -101,85 +99,15 @@ public class URI {
         hostPort = parseHostPort(rawAuthority);
     }
 
-    record HostPort(String host, int port) {}
-
     HostPort parseHostPort(String rawAuthority) {
         if (rawAuthority == null)
             throw new IllegalArgumentException("rawAuthority is null.");
-        var hostAndPort = stripUserInfo(rawAuthority);
-
-        if (isIP6Literal(hostAndPort)) {
-            return parseIpv6(hostAndPort);
-        }
-
-        return parseIPv4OrHostname(hostAndPort);
+        return URIValidationUtil.parseHostPort(stripUserInfo(rawAuthority), !allowIllegalCharacters);
     }
 
     static String stripUserInfo(String authority) {
         int at = authority.indexOf('@');
         return at >= 0 ? authority.substring(at + 1) : authority;
-    }
-
-    HostPort parseIPv4OrHostname(String hostAndPort) {
-        String host;
-        int port;
-        int colon = hostAndPort.indexOf(':');
-        if (colon >= 0) {
-            host = hostAndPort.substring(0, colon);
-            String p = hostAndPort.substring(colon + 1);
-            port = validatePortDigits(p);
-        } else {
-            host = hostAndPort;
-            port = -1;
-        }
-        if (host.isEmpty()) {
-            throw new IllegalArgumentException("Host must not be empty.");
-        }
-        if (!allowIllegalCharacters)
-            validateHost( host);
-        return new HostPort(host, port);
-    }
-
-    static HostPort parseIpv6(String hostAndPort) {
-        int end = hostAndPort.indexOf(']');
-        if (end < 0) {
-            throw new IllegalArgumentException("Invalid IPv6 bracket literal: missing ']'.");
-        }
-        var ipv6 = hostAndPort.substring(0, end + 1);
-
-        if (ipv6.length() <= 2) {
-            throw new IllegalArgumentException("Host must not be empty.");
-        }
-
-        IPv6Util.validateIP6Address(ipv6);
-
-        int port = parsePort(hostAndPort.substring(end + 1));
-        return new HostPort(ipv6, port);
-    }
-
-    static boolean isIP6Literal(String hostAndPort) {
-        return hostAndPort.startsWith("[");
-    }
-
-    static int parsePort(String restOfAuthority) {
-        if (restOfAuthority.isEmpty())
-            return -1;
-        if (restOfAuthority.charAt(0) == ':') {
-            return validatePortDigits(restOfAuthority.substring(1));
-        } else {
-            throw new IllegalArgumentException("Invalid authority: only ':<port>' may follow the IPv6 literal.");
-        }
-    }
-
-    private static int validatePortDigits(String p) {
-        if (p == null || p.isEmpty())
-            return -1;
-
-        validateDigits(p);
-        int i = Integer.parseInt(p);
-        if (i > 65535)
-            throw new IllegalArgumentException("Invalid port: '%s'.".formatted(p));
-        return i;
     }
 
     public String getScheme() {
@@ -194,13 +122,13 @@ public class URI {
     public String getHost() {
         if (hostPort == null)
             return null;
-        return hostPort.host;
+        return hostPort.host();
     }
 
     public int getPort() {
         if (hostPort == null)
             return -1;
-        return hostPort.port;
+        return hostPort.port();
     }
 
     public String getPath() {
