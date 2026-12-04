@@ -86,6 +86,17 @@ public class RuleManager {
     }
 
     /**
+     * Initializes and adds a proxy while the router is running. The id is checked before init(), which may already
+     * start a schedule or consumer, and the lock is held until the proxy is added, so that no other proxy can take
+     * the id meanwhile.
+     */
+    public synchronized void initAndAddProxyAndOpenPortIfNew(SSLableProxy proxy) throws IOException {
+        checkIdIsUnique(proxy);
+        proxy.init(router);
+        addProxyAndOpenPortIfNew(proxy);
+    }
+
+    /**
      * Called while the configuration is still being parsed, before {@link Proxy#init(Router)} ran.
      * The key of an API is not complete yet at that point - APIProxy only builds its final key,
      * including the test expression and the OpenAPI base paths, in init(). Duplicates therefore
@@ -99,7 +110,7 @@ public class RuleManager {
     /**
      * @throws ConfigurationException if another proxy already has the id of the given proxy
      */
-    public synchronized void checkIdIsUnique(Proxy proxy) {
+    private void checkIdIsUnique(Proxy proxy) {
         checkIdIsUnique(proxy, null);
     }
 
