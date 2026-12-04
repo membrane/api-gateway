@@ -80,7 +80,8 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  * </code></pre>
  * @topic 2. Enterprise Integration Patterns
  */
-@MCElement(name = "jmsConsumer", topLevel = true, component = false)
+@MCElement(name = "jmsConsumer", topLevel = true, component = false,
+        excludeInherited = {"port", "ip", "host", "path", "ssl"})
 public class JmsConsumerProxy extends AbstractServiceProxy implements NotPortOpeningProxy {
 
     private static final Logger log = LoggerFactory.getLogger(JmsConsumerProxy.class);
