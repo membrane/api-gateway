@@ -46,6 +46,8 @@ import static com.predic8.membrane.core.util.StompUtil.COMMAND_STOMP;
 import static com.predic8.membrane.core.util.StompUtil.STOMP_VERSION;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.URIValidationUtil.isDigit;
+import static com.predic8.membrane.core.util.URIValidationUtil.validateDigits;
+import static com.predic8.membrane.core.util.URIValidationUtil.validateHost;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class Request extends Message {
@@ -290,6 +292,72 @@ public class Request extends Message {
     protected void createBody(InputStream in) throws IOException {
         rejectInvalidFraming();
         super.createBody(in);
+    }
+
+    /**
+     * RFC 9112, section 3.2: a server answers 400 to an HTTP/1.1 request without <code>Host</code>, and to any request
+     * with more than one <code>Host</code> line or a value that is not <code>uri-host [ ":" port ]</code>. An empty
+     * value is valid. A STOMP frame is not an HTTP request and is not checked.
+     *
+     * @throws MalformedHeaderException if the request has to be rejected
+     */
+    public void rejectInvalidHost() throws MalformedHeaderException {
+        if (STOMP_VERSION.equals(version))
+            return;
+        final var count = header.getNumberOf(HOST);
+        if (count == 0 && isHTTP11())
+            throw new MalformedHeaderException("HTTP/1.1 request without Host header.");
+        if (count > 1)
+            throw new MalformedHeaderException("Request with more than one Host header.");
+        if (count == 1 && !isValidHostValue(header.getHost()))
+            throw new MalformedHeaderException("Request with an invalid Host header.");
+    }
+
+    /**
+     * @param host the value of a Host field: <code>uri-host [ ":" port ]</code>, where the port may be empty
+     */
+    static boolean isValidHostValue(String host) {
+        if (host.isEmpty())
+            return true;
+        final var portStart = host.startsWith("[") ? host.indexOf(']') + 1 : host.lastIndexOf(':');
+        if (portStart <= 0) // no closing bracket, or a name without port
+            return portStart < 0 && !host.startsWith("[") && isValidHostName(host, false);
+        final var name = host.substring(0, portStart);
+        final var rest = host.substring(portStart);
+        if (!rest.isEmpty() && !isValidPort(rest))
+            return false;
+        if (name.startsWith("["))
+            return name.length() > 2 && isValidHostName(name.substring(1, name.length() - 1), true);
+        return isValidHostName(name, false);
+    }
+
+    /**
+     * @param colonAndPort the part after the host name, beginning with ':'
+     */
+    private static boolean isValidPort(String colonAndPort) {
+        if (colonAndPort.charAt(0) != ':')
+            return false;
+        try {
+            validateDigits(colonAndPort.substring(1));
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /**
+     * A reg-name or IPv4 address, or the inside of an IP literal, whose brackets the caller removed. Only an IP
+     * literal may contain colons.
+     */
+    private static boolean isValidHostName(String name, boolean ipLiteral) {
+        if (name.indexOf('[') >= 0 || name.indexOf(']') >= 0 || (!ipLiteral && name.indexOf(':') >= 0))
+            return false;
+        try {
+            validateHost(name);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /**

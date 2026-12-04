@@ -1103,6 +1103,52 @@ public class RequestTest {
         }
     }
 
+    /**
+     * RFC 9112, section 3.2: a server answers 400 to an HTTP/1.1 request without Host, and to any request with more
+     * than one Host line or a Host that is not <code>uri-host [ ":" port ]</code>.
+     */
+    @Nested
+    class RejectInvalidHost {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"localhost", "localhost:2000", "api.example.com", "192.0.2.1:8080", "[::1]", "[::1]:443",
+                "under_score.example", "localhost:", ""})
+        void validHost(String host) throws Exception {
+            assertDoesNotThrow(() -> readRequest("GET / HTTP/1.1\nHost: %s\n\n".formatted(host)).rejectInvalidHost());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"exa mple.com", "example.com/path", "user@example.com", "example.com:80a", "a:b:c",
+                "[::1", "[::1]x", "example.com:-1", "example.com?x"})
+        void invalidHost(String host) throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: %s\n\n".formatted(host));
+            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void severalHostLines() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: a.example\nHost: b.example\n\n");
+            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void severalHostLinesInHttp10() throws Exception {
+            final var request = readRequest("GET / HTTP/1.0\nHost: a.example\nHost: b.example\n\n");
+            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void http11WithoutHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nAccept: */*\n\n");
+            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void http10WithoutHost() throws Exception {
+            assertDoesNotThrow(readRequest("GET / HTTP/1.0\nAccept: */*\n\n")::rejectInvalidHost);
+        }
+    }
+
     @Nested
     class RoutingPath {
 

@@ -354,6 +354,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
 
     private void readAndParseRequest() throws IOException, EndOfStreamException {
         srcReq.read(srcIn, true);
+        srcReq.rejectInvalidHost();
         clientBody = srcReq.getBody();
         headRequest = srcReq.isHEADRequest();
         exchange.received();

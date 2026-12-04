@@ -318,6 +318,55 @@ class HttpServerHandlerTest {
     }
 
     /**
+     * RFC 9112, section 3.2: a request without <code>Host</code> in HTTP/1.1, with several <code>Host</code> lines or
+     * with an invalid one is answered with 400.
+     */
+    @Nested
+    class Host {
+
+        private static final int TIMEOUT_MILLIS = 5000;
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "GET / HTTP/1.1\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: a.example\r\nHost: b.example\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: user@a.example\r\n\r\n",
+                "GET / HTTP/1.0\r\nHost: a.example:x\r\n\r\n"})
+        void rejected(String request) throws Exception {
+            assertTrue(send(request).startsWith("HTTP/1.1 400 "));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "GET / HTTP/1.0\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: [::1]:80\r\nConnection: close\r\n\r\n",
+                "GET / HTTP/1.1\r\nHost: \r\nConnection: close\r\n\r\n"})
+        void accepted(String request) throws Exception {
+            assertTrue(send(request).startsWith("HTTP/1.1 200 "));
+        }
+
+        private String send(String request) throws Exception {
+            final var port = freePort();
+            gateway.add(HeadRequest.responding(port, "*", exc -> Response.ok("hello").build()));
+            gateway.start();
+
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(TIMEOUT_MILLIS);
+                client.getOutputStream().write(request.getBytes(US_ASCII));
+                return new String(client.getInputStream().readAllBytes(), US_ASCII);
+            }
+        }
+    }
+
+    /**
      * RFC 9110, section 7.6.1: the fields <code>Connection</code> names apply to the connection they arrived on, and
      * are removed before the message is forwarded. They are removed on arrival, so a client can only remove fields it
      * sent itself, never one Membrane adds, such as <code>X-Forwarded-For</code>.
