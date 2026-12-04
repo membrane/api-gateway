@@ -9,13 +9,31 @@
 #
 # Specification: https://apisjson.org/format/apisjson_0.24.txt
 #
-# 1.) Start Membrane:
-#     ./membrane.sh -c 10-APIs-JSON.yaml
+# 1.) Start Membrane
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 10-APIs-JSON.yaml
+#       Windows:
+#         run-docker.cmd -c 10-APIs-JSON.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 10-APIs-JSON.yaml
+#       Windows:
+#         membrane.cmd -c 10-APIs-JSON.yaml
 #
 # 2.) Fetch the APIs.json document:
 #     curl localhost:2000/.well-known/apis.json
 #
 #     The Admin API is missing: only APIs tagged public are listed.
+#
+# 3.) Open the same URL in a browser:
+#     http://localhost:2000/.well-known/apis.json
+#
+#     The Accept header decides the format. A request that prefers
+#     text/html, as browsers send, gets an overview page with links to the
+#     documentation and the OpenAPI documents. Any other request, like the
+#     curl call above, gets JSON, and so does ?format=json.
 
 api:
   port: 2000

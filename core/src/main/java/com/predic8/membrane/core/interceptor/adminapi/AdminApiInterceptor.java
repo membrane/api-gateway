@@ -217,7 +217,9 @@ public class AdminApiInterceptor extends AbstractInterceptor {
             StringWriter writer = new StringWriter();
             JsonGenerator gen = om.getFactory().createGenerator(writer);
             gen.writeStartArray();
-            writePluginRow(proxy.getFlow(), null, gen);
+            // SSLProxy has no flow
+            if (proxy.getFlow() != null)
+                writePluginRow(proxy.getFlow(), null, gen);
             gen.writeEndArray();
             gen.close();
 

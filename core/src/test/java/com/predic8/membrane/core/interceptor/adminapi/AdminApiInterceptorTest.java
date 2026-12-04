@@ -17,6 +17,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.proxies.NullProxy;
+import com.predic8.membrane.core.proxies.SSLProxy;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.TestRouter;
@@ -39,6 +40,9 @@ import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.MANUAL;
+import static java.net.URLEncoder.encode;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -69,6 +73,22 @@ class AdminApiInterceptorTest {
         final var exc = get("/admin/api/unknown/").buildExchange();
         assertEquals(RETURN, interceptor.handleRequest(exc));
         assertEquals(404, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void apiDetailsOfProxyWithoutFlow() throws Exception {
+        final var sslProxy = new SSLProxy();
+        sslProxy.setHost("localhost");
+        sslProxy.setPort(3066);
+        router.getRuleManager().addProxy(sslProxy, MANUAL);
+        try {
+            final var exc = get("/admin/api/" + encode(sslProxy.getName(), UTF_8)).buildExchange();
+            assertEquals(RETURN, interceptor.handleRequest(exc));
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals("[]", exc.getResponse().getBodyAsStringDecoded());
+        } finally {
+            router.getRuleManager().removeRule(sslProxy);
+        }
     }
 
     @Test
