@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
@@ -821,6 +822,27 @@ class HeaderTest {
             return Arrays.stream(h.getAllHeaderFields())
                     .map(f -> f.getHeaderName() + ": " + f.getValue())
                     .toList();
+        }
+    }
+
+    @Nested
+    class GetHopByHopHeaders {
+
+        private static final Set<String> FIXED = Set.of("connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade");
+
+        @Test
+        void fixedFieldsWithoutConnection() {
+            assertEquals(FIXED, new Header().getHopByHopHeaders());
+        }
+
+        @Test
+        void fieldsNamedInEveryConnectionLineInLowerCase() {
+            final var h = new Header();
+            h.add(CONNECTION, "Upgrade, X-Hop");
+            h.add(CONNECTION, "x-other");
+            final var expected = new HashSet<>(FIXED);
+            expected.addAll(List.of("x-hop", "x-other"));
+            assertEquals(expected, h.getHopByHopHeaders());
         }
     }
 

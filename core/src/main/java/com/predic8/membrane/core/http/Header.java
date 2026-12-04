@@ -52,6 +52,7 @@ import static java.util.regex.Pattern.CASE_INSENSITIVE;
 import static java.util.regex.Pattern.compile;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toSet;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 import static org.apache.commons.codec.binary.Base64.encodeBase64;
 
 /**
@@ -149,6 +150,14 @@ public class Header {
      * compatibility (i.e. for Java's internal HTTP client).
      */
     public static final String HTTP2_SETTINGS = "HTTP2-Settings";
+
+    /**
+     * Fields that apply to one connection only: the hop-by-hop fields of RFC 9110, section 7.6.1, and
+     * <code>Trailer</code>, which announces the trailer fields of a chunked body.
+     */
+    public static final List<String> HOP_BY_HOP_HEADERS = List.of(
+            CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE
+    );
 
     // Header field values
     public static final String CHUNKED = "chunked";
@@ -849,6 +858,15 @@ public class Header {
         if (getSingleValues(CONNECTION).noneMatch(v -> v.equalsIgnoreCase(UPGRADE)))
             return null;
         return getFirstValue(UPGRADE);
+    }
+
+    /**
+     * Lower-case names of the fixed hop-by-hop fields and of the fields the <code>Connection</code> header names.
+     */
+    public Set<String> getHopByHopHeaders() {
+        return Stream.concat(HOP_BY_HOP_HEADERS.stream(), getSingleValues(CONNECTION))
+                .map(name -> name.toLowerCase(ROOT))
+                .collect(toUnmodifiableSet());
     }
 
     public int size() {
