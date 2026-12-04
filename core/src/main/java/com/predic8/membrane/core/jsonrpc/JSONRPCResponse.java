@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.jsonrpc;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -64,7 +66,7 @@ public class JSONRPCResponse {
     /** Internal JSON-RPC error. */
     public static final int ERR_INTERNAL_ERROR   = -32603;
 
-    private static final ObjectMapper OM = new ObjectMapper();
+    private static final Limited<ObjectMapper> OM = limited(ObjectMapper::new);
 
     @JsonProperty("jsonrpc")
     private String jsonrpc = JSONRPC_VERSION;
@@ -148,7 +150,7 @@ public class JSONRPCResponse {
      */
     public static JSONRPCResponse parse(InputStream is) throws IOException {
         requireNonNull(is, "input stream must not be null");
-        return fromNode(OM.readTree(is));
+        return fromNode(OM.get().readTree(is));
     }
 
     /**
@@ -158,7 +160,7 @@ public class JSONRPCResponse {
      */
     public static JSONRPCResponse parse(String json) throws IOException {
         requireNonNull(json, "json must not be null");
-        return fromNode(OM.readTree(json));
+        return fromNode(OM.get().readTree(json));
     }
 
     private static JSONRPCResponse fromNode(JsonNode root) throws IOException {
@@ -189,7 +191,7 @@ public class JSONRPCResponse {
 
         if (hasResult) {
             JsonNode resultNode = root.get("result");
-            resp.setResult(resultNode.isNull() ? null : OM.convertValue(resultNode, Object.class));
+            resp.setResult(resultNode.isNull() ? null : OM.get().convertValue(resultNode, Object.class));
         } else {
             JsonNode errorNode = root.get("error");
             if (!errorNode.isObject()) {
@@ -202,11 +204,11 @@ public class JSONRPCResponse {
     }
 
     public String toJson() throws IOException {
-        return OM.writeValueAsString(toNode());
+        return OM.get().writeValueAsString(toNode());
     }
 
     public void writeTo(OutputStream os) throws IOException {
-        OM.writeValue(os, toNode());
+        OM.get().writeValue(os, toNode());
     }
 
     @JsonIgnore
@@ -266,19 +268,19 @@ public class JSONRPCResponse {
     private ObjectNode toNode() {
         validate();
 
-        ObjectNode root = OM.createObjectNode();
+        ObjectNode root = OM.get().createObjectNode();
         root.put("jsonrpc", jsonrpc);
 
         if (id == null) {
             root.putNull("id");
         } else {
-            root.set("id", OM.valueToTree(id));
+            root.set("id", OM.get().valueToTree(id));
         }
 
         if (responseKind == SUCCESS) {
-            root.set("result", OM.valueToTree(result));
+            root.set("result", OM.get().valueToTree(result));
         } else {
-            root.set("error", OM.valueToTree(error));
+            root.set("error", OM.get().valueToTree(error));
         }
 
         return root;
@@ -390,7 +392,7 @@ public class JSONRPCResponse {
             Object data = null;
             JsonNode dataNode = node.get("data");
             if (dataNode != null && !dataNode.isNull()) {
-                data = OM.convertValue(dataNode, Object.class);
+                data = OM.get().convertValue(dataNode, Object.class);
             }
             return new JSONRPCError(codeNode.intValue(), messageNode.asText(), data);
         }

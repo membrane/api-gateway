@@ -16,6 +16,9 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.NumericNode;
@@ -48,7 +51,7 @@ public class SchemaValidator implements JsonSchemaValidator {
 
     private static final Logger log = LoggerFactory.getLogger(SchemaValidator.class.getName());
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper CONTENT_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final Limited<com.fasterxml.jackson.databind.ObjectMapper> CONTENT_MAPPER = limited(com.fasterxml.jackson.databind.ObjectMapper::new);
 
     @SuppressWarnings("rawtypes")
     final private Schema schema;
@@ -105,9 +108,13 @@ public class SchemaValidator implements JsonSchemaValidator {
         } catch (SAXException | XmlParseException e) {
             log.info("Cannot parse XML body. " + e);
             return errors.add(new ValidationError(ctx.entityType(BODY), "Request body cannot be parsed as XML"));
+        } catch (StreamConstraintsException e) {
+            // The context already carries the status and entity of the message: 400 for a request, 500 for a response
+            log.info("Body exceeds the JSON limits. {}", e.getOriginalMessage());
+            return errors.add(new ValidationError(ctx.entityType(BODY), "Body exceeds the JSON limits (configuration: jsonLimits)."));
         } catch (IOException e) {
             log.info("Cannot parse body. " + e);
-            return errors.add(new ValidationError(ctx.statusCode(400).entityType(BODY).entity("REQUEST"), "Request body cannot be parsed as JSON"));
+            return errors.add(new ValidationError(ctx.entityType(BODY), "Body cannot be parsed as JSON"));
         }
 
         // The $ref has to be resolved before the composition keywords are read: a schema object that
@@ -241,7 +248,9 @@ public class SchemaValidator implements JsonSchemaValidator {
 
         com.fasterxml.jackson.databind.JsonNode content;
         try {
-            content = CONTENT_MAPPER.readTree(text);
+            content = CONTENT_MAPPER.get().readTree(text);
+        } catch (StreamConstraintsException e) {
+            return ValidationErrors.error(ctx, "The string content exceeds the JSON limits (configuration: jsonLimits).");
         } catch (IOException e) {
             return ValidationErrors.error(ctx, "The string content is not valid %s.".formatted(schema.getContentMediaType()));
         }

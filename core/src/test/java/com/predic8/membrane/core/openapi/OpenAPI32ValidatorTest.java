@@ -20,6 +20,9 @@ import com.predic8.membrane.core.openapi.model.Request;
 import com.predic8.membrane.core.openapi.serviceproxy.OpenAPIRecord;
 import com.predic8.membrane.core.openapi.serviceproxy.OpenAPISpec;
 import com.predic8.membrane.core.openapi.validators.ValidationErrors;
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
+import org.junit.jupiter.api.AfterEach;
 import com.predic8.membrane.core.util.URIFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -151,6 +154,25 @@ class OpenAPI32ValidatorTest {
                         {"payload": "{\\"other\\": 1}"}""").json());
         assertEquals(1, errors.size());
         assertEquals("/payload/event", errors.get(0).getContext().getJSONpointer());
+    }
+
+    @AfterEach
+    void resetJsonLimits() {
+        JsonReadLimits.reset();
+    }
+
+    @Test
+    void contentOverJsonLimitsIsReportedAsLimitViolation() {
+        final var limits = new JsonLimits();
+        limits.setMaxDepth(1);
+        JsonReadLimits.apply(limits);
+
+        // The body itself is within the limits, the JSON inside the payload string nests one level deeper
+        final var errors = validator.validate(
+                new Request<>("POST").path("/wrap").body("""
+                        {"payload": "{\\"event\\": \\"x\\", \\"data\\": {}}"}""").json());
+        assertEquals(1, errors.size());
+        assertTrue(errors.getFirst().getMessage().contains("exceeds the JSON limits"), errors.getFirst().getMessage());
     }
 
     @Test

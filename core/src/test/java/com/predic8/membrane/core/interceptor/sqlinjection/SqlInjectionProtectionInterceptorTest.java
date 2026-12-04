@@ -19,7 +19,10 @@ import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.router.DefaultRouter;
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 import com.predic8.membrane.core.util.ConfigurationException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -79,6 +82,36 @@ class SqlInjectionProtectionInterceptorTest {
         final var exc = new Exchange(null);
         exc.setRequest(request);
         assertThrows(ReadingBodyException.class, () -> interceptor.handleRequest(exc));
+    }
+
+    @AfterEach
+    void resetJsonLimits() {
+        JsonReadLimits.reset();
+    }
+
+    @Test
+    void jsonBodyOverReadLimitsRejectedWith400() throws Exception {
+        maxDepth(1);
+        final var exc = post("/search").contentType(APPLICATION_JSON).body("{\"q\":{\"v\":\"x\"}}").buildExchange();
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertNotNull(exc.getResponse().getHeader().getFirstValue(X_PROTECTION));
+    }
+
+    @Test
+    void jsonBodyOverReadLimitsPassesInWarnMode() throws Exception {
+        final var warn = new SqlInjectionProtectionInterceptor();
+        warn.setOnDetect(OnDetect.WARN);
+        warn.init(new DefaultRouter());
+        maxDepth(1);
+        final var exc = post("/search").contentType(APPLICATION_JSON).body("{\"q\":{\"v\":\"x\"}}").buildExchange();
+        assertEquals(CONTINUE, warn.handleRequest(exc));
+    }
+
+    private static void maxDepth(int depth) {
+        final var limits = new JsonLimits();
+        limits.setMaxDepth(depth);
+        JsonReadLimits.apply(limits);
     }
 
     @Test

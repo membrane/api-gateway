@@ -48,6 +48,7 @@ import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.transport.http.streampump.Statistics;
 import com.predic8.membrane.core.util.DNSCache;
 import com.predic8.membrane.core.util.TimerManager;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
@@ -146,6 +147,8 @@ public class DefaultRouter extends AbstractRouter implements ApplicationContextA
             if (initialized)
                 throw new IllegalStateException("Router already initialized.");
 
+            // Here and not in applyConfiguration(), which also runs for reload validation without init().
+            JsonReadLimits.apply(configuration.getJsonLimits());
             mainComponents.init();
 
             initProxies();

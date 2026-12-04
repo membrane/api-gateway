@@ -47,6 +47,8 @@ public class Configuration {
 
     private HttpClientConfiguration httpClientConfig = new HttpClientConfiguration();
 
+    private JsonLimits jsonLimits;
+
     /**
      * @param hotDeploy If true the hot deploy feature will be activated during init of the Router.
      * @description <p>Whether changes to the router's configuration file should automatically trigger a restart.
@@ -159,6 +161,18 @@ public class Configuration {
 
     public HttpClientConfiguration getHttpClientConfig() {
         return httpClientConfig;
+    }
+
+    /**
+     * @description Limits for parsing JSON in message bodies, for all APIs.
+     */
+    @MCChildElement(order = 1)
+    public void setJsonLimits(JsonLimits jsonLimits) {
+        this.jsonLimits = jsonLimits;
+    }
+
+    public JsonLimits getJsonLimits() {
+        return jsonLimits;
     }
 
     /**

@@ -19,6 +19,8 @@ import com.predic8.membrane.core.lang.AbstractExchangeExpressionTest;
 import com.predic8.membrane.core.lang.ExchangeExpression.InterceptorAdapter;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
 import com.predic8.membrane.core.lang.ExchangeExpressionException;
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
@@ -71,6 +73,19 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
 
     @Test
     void field() {
+        assertEquals("747", evalString("$.id"));
+    }
+
+    @Test
+    void configuredJsonLimitsApply() {
+        final var limits = new JsonLimits();
+        limits.setMaxStringLength(5);
+        JsonReadLimits.apply(limits);
+        try {
+            assertThrows(ExchangeExpressionException.class, () -> evalString("$.id"));
+        } finally {
+            JsonReadLimits.reset();
+        }
         assertEquals("747", evalString("$.id"));
     }
 

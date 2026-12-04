@@ -16,6 +16,8 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -49,7 +51,7 @@ public abstract class AbstractBodyValidator {
         this.api = api;
     }
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
     protected ValidationErrors validateBodyAccordingToMediaType(ValidationContext ctx, String mediaType, MediaType mediaTypeObj, Message<?,?> message) {
         ValidationErrors errors = new ValidationErrors();
@@ -198,7 +200,7 @@ public abstract class AbstractBodyValidator {
             if (chunk.isEmpty())
                 continue;
             try {
-                items.add(SequentialItem.of(om.readTree(chunk)));
+                items.add(SequentialItem.of(om.get().readTree(chunk)));
             } catch (IOException e) {
                 items.add(SequentialItem.error("cannot be parsed as JSON."));
             }
@@ -215,7 +217,7 @@ public abstract class AbstractBodyValidator {
      */
     private static List<SequentialItem> parseServerSentEvents(String body) {
         List<SequentialItem> events = new ArrayList<>();
-        ObjectNode event = om.createObjectNode();
+        ObjectNode event = om.get().createObjectNode();
         StringBuilder data = null;
         boolean started = false;
 
@@ -223,7 +225,7 @@ public abstract class AbstractBodyValidator {
             if (line.isEmpty()) {
                 if (started) {
                     events.add(finishEvent(event, data));
-                    event = om.createObjectNode();
+                    event = om.get().createObjectNode();
                     data = null;
                     started = false;
                 }

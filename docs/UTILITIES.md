@@ -46,6 +46,7 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `util/wsdl/parser/*` | Lightweight WSDL model (`Definitions`, `Binding`, `Operation`, `Port`, ...) |
 | `util/json/JsonUtil` | Parse body to `ObjectNode`, read exactly one JSON value (`readSingleValue`, errors with line/column as `InvalidJsonException`), set JSON body, scalar → `JsonNode`, escape JSON Pointer segment (RFC 6901) |
 | `util/json/JsonToXml` | JSON → XML conversion |
+| `util/json/JsonReadLimits` | Jackson read limits for message-body JSON from `configuration: jsonLimits`; `limited(...)` gives a mapper/reader that is rebuilt when they change, `jsonFactory()` for per-call parsers. Use it for every parser that reads a body |
 | `util/xml/XMLUtil` | XML operations (parsing, namespaces, XPath); `newSerializer()` for DOM → text/bytes (JDK serializer, use instead of `TransformerFactory.newInstance()`) |
 | `util/xml/XMLEncodingUtil` | XML character encoding |
 | `util/xml/NormalizeXMLForJsonUtil` | Normalize XML for JSON conversion |

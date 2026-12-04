@@ -16,6 +16,7 @@ package com.predic8.membrane.core.http.xml;
 import com.fasterxml.jackson.core.*;
 import com.predic8.membrane.core.config.*;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 
 import javax.xml.stream.*;
 import java.io.*;
@@ -33,7 +34,7 @@ class JSONBody extends AbstractXmlElement {
 	public void write(XMLStreamWriter out) throws XMLStreamException {
 		out.writeAttribute("type", "json");
 		try (final var body = msg.getBodyAsStreamDecoded();
-			 final var jp = new JsonFactory().createParser(body)) {
+			 final var jp = JsonReadLimits.jsonFactory().createParser(body)) {
 			final List<String> stack = new ArrayList<>();
 			String name = "root";
 			OUTER:

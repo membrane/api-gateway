@@ -26,6 +26,9 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.DefaultRouter;
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -514,6 +517,64 @@ class MCPProtectionInterceptorTest {
                 .contentType(APPLICATION_JSON)
                 .body(body)
                 .build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @AfterEach
+    void resetJsonLimits() {
+        JsonReadLimits.reset();
+    }
+
+    @Test
+    void rejectsToolsListResponseOverJsonLimits() throws Exception {
+        var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        var exc = toolsListExchange(25);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var limits = new JsonLimits();
+        limits.setMaxStringLength(5);
+        JsonReadLimits.apply(limits);
+
+        exc.setResponse(Response.ok()
+                .contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":25,"result":{"tools":[{"name":"admin.delete"}]}}
+                        """)
+                .build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 25);
+        assertFalse(exc.getResponse().getBodyAsStringDecoded().contains("admin.delete"));
+    }
+
+    @Test
+    void rejectsUnparsableToolsListResponse() throws Exception {
+        var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        var exc = toolsListExchange(26);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok()
+                .contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":26,"result":{"tools":[{"name":"admin.delete"}
+                        """)
+                .build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 26);
+    }
+
+    @Test
+    void leavesNonJsonToolsListResponseUnchanged() throws Exception {
+        // Filtering event streams is #3881
+        var interceptor = interceptor("tools:\n  - deny: '.*'");
+        var exc = toolsListExchange(27);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":{\"tools\":[]}}\n\n";
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(body).build());
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
