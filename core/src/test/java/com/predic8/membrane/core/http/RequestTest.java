@@ -1118,25 +1118,25 @@ public class RequestTest {
         @Test
         void invalidHost() throws Exception {
             final var request = readRequest("GET / HTTP/1.1\nHost: user@example.com\n\n");
-            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
         }
 
         @Test
         void severalHostLines() throws Exception {
             final var request = readRequest("GET / HTTP/1.1\nHost: a.example\nHost: b.example\n\n");
-            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
         }
 
         @Test
         void severalHostLinesInHttp10() throws Exception {
             final var request = readRequest("GET / HTTP/1.0\nHost: a.example\nHost: b.example\n\n");
-            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
         }
 
         @Test
         void http11WithoutHost() throws Exception {
             final var request = readRequest("GET / HTTP/1.1\nAccept: */*\n\n");
-            assertThrowsExactly(MalformedHeaderException.class, request::rejectInvalidHost);
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
         }
 
         @Test

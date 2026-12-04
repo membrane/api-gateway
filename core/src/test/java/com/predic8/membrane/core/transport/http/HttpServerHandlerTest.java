@@ -340,7 +340,9 @@ class HttpServerHandlerTest {
                 "GET / HTTP/1.1\r\nHost: user@a.example\r\n\r\n",
                 "GET / HTTP/1.0\r\nHost: a.example:x\r\n\r\n"})
         void rejected(String request) throws Exception {
-            assertTrue(send(request).startsWith("HTTP/1.1 400 "));
+            final var response = send(request);
+            assertTrue(response.startsWith("HTTP/1.1 400 "), response);
+            assertTrue(response.contains("invalid-host"), response);
         }
 
         @ParameterizedTest

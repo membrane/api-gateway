@@ -238,6 +238,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             // RFC 9110 §15.6.6
             log.debug("Rejecting request with unsupported HTTP version.");
             respondAndClose(505, "HTTP Version Not Supported", "unsupported-http-version", e.getMessage());
+        } catch (InvalidHostException e) {
+            // RFC 9112 §3.2, logged by Request.rejectInvalidHost()
+            respondAndClose(400, "Bad Request", "invalid-host", e.getMessage());
         } catch (MalformedHeaderException e) {
             // Invalid message framing (e.g. conflicting Content-Length), RFC 9112 §6.3:
             // respond 400 and close the connection to avoid request smuggling.

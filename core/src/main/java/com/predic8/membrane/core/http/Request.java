@@ -47,6 +47,8 @@ import static com.predic8.membrane.core.util.StompUtil.STOMP_VERSION;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.URIValidationUtil.isDigit;
 import static com.predic8.membrane.core.util.URIValidationUtil.isValidHostFieldValue;
+import static com.predic8.membrane.core.util.text.StringUtil.truncateAfter;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class Request extends Message {
@@ -298,18 +300,25 @@ public class Request extends Message {
      * with more than one <code>Host</code> line or a value that is not <code>uri-host [ ":" port ]</code>. An empty
      * value is valid. A STOMP frame is not an HTTP request and is not checked.
      *
-     * @throws MalformedHeaderException if the request has to be rejected
+     * @throws InvalidHostException if the request has to be rejected
      */
-    public void rejectInvalidHost() throws MalformedHeaderException {
+    public void rejectInvalidHost() throws InvalidHostException {
         if (STOMP_VERSION.equals(version))
             return;
         final var count = header.getNumberOf(HOST);
-        if (count == 0 && isHTTP11())
-            throw new MalformedHeaderException("HTTP/1.1 request without Host header.");
-        if (count > 1)
-            throw new MalformedHeaderException("Request with more than one Host header.");
-        if (count == 1 && !isValidHostFieldValue(header.getHost()))
-            throw new MalformedHeaderException("Request with an invalid Host header.");
+        if (count == 0 && isHTTP11()) {
+            log.info("HTTP/1.1 request without Host header. Rejecting it.");
+            throw new InvalidHostException("HTTP/1.1 request without Host header.");
+        }
+        if (count > 1) {
+            log.info("Request with {} Host headers. Rejecting it.", count);
+            throw new InvalidHostException("Request with more than one Host header.");
+        }
+        if (count == 1 && !isValidHostFieldValue(header.getHost())) {
+            log.info("Host \"{}\" is not host[:port]. Rejecting the request.",
+                    escapeControlCharsForLog(truncateAfter(header.getHost(), 80)));
+            throw new InvalidHostException("Request with an invalid Host header.");
+        }
     }
 
     /**
