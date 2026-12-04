@@ -392,4 +392,52 @@ public class SpringConfigXSDErrorsTest {
         ), result);
     }
 
+    @Test
+    void excludeInheritedNamesKeyThatIsNotInherited() {
+        var sources = splitSources(MC_MAIN_DEMO + """
+        package com.predic8.membrane.demo;
+        import com.predic8.membrane.annot.*;
+        public abstract class Base {
+            @MCAttribute
+            public void setPort(int port) {}
+        }
+        ---
+        package com.predic8.membrane.demo;
+        import com.predic8.membrane.annot.*;
+        @MCElement(name="demo", excludeInherited = {"prot", "hots"})
+        public class DemoElement extends Base {
+        }
+        """);
+        var result = CompilerHelper.compile(sources, false);
+
+        assertCompilerResult(false, of(
+                error("excludeInherited of demo names keys it does not inherit: 'hots', 'prot'.")
+        ), result);
+    }
+
+    @Test
+    void excludeInheritedNamesKeyThatIsDeclaredByTheElement() {
+        var sources = splitSources(MC_MAIN_DEMO + """
+        package com.predic8.membrane.demo;
+        import com.predic8.membrane.annot.*;
+        public abstract class Base {
+            @MCAttribute
+            public void setPort(int port) {}
+        }
+        ---
+        package com.predic8.membrane.demo;
+        import com.predic8.membrane.annot.*;
+        @MCElement(name="demo", excludeInherited = {"port", "own"})
+        public class DemoElement extends Base {
+            @MCAttribute
+            public void setOwn(String own) {}
+        }
+        """);
+        var result = CompilerHelper.compile(sources, false);
+
+        assertCompilerResult(false, of(
+                error("excludeInherited of demo names a key it declares itself: 'own'.")
+        ), result);
+    }
+
 }

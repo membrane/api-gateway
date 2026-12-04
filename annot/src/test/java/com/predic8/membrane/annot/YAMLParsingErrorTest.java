@@ -159,6 +159,92 @@ public class YAMLParsingErrorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"port: 2000", "ssl: { protocol: TLSv1.3 }", "items: [ { item: { value: a } } ]"})
+    void excludedInheritedKeyIsInvalid(String setting) {
+        final var result = compile(splitSources(MC_MAIN_DEMO + EXCLUDED_INHERITED_SOURCES), false);
+        assertCompilerResult(true, result);
+        final var key = setting.substring(0, setting.indexOf(':'));
+
+        final var e = assertThrows(RuntimeException.class, () -> parseYAML(result, """
+                demo:
+                    %s
+                """.formatted(setting)));
+
+        final var c = getCause(e);
+        assertEquals("Invalid field '%s' in demo".formatted(key), c.getMessage());
+        assertEquals("$.demo", c.getParsingContext().getPath());
+        assertEquals(key, c.getParsingContext().getKey());
+    }
+
+    @Test
+    void inheritedKeyThatIsNotExcludedIsValid() {
+        final var result = compile(splitSources(MC_MAIN_DEMO + EXCLUDED_INHERITED_SOURCES), false);
+        assertCompilerResult(true, result);
+
+        assertDoesNotThrow(() -> parseYAML(result, """
+                demo:
+                    label: a
+                """));
+    }
+
+    @Test
+    void excludedInheritedChildCannotBeReferenced() {
+        final var result = compile(splitSources(MC_MAIN_DEMO + EXCLUDED_INHERITED_SOURCES), false);
+        assertCompilerResult(true, result);
+
+        final var e = assertThrows(RuntimeException.class, () -> parseYAML(result, """
+                components:
+                  tls:
+                    ssl:
+                      protocol: TLSv1.3
+                ---
+                demo:
+                  $ref: "#/components/tls"
+                """));
+
+        final var c = findConfigurationParsingException(e);
+        assertTrue(c.getMessage().startsWith("Referenced component '#/components/tls' (type 'ssl') is not allowed"), c.getMessage());
+    }
+
+    private static final String EXCLUDED_INHERITED_SOURCES = """
+            package com.predic8.membrane.demo;
+            import com.predic8.membrane.annot.*;
+            import java.util.List;
+            public abstract class Base {
+                @MCAttribute
+                public void setPort(int port) {}
+                @MCAttribute
+                public void setLabel(String label) {}
+                @MCChildElement(order = 1)
+                public void setSslParser(SslElement ssl) {}
+                @MCChildElement(order = 2)
+                public void setItems(List<ItemElement> items) {}
+            }
+            ---
+            package com.predic8.membrane.demo;
+            import com.predic8.membrane.annot.*;
+            @MCElement(name="ssl")
+            public class SslElement {
+                @MCAttribute
+                public void setProtocol(String protocol) {}
+            }
+            ---
+            package com.predic8.membrane.demo;
+            import com.predic8.membrane.annot.*;
+            @MCElement(name="item", component=false)
+            public class ItemElement {
+                @MCAttribute
+                public void setValue(String value) {}
+            }
+            ---
+            package com.predic8.membrane.demo;
+            import com.predic8.membrane.annot.*;
+            @MCElement(name="demo", topLevel=true, component=false, excludeInherited = {"port", "ssl", "items"})
+            public class DemoElement extends Base {
+            }
+            """;
+
     private static ConfigurationParsingException findConfigurationParsingException(Throwable t) {
         while (t != null) {
             if (t instanceof ConfigurationParsingException e)

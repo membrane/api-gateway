@@ -37,6 +37,35 @@ public final class McYamlIntrospector {
         return method.getName().startsWith("set") && method.getParameterCount() == 1;
     }
 
+    /**
+     * @return Whether the element of the class excludes the setter's key with
+     * {@link MCElement#excludeInherited()}
+     */
+    public static boolean isExcludedInherited(Class<?> clazz, Method setter) {
+        final var annotation = clazz.getAnnotation(MCElement.class);
+        if (annotation == null || annotation.excludeInherited().length == 0)
+            return false;
+        return List.of(annotation.excludeInherited()).contains(getConfigurationKey(setter));
+    }
+
+    /**
+     * @return The key of the setter in the configuration, as the annotation processor determines it: the name of an
+     * attribute, the property name of a list child element or the element name of a single child element. Null if
+     * the setter has no key of its own.
+     */
+    private static String getConfigurationKey(Method setter) {
+        final var attribute = findAnnotation(setter, MCAttribute.class);
+        if (attribute != null)
+            return attribute.attributeName().isEmpty() ? getSetterName(setter) : attribute.attributeName();
+        if (findAnnotation(setter, MCChildElement.class) == null)
+            return null;
+        final var type = setter.getParameterTypes()[0];
+        if (java.util.Collection.class.isAssignableFrom(type))
+            return getSetterName(setter);
+        final var element = type.getAnnotation(MCElement.class);
+        return element != null ? element.name() : null;
+    }
+
     public static boolean isStructured(Method method) {
         return isJsonVisibleChild(method);
     }
