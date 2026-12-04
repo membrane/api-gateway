@@ -49,6 +49,7 @@ import static com.predic8.membrane.core.interceptor.Interceptor.Flow.*;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.openapi.util.UriTemplateMatcher.matchTemplate;
+import static com.predic8.membrane.core.openapi.util.UriUtil.trimQueryString;
 import static com.predic8.membrane.core.transport.http2.Http2ServerHandler.HTTP2_SERVER;
 import static java.net.URLDecoder.decode;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -85,15 +86,17 @@ public class AdminApiInterceptor extends AbstractInterceptor {
     public Outcome handleRequest(Exchange exc) {
         try {
             String uri = exc.getRequest().getUri();
-            if (uri.matches(".*/health.*")) {
+            // Only the last segment of the path selects an endpoint, so that ids like health-check reach /api/{id}
+            final var path = trimQueryString(uri);
+            if (path.matches(".*/health/?")) {
                 return handleHealth(exc);
-            } else if (uri.matches(".*/apis.*")) {
+            } else if (path.matches(".*/apis/?")) {
                 return handleApis(exc);
-            } else if (uri.matches(".*/calls.*")) {
+            } else if (path.matches(".*/calls/?")) {
                 return handleCalls(exc);
-            } else if (uri.matches(".*/ws.*")) {
+            } else if (path.matches(".*/ws/?")) {
                 return new AdminApiObserver().handle(exc, connections);
-            } else if (uri.matches(".*/api/.*")) {
+            } else if (path.matches(".*/api/[^/]+/?")) {
                 Map<String, String> params = matchTemplate(".*/api/{name}/?", uri);
                 return handleApiDetails(exc, params.get("name"));
             } else if (uri.matches(".*/exchange/\\d*")) {
