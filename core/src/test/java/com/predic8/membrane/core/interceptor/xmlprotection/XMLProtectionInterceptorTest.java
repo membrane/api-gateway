@@ -465,6 +465,17 @@ class XMLProtectionInterceptorTest {
         assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
     }
 
+    /**
+     * SOAP 1.2 with an unquoted action: the parameters don't parse, but the type is XML.
+     */
+    @Test
+    void xmlPartWithBrokenParametersIsInspected() throws Exception {
+        Exchange exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", DTD_DOCUMENT));
+
+        assertEquals(CONTINUE, interceptor().handleRequest(exc));
+        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+    }
+
     @Test
     @DisplayName("A part without a Content-Type defaults to text/plain per RFC 2045 and is therefore not XML")
     void partWithoutContentTypeIsNotXml() throws Exception {

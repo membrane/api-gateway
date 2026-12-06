@@ -79,26 +79,46 @@ public class MimeType {
     public static final ContentType APPLICATION_JSON_CONTENT_TYPE = new ContentType(APPLICATION, "json", null);
 
     /**
-     * Uses the parser of {@link #isJson(String)}, {@link #isXML(String)} and the other checks of this
-     * class, {@link jakarta.activation.MimeType}, not {@link ContentType} of Jakarta Mail.
-     *
-     * @return whether the media type parses
+     * Whether the checks of this class can tell the type: the media type parses, or at least its type
+     * and subtype do (see {@link #parse(String)}).
      */
     public static boolean isParsable(String mediaType) {
+        return parse(mediaType) != null;
+    }
+
+    /**
+     * Parses a media type for the checks of this class with {@link jakarta.activation.MimeType}, not
+     * {@link ContentType} of Jakarta Mail. If the parameters do not parse, the type and subtype before
+     * the first ';' decide alone: Spring, Tomcat and SOAP stacks accept such values, e.g.
+     * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not for multipart,
+     * whose body cannot be split without its parameters.
+     *
+     * @return the media type, or null if not even the type and subtype parse
+     */
+    private static jakarta.activation.MimeType parse(String mediaType) {
+        if (mediaType == null)
+            return null;
         try {
-            new jakarta.activation.MimeType(mediaType);
-            return true;
+            return new jakarta.activation.MimeType(mediaType);
         } catch (MimeTypeParseException e) {
-            return false;
+            return typeAndSubtype(mediaType);
+        }
+    }
+
+    private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
+        int semicolon = mediaType.indexOf(';');
+        if (semicolon < 0)
+            return null;
+        try {
+            var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
+            return "multipart".equalsIgnoreCase(type.getPrimaryType()) ? null : type;
+        } catch (MimeTypeParseException e) {
+            return null;
         }
     }
 
     public static boolean isXML(String mediaType) {
-        try {
-            return isXML(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isXML(parse(mediaType));
     }
 
     public static boolean isXML(jakarta.activation.MimeType mediaType) {
@@ -118,11 +138,7 @@ public class MimeType {
     }
 
     public static boolean isText(String mediaType) {
-        try {
-            return isText(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isText(parse(mediaType));
     }
 
     public static boolean isText(jakarta.activation.MimeType mediaType) {
@@ -137,11 +153,7 @@ public class MimeType {
     }
 
     public static boolean isJson(String mediaType) {
-        try {
-            return isJson(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isJson(parse(mediaType));
     }
 
     public static boolean isJson(jakarta.activation.MimeType type) {
@@ -151,11 +163,7 @@ public class MimeType {
     }
 
     public static boolean isImage(String mediaType) {
-        try {
-            return isImage(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isImage(parse(mediaType));
     }
 
     public static boolean isImage(jakarta.activation.MimeType mediaType) {
@@ -169,11 +177,7 @@ public class MimeType {
     }
 
     public static boolean isHtml(String mediaType) {
-        try {
-            return isHtml(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isHtml(parse(mediaType));
     }
 
     public static boolean isHtml(jakarta.activation.MimeType mediaType) {
@@ -187,11 +191,7 @@ public class MimeType {
     }
 
     public static boolean isBinary(String mediaType) {
-        try {
-            return isBinary(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isBinary(parse(mediaType));
     }
 
     public static boolean isBinary(jakarta.activation.MimeType mediaType) {

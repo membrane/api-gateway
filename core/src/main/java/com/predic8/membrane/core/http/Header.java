@@ -715,8 +715,10 @@ public class Header {
 
     /**
      * Whether recipients may disagree on the Content-Type: there are several Content-Type lines
-     * (a sender must not generate them, RFC 9110, section 5.3), or the only line does not parse, so
-     * each recipient's parser decides what it means, e.g. <code>image/png,application/json</code>.
+     * (a sender must not generate them, RFC 9110, section 5.3), or not even the type and subtype of the
+     * only line parse, so each recipient's parser decides what it means, e.g.
+     * <code>image/png,application/json</code>. Parameters that do not parse don't count, see
+     * {@link MimeType#isParsable(String)}.
      */
     public boolean isContentTypeAmbiguous() {
         return switch (getNumberOf(CONTENT_TYPE)) {

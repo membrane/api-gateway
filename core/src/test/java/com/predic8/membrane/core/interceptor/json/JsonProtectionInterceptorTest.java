@@ -427,6 +427,18 @@ public class JsonProtectionInterceptorTest {
         assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
     }
 
+    /**
+     * The parameters don't parse, but the type is clear: not JSON, so SKIP applies.
+     */
+    @Test
+    void partOfOtherTypeWithBrokenParametersIsSkippedWhenConfigured() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        var exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", "<Envelope/>"));
+
+        assertEquals(CONTINUE, jpiDev.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
     @Test
     void nestedMultipartIsRejected() throws Exception {
         var exc = multipartExchange(part("nested", "multipart/mixed; boundary=inner", "..."));

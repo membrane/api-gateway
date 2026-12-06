@@ -130,4 +130,31 @@ public class MimeTypeTest {
     void noMediaRange(String mediaType) {
         assertFalse(isMediaRange(mediaType));
     }
+
+    /**
+     * Parameters that do not parse don't hide the type: the type and subtype before the first ';' decide.
+     */
+    @Test
+    void typeWithBrokenParametersIsRecognized() {
+        assertTrue(MimeType.isXML("application/soap+xml; action=http://x/y"));
+        assertTrue(MimeType.isJson("application/json;;charset=utf-8"));
+        assertTrue(MimeType.isXML("application/xml; utf-8"));
+        assertTrue(MimeType.isImage("image/png; x=a/b"));
+        assertTrue(MimeType.isParsable("application/soap+xml; action=http://x/y"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "json", "application/;charset=utf-8"})
+    void typeThatDoesNotParseIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isJson(mediaType));
+    }
+
+    /**
+     * Without its parameters a multipart body cannot be split, so the type alone does not count.
+     */
+    @Test
+    void multipartWithBrokenParametersIsNotParsable() {
+        assertFalse(MimeType.isParsable("multipart/form-data;;boundary=abc"));
+    }
 }

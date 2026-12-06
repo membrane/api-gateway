@@ -378,8 +378,19 @@ class HeaderTest {
             assertFalse(new Header().isContentTypeAmbiguous());
         }
 
+        /**
+         * Spring, Tomcat and SOAP stacks accept these, and so does Membrane: the type and subtype decide.
+         */
         @ParameterizedTest
-        @ValueSource(strings = {"image/png,application/json", "json", "application/", "application/json; charset"})
+        @ValueSource(strings = {"application/soap+xml; action=http://x/y", "application/json;;charset=utf-8", "application/xml; utf-8", "application/json; charset"})
+        void typeWithBrokenParametersIsNotAmbiguous(String contentType) {
+            var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertFalse(h.isContentTypeAmbiguous());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"image/png,application/json", "json", "application/", "multipart/form-data;;boundary=abc"})
         void unparsableTypeIsAmbiguous(String contentType) {
             var h = new Header();
             h.add(CONTENT_TYPE, contentType);
