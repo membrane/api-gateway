@@ -537,13 +537,7 @@ public abstract class Message {
 	public boolean isKeepAlive() {
 		if (isHTTP10())
 			return false;
-		if (header.getConnection() == null)
-			return true;
-		if (header.isConnectionClose())
-			return false;
-		if (header.isProxyConnectionClose())
-			return false;
-		return true;
+		return !header.isConnectionClose() && !header.isProxyConnectionClose();
 	}
 
 	public String getErrorMessage() {

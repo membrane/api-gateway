@@ -364,9 +364,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
 
         log.debug("Requested URI: {}", srcReq.getUri());
 
-        if (srcReq.getHeader().getProxyConnection() != null) {
-            srcReq.getHeader().add(CONNECTION,
-                    srcReq.getHeader().getProxyConnection());
+        final var proxyConnection = srcReq.getHeader().getSingleValues(PROXY_CONNECTION).toList();
+        if (!proxyConnection.isEmpty()) {
+            srcReq.getHeader().add(CONNECTION, String.join(", ", proxyConnection));
             srcReq.getHeader().removeFields(PROXY_CONNECTION);
         }
         srcReq.removeFieldsNamedInConnection();

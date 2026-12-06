@@ -600,10 +600,6 @@ public class Header {
         setValue(WWW_AUTHENTICATE, "Basic realm=\""+realm +"\"");
     }
 
-    public String getProxyConnection() {
-        return getFirstValue(PROXY_CONNECTION);
-    }
-
     /**
      * Whether any <code>Proxy-Connection</code> field line lists the option <code>close</code>.
      */

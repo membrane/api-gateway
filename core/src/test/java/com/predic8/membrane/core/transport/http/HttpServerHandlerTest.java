@@ -39,6 +39,7 @@ import java.time.*;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.http.Header.CONNECTION;
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
@@ -410,6 +411,24 @@ class HttpServerHandlerTest {
             assertTrue(forwarded.clientConnectionClosed());
         }
 
+        /**
+         * <code>Proxy-Connection</code> is read like <code>Connection</code>, with the options of every field line.
+         */
+        @Test
+        void proxyConnectionOptionsOfEveryLineApply() throws Exception {
+            final var forwarded = forward("""
+                    GET / HTTP/1.1\r
+                    Host: localhost\r
+                    Proxy-Connection: keep-alive\r
+                    Proxy-Connection: close, X-Hop\r
+                    X-Hop: 1\r
+                    \r
+                    """, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            assertNull(forwarded.request().getHeader().getFirstValue("X-Hop"));
+            assertTrue(forwarded.clientConnectionClosed());
+        }
+
         @Test
         void backendOptionsAreNotForwarded() throws Exception {
             final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
@@ -613,10 +632,13 @@ class HttpServerHandlerTest {
             }
         }
 
+        /**
+         * Also when the response has no <code>Connection</code>, or one that would keep the connection.
+         */
         @ParameterizedTest
-        @ValueSource(strings = {"hello", ""})
-        void backendProxyConnectionCloseClosesTheBackendConnection(final String body) throws Exception {
-            try (final var backend = new RecordingBackend(response("Connection: keep-alive\r\nProxy-Connection: close\r\n", body))) {
+        @MethodSource("proxyConnectionCloseResponses")
+        void backendProxyConnectionCloseClosesTheBackendConnection(final String fields, final String body) throws Exception {
+            try (final var backend = new RecordingBackend(response(fields, body))) {
                 final var port = startGatewayTo(backend);
 
                 // One client connection, so the second request reaches the gateway after the first exchange is done
@@ -629,6 +651,11 @@ class HttpServerHandlerTest {
 
                 assertEquals(List.of(1, 2), backend.getConnectionNumbers());
             }
+        }
+
+        static Stream<Arguments> proxyConnectionCloseResponses() {
+            return Stream.of("Proxy-Connection: close\r\n", "Connection: keep-alive\r\nProxy-Connection: close\r\n")
+                    .flatMap(fields -> Stream.of(Arguments.of(fields, "hello"), Arguments.of(fields, "")));
         }
 
         /**
