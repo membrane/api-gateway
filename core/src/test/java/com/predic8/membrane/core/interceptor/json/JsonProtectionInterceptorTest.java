@@ -22,15 +22,19 @@ import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static com.google.common.base.Strings.repeat;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.ATTENTION;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.SEE;
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.json.JsonLimits.UNLIMITED;
 import static com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes.SKIP;
 import static com.predic8.membrane.core.util.ProblemDetailsTestUtil.parse;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class JsonProtectionInterceptorTest {
@@ -379,6 +383,50 @@ public class JsonProtectionInterceptorTest {
         assertNull(exc.getResponse());
     }
 
+    /**
+     * The backend may read the body by the second Content-Type line, so SKIP must not trust the first.
+     */
+    @Test
+    void bodyWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        var exc = Request.post("/").contentType("image/png").body(deeplyNested()).buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+    }
+
+    /**
+     * Rejected before the SKIP rule applies: the plugin parses the Content-Type to tell whether the
+     * body is multipart.
+     */
+    @Test
+    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        var exc = Request.post("/").contentType("image/png,application/json").body("{}").buildExchange();
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void partWithUnparsableContentTypeIsInspectedWhenSkipping() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        var exc = multipartExchange(part("data", "image/png,application/json", deeplyNested()));
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+    }
+
+    @Test
+    void partWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        var exc = multipartExchange(partWithContentTypes("data", List.of("image/png", APPLICATION_JSON), deeplyNested()));
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+    }
+
     @Test
     void nestedMultipartIsRejected() throws Exception {
         var exc = multipartExchange(part("nested", "multipart/mixed; boundary=inner", "..."));
@@ -395,6 +443,15 @@ public class JsonProtectionInterceptorTest {
     private static String part(String name, String contentType, String body) {
         return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
                + (contentType == null ? "" : "Content-Type: " + contentType + "\r\n")
+               + "\r\n" + body;
+    }
+
+    /**
+     * A part with a Content-Type line for each of {@code contentTypes}.
+     */
+    private static String partWithContentTypes(String name, List<String> contentTypes, String body) {
+        return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
+               + contentTypes.stream().map(type -> "Content-Type: " + type + "\r\n").collect(joining())
                + "\r\n" + body;
     }
 

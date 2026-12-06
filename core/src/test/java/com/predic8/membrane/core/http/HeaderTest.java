@@ -364,6 +364,38 @@ class HeaderTest {
     }
 
     @Nested
+    class IsContentTypeAmbiguous {
+        @ParameterizedTest
+        @ValueSource(strings = {"application/json", "text/xml; charset=utf-8", "multipart/form-data; boundary=abc"})
+        void singleParsableTypeIsNotAmbiguous(String contentType) {
+            var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertFalse(h.isContentTypeAmbiguous());
+        }
+
+        @Test
+        void missingContentTypeIsNotAmbiguous() {
+            assertFalse(new Header().isContentTypeAmbiguous());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"image/png,application/json", "json", "application/", "application/json; charset"})
+        void unparsableTypeIsAmbiguous(String contentType) {
+            var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertTrue(h.isContentTypeAmbiguous());
+        }
+
+        @Test
+        void severalLinesAreAmbiguous() {
+            var h = new Header();
+            h.add(CONTENT_TYPE, "application/json");
+            h.add(CONTENT_TYPE, "application/json");
+            assertTrue(h.isContentTypeAmbiguous());
+        }
+    }
+
+    @Nested
     class IsChunked {
         @Test
         void plainChunked() {

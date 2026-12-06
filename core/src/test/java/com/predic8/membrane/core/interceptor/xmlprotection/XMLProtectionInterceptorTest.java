@@ -24,9 +24,11 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.zip.GZIPOutputStream;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_XML;
 import static com.predic8.membrane.core.http.Request.post;
@@ -36,6 +38,7 @@ import static com.predic8.membrane.core.interceptor.protection.AbstractBodyProte
 import static com.predic8.membrane.core.interceptor.xmlprotection.XMLProtectionInterceptor.X_PROTECTION;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -414,6 +417,54 @@ class XMLProtectionInterceptorTest {
         assertNull(exc.getResponse());
     }
 
+    /**
+     * The backend may read the body by the second Content-Type line, so SKIP must not trust the first.
+     */
+    @Test
+    void bodyWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
+        Exchange exc = post("/").contentType("image/png").body(DTD_DOCUMENT).buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_XML);
+
+        assertEquals(CONTINUE, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+    }
+
+    /**
+     * Rejected before the SKIP rule applies: the plugin parses the Content-Type to tell whether the
+     * body is multipart.
+     */
+    @Test
+    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping() throws Exception {
+        Exchange exc = post("/").contentType("image/png,application/xml").body("<foo/>").buildExchange();
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void bodyWithUnparsableContentTypeIsRejectedAsClientError() throws Exception {
+        Exchange exc = post("/").contentType("application/xml; charset").body("<foo/>").buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void partWithUnparsableContentTypeIsInspectedWhenSkipping() throws Exception {
+        Exchange exc = multipartExchange(part("data", "image/png,application/xml", DTD_DOCUMENT));
+
+        assertEquals(CONTINUE, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+    }
+
+    @Test
+    void partWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
+        Exchange exc = multipartExchange(partWithContentTypes("data", List.of("image/png", APPLICATION_XML), DTD_DOCUMENT));
+
+        assertEquals(CONTINUE, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+    }
+
     @Test
     @DisplayName("A part without a Content-Type defaults to text/plain per RFC 2045 and is therefore not XML")
     void partWithoutContentTypeIsNotXml() throws Exception {
@@ -577,6 +628,15 @@ class XMLProtectionInterceptorTest {
     private static String part(String name, String contentType, String body) {
         return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
                + (contentType == null ? "" : "Content-Type: " + contentType + "\r\n")
+               + "\r\n" + body;
+    }
+
+    /**
+     * A part with a Content-Type line for each of {@code contentTypes}.
+     */
+    private static String partWithContentTypes(String name, List<String> contentTypes, String body) {
+        return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
+               + contentTypes.stream().map(type -> "Content-Type: " + type + "\r\n").collect(joining())
                + "\r\n" + body;
     }
 

@@ -32,7 +32,6 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
-import static com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes.SKIP;
 
 /**
  * Applies a document-level check to every document a message carries: the whole body, or - when the
@@ -100,8 +99,11 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
 
     private Outcome inspectBody(Exchange exc, Message message) {
         Origin origin = Origin.body(message.getHeader());
-        if (!holdsInspectableContent(origin))
-            return skipOrReject(exc, origin);
+        Treatment treatment = treatmentOf(origin);
+        if (treatment == Treatment.SKIP)
+            return CONTINUE;
+        if (treatment == Treatment.REJECT)
+            return rejectOtherContentType(exc, origin);
 
         Inspection inspection = inspectDocument(exc, message::getBodyAsStreamDecoded, origin);
         if (inspection.rewritten() != null)
@@ -137,12 +139,6 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
         return CONTINUE;
     }
 
-    private Outcome skipOrReject(Exchange exc, Origin origin) {
-        if (otherContentTypes == SKIP)
-            return CONTINUE;
-        return rejectOtherContentType(exc, origin);
-    }
-
     /**
      * Runs the check over the inspectable parts, remembering the first part that was not accepted and
      * every part the check rewrote.
@@ -167,14 +163,15 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
 
             index++;
             Origin origin = Origin.part(partHeader, index);
-            if (holdsInspectableContent(origin))
-                return PartAction.INSPECT;
-            if (otherContentTypes == SKIP)
-                return PartAction.SKIP;
-
-            // Rejecting needs the header only, so the offending body is never buffered.
-            outcome = rejectOtherContentType(exc, origin);
-            return PartAction.STOP;
+            return switch (treatmentOf(origin)) {
+                case INSPECT -> PartAction.INSPECT;
+                case SKIP -> PartAction.SKIP;
+                case REJECT -> {
+                    // Rejecting needs the header only, so the offending body is never buffered.
+                    outcome = rejectOtherContentType(exc, origin);
+                    yield PartAction.STOP;
+                }
+            };
         }
 
         @Override
@@ -184,6 +181,24 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
             if (inspection.rewritten() != null)
                 rewrites.put(index, inspection.rewritten());
         }
+    }
+
+    /**
+     * What to do with one document: the whole body, or one part of a multipart body.
+     */
+    private enum Treatment {INSPECT, SKIP, REJECT}
+
+    /**
+     * Content of the plugin's own type is inspected. Other content is skipped or rejected as
+     * {@code otherContentTypes} says, except that {@code SKIP} does not apply to an ambiguous
+     * Content-Type: the backend may read such content as a type this plugin inspects.
+     */
+    private Treatment treatmentOf(Origin origin) {
+        if (holdsInspectableContent(origin))
+            return Treatment.INSPECT;
+        if (otherContentTypes == OtherContentTypes.REJECT)
+            return Treatment.REJECT;
+        return origin.header().isContentTypeAmbiguous() ? Treatment.INSPECT : Treatment.SKIP;
     }
 
     /**
@@ -240,6 +255,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
      * @description What to do with content this plugin does not inspect. This applies both to the
      * body of a request of another type and to the individual parts of a multipart body, so
      * <code>skip</code> allows e.g. an image to be uploaded alongside the document that is checked.
+     * With <code>skip</code>, content with several Content-Type lines or one that does not parse is
+     * inspected anyway.
      * <p>Values: REJECT, SKIP</p>
      * @default REJECT
      * @example SKIP

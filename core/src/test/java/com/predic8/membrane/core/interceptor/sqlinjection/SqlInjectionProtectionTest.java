@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
@@ -38,6 +39,8 @@ class SqlInjectionProtectionTest {
     }
 
     private static final SqlInjectionProtection PROTECTION = protection(false);
+
+    private static final String ESCAPED_JSON_PAYLOAD = "{\"q\":\"\\u0069nformation_schema\\u002etables\"}";
 
     @Test
     void detectsInQueryParameter() throws Exception {
@@ -76,6 +79,36 @@ class SqlInjectionProtectionTest {
                 .body("give me everything from information_schema.tables").build());
         assertTrue(hit.isPresent());
         assertEquals("body", hit.get().location());
+    }
+
+    /**
+     * A backend may read the body by any of several Content-Type lines, so it is scanned as JSON and
+     * as a form. The escapes hide the payload from a scan of the raw text.
+     */
+    @Test
+    void detectsInJsonBodyWithSeveralContentTypes() throws Exception {
+        Request req = post("/api").contentType("image/png").body(ESCAPED_JSON_PAYLOAD).build();
+        req.getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
+
+        Optional<Detection> hit = PROTECTION.scan(req);
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    @Test
+    void detectsInFormBodyWithSeveralContentTypes() throws Exception {
+        Request req = post("/login").contentType(APPLICATION_JSON).body("user=admin&pw=%73leep%285%29").build();
+        req.getHeader().add(CONTENT_TYPE, APPLICATION_X_WWW_FORM_URLENCODED);
+
+        assertTrue(PROTECTION.scan(req).isPresent());
+    }
+
+    @Test
+    void detectsInJsonBodyWithUnparsableContentType() throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType("image/png,application/json")
+                .body(ESCAPED_JSON_PAYLOAD).build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
     }
 
     @Test

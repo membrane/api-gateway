@@ -713,6 +713,19 @@ public class Header {
                 .reduce(0, Integer::sum);
     }
 
+    /**
+     * Whether recipients may disagree on the Content-Type: there are several Content-Type lines
+     * (a sender must not generate them, RFC 9110, section 5.3), or the only line does not parse, so
+     * each recipient's parser decides what it means, e.g. <code>image/png,application/json</code>.
+     */
+    public boolean isContentTypeAmbiguous() {
+        return switch (getNumberOf(CONTENT_TYPE)) {
+            case 0 -> false;
+            case 1 -> !MimeType.isParsable(getContentType());
+            default -> true;
+        };
+    }
+
     public int getNumberOf(String headerName) {
         return (int) filterByHeaderName(headerName).count();
     }

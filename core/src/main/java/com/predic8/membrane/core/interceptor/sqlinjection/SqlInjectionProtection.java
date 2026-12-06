@@ -75,7 +75,11 @@ public class SqlInjectionProtection {
 
         if (!message.isBodyEmpty()) {
             String contentType = message.getHeader().getContentType();
-            if (message.isJSON()) {
+            // First: isJSON() and the checks below read only the first Content-Type line.
+            if (message.getHeader().isContentTypeAmbiguous()) {
+                hit = inspectAsAnyType(message.getBodyAsStringDecoded());
+                if (hit.isPresent()) return hit;
+            } else if (message.isJSON()) {
                 hit = inspectJsonOrText(message.getBodyAsStringDecoded());
                 if (hit.isPresent()) return hit;
             } else if (isWWWFormUrlEncoded(contentType)) {
@@ -106,6 +110,14 @@ public class SqlInjectionProtection {
                 .filter(Optional::isPresent)
                 .map(Optional::get)
                 .findFirst();
+    }
+
+    /**
+     * Inspects a body with an ambiguous Content-Type as each type a backend might read it as: as JSON
+     * (or raw text, if it does not parse) and as form data.
+     */
+    private Optional<Detection> inspectAsAnyType(String body) {
+        return inspectJsonOrText(body).or(() -> inspectParams("form", body));
     }
 
     /**

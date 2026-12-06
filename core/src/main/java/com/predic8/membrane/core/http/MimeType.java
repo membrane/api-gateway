@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.http;
 
+import jakarta.activation.MimeTypeParseException;
 import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.ParseException;
 import org.springframework.http.MediaType;
@@ -76,6 +77,21 @@ public class MimeType {
     public static final String TEXT_X_JSON = "text/x-json";
 
     public static final ContentType APPLICATION_JSON_CONTENT_TYPE = new ContentType(APPLICATION, "json", null);
+
+    /**
+     * Uses the parser of {@link #isJson(String)}, {@link #isXML(String)} and the other checks of this
+     * class, {@link jakarta.activation.MimeType}, not {@link ContentType} of Jakarta Mail.
+     *
+     * @return whether the media type parses
+     */
+    public static boolean isParsable(String mediaType) {
+        try {
+            new jakarta.activation.MimeType(mediaType);
+            return true;
+        } catch (MimeTypeParseException e) {
+            return false;
+        }
+    }
 
     public static boolean isXML(String mediaType) {
         try {
