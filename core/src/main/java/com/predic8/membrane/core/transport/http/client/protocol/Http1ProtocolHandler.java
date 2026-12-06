@@ -72,9 +72,9 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         // TODO only for HTTP1 ?
         ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
 
+        replaceConnectionOptions(exchange.getRequest());
         trace(exchange.getRequest());
 
-        replaceConnectionOptions(exchange.getRequest());
         exchange.getRequest().write(ct.con().out, retainBodyForRetry());
 
         // TODO only for HTTP1 ?
