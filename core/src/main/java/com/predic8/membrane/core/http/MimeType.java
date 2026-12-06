@@ -22,6 +22,7 @@ import org.springframework.http.MediaType;
 import java.util.List;
 
 import static java.util.Comparator.comparingDouble;
+import static java.util.Locale.ROOT;
 import static org.apache.commons.lang3.StringUtils.containsIgnoreCase;
 import static org.springframework.http.MediaType.parseMediaTypes;
 
@@ -165,6 +166,20 @@ public class MimeType {
 
     public static boolean isJson(String mediaType) {
         return isJson(parse(mediaType));
+    }
+
+    /**
+     * Whether the media type is one JSON document: <code>application/json</code>, or a type with the
+     * <code>+json</code> structured syntax suffix (RFC 6839, section 3.1) such as
+     * <code>application/problem+json</code>. Unlike {@link #isJson(String)}, not JSON sequences such as
+     * <code>application/json-seq</code> or <code>application/x-ndjson</code>.
+     */
+    public static boolean isJsonDocument(String mediaType) {
+        var type = parse(mediaType);
+        if (type == null)
+            return false;
+        var subtype = type.getSubType().toLowerCase(ROOT);
+        return subtype.equals("json") || subtype.endsWith("+json");
     }
 
     public static boolean isJson(jakarta.activation.MimeType type) {

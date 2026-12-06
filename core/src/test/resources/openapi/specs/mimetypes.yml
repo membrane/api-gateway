@@ -68,6 +68,30 @@ paths:
           content:
             application/json: {}
             application/xml: {}
+  /plus-json:
+    post:
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+  /ndjson:
+    post:
+      requestBody:
+        content:
+          application/x-ndjson:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
 
 components:
   schemas:

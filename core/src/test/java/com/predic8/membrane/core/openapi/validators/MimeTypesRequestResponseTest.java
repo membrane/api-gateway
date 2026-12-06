@@ -68,4 +68,32 @@ protected String getOpenAPIFileName() {
         assertEquals(0, validator.validateResponse(Request.post().path("/no-schema"),
                 Response.statusCode(200).mediaType(APPLICATION_JSON).body("{\"name\":\"Mango\"}")).size());
     }
+
+    // +json media types (RFC 6839) carry one JSON document, like application/json
+    @Test
+    void plusJsonRequestBodyIsValidated() throws ParseException {
+        assertEquals(1, validator.validate(
+                Request.post().path("/plus-json").mediaType("application/merge-patch+json").body("{\"name\":7}")).size());
+    }
+
+    @Test
+    void validPlusJsonRequestBodyIsAccepted() throws ParseException {
+        assertEquals(0, validator.validate(
+                Request.post().path("/plus-json").mediaType("application/merge-patch+json").body("{\"name\":\"Mango\"}")).size());
+    }
+
+    @Test
+    void plusJsonResponseBodyIsValidated() throws ParseException {
+        assertEquals(1, validator.validateResponse(Request.post().path("/plus-json"),
+                Response.statusCode(200).mediaType("application/problem+json").body("{\"name\":7}")).size());
+    }
+
+    /**
+     * A JSON sequence is not one document: without an itemSchema it is not validated, as before.
+     */
+    @Test
+    void jsonSequenceWithoutItemSchemaIsNotValidatedAsOneDocument() throws ParseException {
+        assertEquals(0, validator.validate(
+                Request.post().path("/ndjson").mediaType("application/x-ndjson").body("{\"name\":\"a\"}\n{\"name\":\"b\"}\n")).size());
+    }
 }

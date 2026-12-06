@@ -157,4 +157,16 @@ public class MimeTypeTest {
     void multipartWithBrokenParametersIsNotParsable() {
         assertFalse(MimeType.isParsable("multipart/form-data;;boundary=abc"));
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json", "application/json; charset=utf-8", "application/problem+json", "application/vnd.api+json", "APPLICATION/MERGE-PATCH+JSON"})
+    void jsonDocument(String mediaType) {
+        assertTrue(MimeType.isJsonDocument(mediaType));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json-seq", "application/x-ndjson", "application/jsonl", "application/xml", "text/plain", "json"})
+    void notAJsonDocument(String mediaType) {
+        assertFalse(MimeType.isJsonDocument(mediaType));
+    }
 }
