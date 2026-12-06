@@ -25,8 +25,10 @@ import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.Header.TRANSFER_ENCODING;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static com.predic8.membrane.core.http.MimeType.TEXT_PLAIN;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -79,6 +81,45 @@ class SqlInjectionProtectionInterceptorTest {
         final var exc = new Exchange(null);
         exc.setRequest(request);
         assertThrows(ReadingBodyException.class, () -> interceptor.handleRequest(exc));
+    }
+
+    @Test
+    void bodyWithSeveralContentTypesIsRejected() throws Exception {
+        Exchange exc = post("/api").contentType(APPLICATION_JSON).body("{\"name\":\"Alice\"}").buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void bodyWithUnparsableContentTypeIsRejected() throws Exception {
+        Exchange exc = post("/api").contentType("image/png,application/json").body("{\"name\":\"Alice\"}").buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void responseWithSeveralContentTypesIsRejectedWith502() throws Exception {
+        Exchange exc = get("/users").buildExchange();
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("{\"users\":[]}").build());
+        exc.getResponse().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertEquals(502, exc.getResponse().getStatusCode());
+    }
+
+    /**
+     * Without a body, the Content-Type does not matter.
+     */
+    @Test
+    void emptyBodyWithSeveralContentTypesContinues() throws Exception {
+        Exchange exc = get("/search?q=garden").buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
+        exc.getRequest().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
     }
 
     @Test

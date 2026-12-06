@@ -407,6 +407,25 @@ class HeaderTest {
     }
 
     @Nested
+    class HasSeveralContentTypes {
+        @Test
+        void noneOrOneLineIsNotSeveral() {
+            var h = new Header();
+            assertFalse(h.hasSeveralContentTypes());
+            h.add(CONTENT_TYPE, "image/png,application/json");
+            assertFalse(h.hasSeveralContentTypes());
+        }
+
+        @Test
+        void identicalLinesAreSeveral() {
+            var h = new Header();
+            h.add(CONTENT_TYPE, "application/json");
+            h.add(CONTENT_TYPE, "application/json");
+            assertTrue(h.hasSeveralContentTypes());
+        }
+    }
+
+    @Nested
     class IsChunked {
         @Test
         void plainChunked() {

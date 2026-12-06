@@ -17,10 +17,12 @@ package com.predic8.membrane.core.interceptor.xmlprotection;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.DecodingException;
 import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes;
 import com.predic8.membrane.core.router.DefaultRouter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
@@ -433,15 +435,18 @@ class XMLProtectionInterceptorTest {
     }
 
     /**
-     * The backend may read the body by the second Content-Type line, so SKIP must not trust the first.
+     * Recipients may disagree on which Content-Type line counts, so neither is trusted, whatever
+     * otherContentTypes says. Identical lines are no exception.
      */
-    @Test
-    void bodyWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
-        Exchange exc = post("/").contentType("image/png").body(DTD_DOCUMENT).buildExchange();
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void bodyWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        Exchange exc = post("/").contentType(APPLICATION_XML).body("<foo/>").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_XML);
 
-        assertEquals(CONTINUE, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
-        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Several Content-Type header fields"), bodyOf(exc));
     }
 
     /**
@@ -472,12 +477,14 @@ class XMLProtectionInterceptorTest {
         assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
     }
 
-    @Test
-    void partWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
-        Exchange exc = multipartExchange(partWithContentTypes("data", List.of("image/png", APPLICATION_XML), DTD_DOCUMENT));
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void partWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        Exchange exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_XML, APPLICATION_XML), "<foo/>"));
 
-        assertEquals(CONTINUE, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
-        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Several Content-Type header fields"), bodyOf(exc));
     }
 
     /**

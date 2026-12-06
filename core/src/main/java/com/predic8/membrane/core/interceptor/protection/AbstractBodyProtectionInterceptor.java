@@ -79,6 +79,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
         }
     }
 
+    private static final String SEVERAL_CONTENT_TYPES = "Several Content-Type header fields";
+
     private OtherContentTypes otherContentTypes = OtherContentTypes.REJECT;
 
     /**
@@ -89,6 +91,10 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
     protected final Outcome protect(Exchange exc, Message message) throws ParseException {
         if (message.isBodyEmpty())
             return CONTINUE;
+
+        // Rejected whatever otherContentTypes says: no Content-Type line can be trusted over another.
+        if (message.getHeader().hasSeveralContentTypes())
+            return rejectUnprocessableBody(exc, Origin.body(message.getHeader()), SEVERAL_CONTENT_TYPES);
 
         // A plain body is inspected straight off the body stream, without buffering it into a byte[].
         if (!MultipartUtil.isMultipart(message))
@@ -163,6 +169,10 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
 
             index++;
             Origin origin = Origin.part(partHeader, index);
+            if (partHeader.hasSeveralContentTypes()) {
+                outcome = rejectUnprocessableBody(exc, origin, SEVERAL_CONTENT_TYPES);
+                return PartAction.STOP;
+            }
             return switch (treatmentOf(origin)) {
                 case INSPECT -> PartAction.INSPECT;
                 case SKIP -> PartAction.SKIP;
@@ -190,8 +200,9 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
 
     /**
      * Content of the plugin's own type is inspected. Other content is skipped or rejected as
-     * {@code otherContentTypes} says, except that {@code SKIP} does not apply to an ambiguous
-     * Content-Type: the backend may read such content as a type this plugin inspects.
+     * {@code otherContentTypes} says, except that {@code SKIP} does not apply to a Content-Type whose
+     * type and subtype do not parse: the backend may read such content as a type this plugin
+     * inspects. Several Content-Type lines never get here, see {@link Header#hasSeveralContentTypes()}.
      */
     private Treatment treatmentOf(Origin origin) {
         if (holdsInspectableContent(origin))
@@ -236,7 +247,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
     protected abstract Outcome rejectOtherContentType(Exchange exc, Origin origin);
 
     /**
-     * Responds to a multipart body that could not be traversed or reassembled: a part above
+     * Responds to content that could not be inspected: content with several Content-Type lines, or a
+     * multipart body that could not be traversed or reassembled: a part above
      * {@link #maxDocumentSize()}, a nested multipart, an unsupported Content-Transfer-Encoding, or a
      * rewritten part that cannot be put back safely.
      */
@@ -255,8 +267,9 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
      * @description What to do with content this plugin does not inspect. This applies both to the
      * body of a request of another type and to the individual parts of a multipart body, so
      * <code>skip</code> allows e.g. an image to be uploaded alongside the document that is checked.
-     * With <code>skip</code>, content with several Content-Type lines or one that does not parse is
-     * inspected anyway.
+     * With <code>skip</code>, a multipart part whose Content-Type does not parse is inspected anyway.
+     * Content with several Content-Type lines is always rejected with 400, and so is a whole body
+     * whose Content-Type does not parse.
      * <p>Values: REJECT, SKIP</p>
      * @default REJECT
      * @example SKIP

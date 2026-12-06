@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.security;
+import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_RESPONSE_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
@@ -114,7 +115,11 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
 
     private Outcome handle(Exchange exc, Flow flow) {
         try {
-            var hit = protection.scan(getMessage(exc, flow));
+            var message = getMessage(exc, flow);
+            if (!message.isBodyEmpty() && message.getHeader().isContentTypeAmbiguous())
+                return rejectAmbiguousContentType(exc, flow);
+
+            var hit = protection.scan(message);
             if (hit.isEmpty())
                 return CONTINUE;
 
@@ -151,6 +156,22 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         }
+    }
+
+    /**
+     * The scanner picks JSON, form or text by the Content-Type. With several Content-Type lines, or one
+     * whose type and subtype do not parse, the backend may read the body as another type than the
+     * scanner did, so such a body is not scanned but rejected.
+     */
+    private Outcome rejectAmbiguousContentType(Exchange exc, Flow flow) {
+        boolean request = flow == Flow.REQUEST;
+        log.info("Rejected {} with several Content-Type header fields or one that does not parse", flow);
+        user(router.getConfiguration().isProduction(), getDisplayName())
+                .title((request ? "Request" : "Response") + " rejected by SQL injection protection")
+                .status(request ? 400 : 502)
+                .detail("The Content-Type is ambiguous: there are several Content-Type header fields, or its type does not parse.")
+                .buildAndSetResponse(exc);
+        return ABORT;
     }
 
     /**

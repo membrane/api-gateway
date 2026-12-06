@@ -17,10 +17,13 @@ package com.predic8.membrane.core.interceptor.json;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes;
 import com.predic8.membrane.core.router.DefaultRouter;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.List;
 
@@ -384,16 +387,19 @@ public class JsonProtectionInterceptorTest {
     }
 
     /**
-     * The backend may read the body by the second Content-Type line, so SKIP must not trust the first.
+     * Recipients may disagree on which Content-Type line counts, so neither is trusted, whatever
+     * otherContentTypes says. Identical lines are no exception.
      */
-    @Test
-    void bodyWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
-        jpiDev.setOtherContentTypes(SKIP);
-        var exc = Request.post("/").contentType("image/png").body(deeplyNested()).buildExchange();
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void bodyWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        jpiDev.setOtherContentTypes(otherContentTypes);
+        var exc = Request.post("/").contentType(APPLICATION_JSON).body("{}").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
-        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Several Content-Type header fields"));
     }
 
     /**
@@ -418,13 +424,15 @@ public class JsonProtectionInterceptorTest {
         assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
     }
 
-    @Test
-    void partWithSeveralContentTypesIsInspectedWhenSkipping() throws Exception {
-        jpiDev.setOtherContentTypes(SKIP);
-        var exc = multipartExchange(partWithContentTypes("data", List.of("image/png", APPLICATION_JSON), deeplyNested()));
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void partWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        jpiDev.setOtherContentTypes(otherContentTypes);
+        var exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_JSON, APPLICATION_JSON), "{}"));
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
-        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Several Content-Type header fields"));
     }
 
     /**
