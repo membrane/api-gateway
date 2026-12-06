@@ -548,7 +548,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     }
 
     private static String lineTooLongDetail() {
-        return "A line is longer than %d characters.".formatted(MAX_LINE_LENGTH);
+        return "A line has %d characters or more.".formatted(MAX_LINE_LENGTH);
     }
 
     /**
