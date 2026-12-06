@@ -137,7 +137,7 @@ public class MimeTypeTest {
     @Test
     void typeWithBrokenParametersIsRecognized() {
         assertTrue(MimeType.isXML("application/soap+xml; action=http://x/y"));
-        assertTrue(MimeType.isJson("application/json;;charset=utf-8"));
+        assertTrue(MimeType.isJson("application/json;;foo=bar"));
         assertTrue(MimeType.isXML("application/xml; utf-8"));
         assertTrue(MimeType.isImage("image/png; x=a/b"));
         assertTrue(MimeType.isParsable("application/soap+xml; action=http://x/y"));
@@ -158,6 +158,29 @@ public class MimeTypeTest {
     void commaInQuotedParameterIsParsable() {
         assertTrue(MimeType.isParsable("application/soap+xml; action=\"urn:a,b\""));
         assertTrue(MimeType.isParsable("application/soap+xml; x=a/b; action=\"urn:a,b\""));
+    }
+
+    /**
+     * Other parsers may skip the broken parameters and keep the charset, which the type and subtype alone
+     * do not carry, as Spring's does for <code>application/json;;charset=utf-8</code>.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y",
+            "application/xml; utf-8; CHARSET = ISO-8859-1"})
+    void charsetAmongBrokenParametersIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isXML(mediaType) || MimeType.isJson(mediaType));
+    }
+
+    /**
+     * Only a parameter named charset with a value counts: not one without '=', which those parsers ignore
+     * as well, one inside a quoted value, or one whose name merely starts with charset.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json; charset", "application/soap+xml; x=a/b; action=\"urn:a;charset=b\"",
+            "application/json;;charsets=a"})
+    void parameterThatIsNoCharsetDoesNotCount(String mediaType) {
+        assertTrue(MimeType.isParsable(mediaType));
     }
 
     /**

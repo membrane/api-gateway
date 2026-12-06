@@ -163,10 +163,11 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * The scanner picks JSON, form or text by the Content-Type. With several Content-Type lines, or one
-     * whose type and subtype do not parse, the backend may read the body as another type than the
-     * scanner did, so such a body is not scanned but rejected. With <code>onDetect: warn</code> it is only
-     * logged.
+     * The scanner picks JSON, form or text, and the charset, by the Content-Type. With several
+     * Content-Type lines, one whose type and subtype do not parse, or one that declares a charset among
+     * parameters that do not parse, the backend may read the body as another type or with another
+     * charset than the scanner did, so such a body is not scanned but rejected. With
+     * <code>onDetect: warn</code> it is only logged.
      */
     private Outcome rejectAmbiguousContentType(Exchange exc, Flow flow) {
         boolean request = flow == Flow.REQUEST;
@@ -174,7 +175,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .title((request ? "Request" : "Response") + " rejected by SQL injection protection")
                 .status(request ? 400 : 502)
-                .detail("The Content-Type is ambiguous: there are several Content-Type header fields, or its type does not parse.")
+                .detail("The Content-Type is ambiguous: there are several Content-Type header fields, or it does not parse.")
                 .buildAndSetResponse(exc);
         return ABORT;
     }
@@ -212,7 +213,8 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     /**
      * @description What to do on detection: <code>block</code> rejects a detected request with HTTP 400 and a
      * detected response with HTTP 502; <code>warn</code> only logs, allowing the message through (useful while tuning).
-     * The same applies to a body with several Content-Type header fields, or with one whose type does not parse.
+     * The same applies to a body with several Content-Type header fields, or with one whose type does not parse
+     * or that declares a charset among parameters that do not parse.
      * @default block
      */
     @MCAttribute

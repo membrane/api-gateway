@@ -379,10 +379,11 @@ class HeaderTest {
         }
 
         /**
-         * Spring, Tomcat and SOAP stacks accept these, and so does Membrane: the type and subtype decide.
+         * The parameters do not parse, but they change nothing about the content: the type and subtype
+         * decide.
          */
         @ParameterizedTest
-        @ValueSource(strings = {"application/soap+xml; action=http://x/y", "application/json;;charset=utf-8", "application/xml; utf-8", "application/json; charset"})
+        @ValueSource(strings = {"application/soap+xml; action=http://x/y", "application/json;;foo=bar", "application/xml; utf-8", "application/json; charset"})
         void typeWithBrokenParametersIsNotAmbiguous(String contentType) {
             var h = new Header();
             h.add(CONTENT_TYPE, contentType);
@@ -392,6 +393,18 @@ class HeaderTest {
         @ParameterizedTest
         @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json", "json", "application/", "multipart/form-data;;boundary=abc"})
         void unparsableTypeIsAmbiguous(String contentType) {
+            var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertTrue(h.isContentTypeAmbiguous());
+        }
+
+        /**
+         * Other parsers may skip the broken parameters and keep the charset, which the type and subtype
+         * alone do not carry, as Spring's does for <code>application/json;;charset=utf-8</code>.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y"})
+        void charsetAmongBrokenParametersIsAmbiguous(String contentType) {
             var h = new Header();
             h.add(CONTENT_TYPE, contentType);
             assertTrue(h.isContentTypeAmbiguous());

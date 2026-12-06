@@ -501,6 +501,21 @@ class XMLProtectionInterceptorTest {
         assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
     }
 
+    /**
+     * Other parsers may skip the broken parameters and decode the part with the declared charset, as
+     * Spring's does for <code>application/xml;;charset=ISO-8859-1</code>. The type and subtype alone carry
+     * no charset, so the charset is ambiguous.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml;;charset=ISO-8859-1", "application/xml; charset=ISO-8859-1; action=http://x/y"})
+    void xmlPartWithCharsetAndBrokenParametersIsRejected(String contentType) throws Exception {
+        final var exc = multipartExchange(part("soap", contentType, DTD_DOCUMENT));
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
     @Test
     @DisplayName("A part without a Content-Type defaults to text/plain per RFC 2045 and is therefore not XML")
     void partWithoutContentTypeIsNotXml() throws Exception {

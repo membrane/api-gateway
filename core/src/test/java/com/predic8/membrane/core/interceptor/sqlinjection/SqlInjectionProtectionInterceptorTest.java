@@ -22,6 +22,8 @@ import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 
@@ -92,9 +94,13 @@ class SqlInjectionProtectionInterceptorTest {
         assertEquals(400, exc.getResponse().getStatusCode());
     }
 
-    @Test
-    void bodyWithUnparsableContentTypeIsRejected() throws Exception {
-        Exchange exc = post("/api").contentType("image/png,application/json").body("{\"name\":\"Alice\"}").buildExchange();
+    /**
+     * Neither the type nor, in the second case, the charset the backend decodes the body with is clear.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "application/json;;charset=UTF-16"})
+    void bodyWithUnparsableContentTypeIsRejected(String contentType) throws Exception {
+        final var exc = post("/api").contentType(contentType).body("{\"name\":\"Alice\"}").buildExchange();
 
         assertEquals(ABORT, interceptor.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());

@@ -79,7 +79,7 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
         }
     }
 
-    private static final String AMBIGUOUS_CONTENT_TYPE = "Ambiguous Content-Type: several Content-Type header fields, or one whose type does not parse";
+    private static final String AMBIGUOUS_CONTENT_TYPE = "Ambiguous Content-Type: several Content-Type header fields, or one that does not parse";
 
     private OtherContentTypes otherContentTypes = OtherContentTypes.REJECT;
 
@@ -264,8 +264,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
      * @description What to do with content this plugin does not inspect. This applies both to the
      * body of a request of another type and to the individual parts of a multipart body, so
      * <code>skip</code> allows e.g. an image to be uploaded alongside the document that is checked.
-     * Content with several Content-Type lines, or with one whose type does not parse, is always
-     * rejected with 400.
+     * Content with several Content-Type lines, or with one whose type does not parse or that declares a
+     * charset among parameters that do not parse, is always rejected with 400.
      * <p>Values: REJECT, SKIP</p>
      * @default REJECT
      * @example SKIP

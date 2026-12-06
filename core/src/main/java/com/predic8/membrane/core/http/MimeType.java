@@ -20,7 +20,9 @@ import jakarta.mail.internet.ParseException;
 import org.springframework.http.MediaType;
 
 import java.util.List;
+import java.util.function.IntPredicate;
 
+import static com.predic8.membrane.core.util.HttpUtil.isOptionalWhitespace;
 import static java.util.Comparator.comparingDouble;
 import static java.util.Locale.ROOT;
 import static org.apache.commons.lang3.StringUtils.containsIgnoreCase;
@@ -81,7 +83,8 @@ public class MimeType {
 
     /**
      * Whether the checks of this class can tell the type: the media type parses, or at least its type
-     * and subtype do (see {@link #parse(String)}).
+     * and subtype do and the parameters that do not parse change nothing about the content (see
+     * {@link #parse(String)}).
      */
     public static boolean isParsable(String mediaType) {
         return parse(mediaType) != null;
@@ -90,11 +93,13 @@ public class MimeType {
     /**
      * Parses a media type for the checks of this class with {@link jakarta.activation.MimeType}, not
      * {@link ContentType} of Jakarta Mail. If the parameters do not parse, the type and subtype before
-     * the first ';' decide alone: Spring, Tomcat and SOAP stacks accept such values, e.g.
-     * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not for multipart,
-     * whose body cannot be split without its parameters.
+     * the first ';' decide alone, e.g. <code>application/soap+xml</code> for
+     * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not if the value
+     * declares a charset or several media types: other parsers may read those in spite of the broken
+     * parameters. Nor for multipart, whose body cannot be split without its parameters.
      *
-     * @return the media type, or null if not even the type and subtype parse
+     * @return the media type, or null if it does not parse and its type and subtype alone do not tell
+     *         the content
      */
     private static jakarta.activation.MimeType parse(String mediaType) {
         if (mediaType == null)
@@ -109,19 +114,22 @@ public class MimeType {
     /**
      * The fallback of {@link #parse(String)} for a media type whose parameters do not parse: parses only
      * what comes before the first ';', e.g. <code>application/soap+xml</code> of
-     * <code>application/soap+xml; action=http://x/y</code>. The result carries no parameters, so a
-     * charset given there is lost.
+     * <code>application/soap+xml; action=http://x/y</code>. The result carries no parameters, so it is
+     * refused for a value that declares a charset: other parsers may skip the parameters that do not
+     * parse and decode the content with that charset, as Spring's does for
+     * <code>application/xml;;charset=ISO-8859-1</code>.
      *
      * @param mediaType a media type that did not parse as a whole
      * @return the type and subtype, or null if there is no ';' (then the type itself is broken, as in
      *         <code>image/png,application/json</code>), if a comma outside a quoted string separates
-     *         several media types, as in <code>image/png; charset=utf-8,application/json</code>, if the
-     *         part before the ';' does not parse either, or if it is multipart, which cannot be split
+     *         several media types, as in <code>image/png; charset=utf-8,application/json</code>, if a
+     *         parameter declares a charset, as in <code>application/xml;;charset=ISO-8859-1</code>, if
+     *         the part before the ';' does not parse either, or if it is multipart, which cannot be split
      *         without its boundary parameter
      */
     private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
         int semicolon = mediaType.indexOf(';');
-        if (semicolon < 0 || hasUnquotedComma(mediaType))
+        if (semicolon < 0 || hasUnquotedComma(mediaType) || declaresCharset(mediaType))
             return null;
         try {
             var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
@@ -136,17 +144,52 @@ public class MimeType {
      * <code>action="urn:a,b"</code>, belongs to the parameter value.
      */
     private static boolean hasUnquotedComma(String value) {
-        boolean quoted = false;
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
+        return anyUnquoted(value, index -> value.charAt(index) == ',');
+    }
+
+    /**
+     * Whether a parameter outside a quoted string is a charset with a value, as in
+     * <code>application/xml;;charset=ISO-8859-1</code>. A <code>charset</code> without '=' does not
+     * count: parsers that skip broken parameters ignore it, too.
+     */
+    private static boolean declaresCharset(String value) {
+        return anyUnquoted(value, index -> value.charAt(index) == ';' && isCharsetParameterAt(value, index + 1));
+    }
+
+    /**
+     * Whether the test holds at an index outside a quoted string.
+     */
+    private static boolean anyUnquoted(String value, IntPredicate test) {
+        var quoted = false;
+        for (var i = 0; i < value.length(); i++) {
+            final var c = value.charAt(i);
             if (quoted && c == '\\')
                 i++; // quoted-pair: the next character is taken literally
             else if (c == '"')
                 quoted = !quoted;
-            else if (c == ',' && !quoted)
+            else if (!quoted && test.test(i))
                 return true;
         }
         return false;
+    }
+
+    /**
+     * Whether the parameter that starts at {@code index} is named charset and has a '=', with optional
+     * whitespace around the name.
+     */
+    private static boolean isCharsetParameterAt(String value, int index) {
+        var i = skipOptionalWhitespace(value, index);
+        if (!value.regionMatches(true, i, "charset", 0, "charset".length()))
+            return false;
+        i = skipOptionalWhitespace(value, i + "charset".length());
+        return i < value.length() && value.charAt(i) == '=';
+    }
+
+    private static int skipOptionalWhitespace(String value, int index) {
+        var i = index;
+        while (i < value.length() && isOptionalWhitespace(value.charAt(i)))
+            i++;
+        return i;
     }
 
     public static boolean isXML(String mediaType) {
