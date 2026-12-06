@@ -18,6 +18,7 @@ import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.transport.http.*;
+import com.predic8.membrane.core.util.URIFactory;
 import org.apache.http.impl.auth.*;
 import org.slf4j.*;
 
@@ -84,14 +85,6 @@ public class NtlmInterceptor extends AbstractInterceptor {
         if(wwwAuthenticate.stream().noneMatch(h -> h.getValue().equalsIgnoreCase("ntlm")))
             return CONTINUE;
 
-        // A response without a body, e.g. to a HEAD request, released its backend connection when it arrived
-        final var stableConnection = exc.getTargetConnection();
-        if (stableConnection == null) {
-            LOG.debug("No backend connection left for the NTLM handshake, passing the challenge on.");
-            return CONTINUE;
-        }
-        final var originalRequestUrl = buildRequestUrl(exc);
-
         prepareStreamByEmptyingIt(exc);
 
         String user = getNTLMRetriever().fetchUsername(exc);
@@ -105,9 +98,11 @@ public class NtlmInterceptor extends AbstractInterceptor {
         String domain = getNTLMRetriever().fetchDomain(exc) != null ? getNTLMRetriever().fetchDomain(exc) : null;
         String workstation = getNTLMRetriever().fetchWorkstation(exc) != null ? getNTLMRetriever().fetchWorkstation(exc) : null;
 
+        String originalRequestUrl = null;
         Exchange authenticationResult;
         try {
-            authenticationResult = authenticate(stableConnection, originalRequestUrl, user, pass, domain, workstation);
+            originalRequestUrl = buildRequestUrl(exc);
+            authenticationResult = authenticate(exc, originalRequestUrl, user, pass, domain, workstation);
         } catch (Exception e) {
             internal(router.getConfiguration().isProduction(),getDisplayName())
                     .detail("Could not authenticate!")
@@ -120,41 +115,64 @@ public class NtlmInterceptor extends AbstractInterceptor {
         }
 
         exc.setResponse(authenticationResult.getResponse());
-        exc.setTargetConnection(stableConnection);
+        exc.setTargetConnection(authenticationResult.getTargetConnection());
         return CONTINUE;
     }
 
-    private Exchange authenticate(Connection stableConnection, String originalRequestUrl, String user, String pass, String domain, String workstation) throws Exception {
-        var resT1 = createT1MessageRequest(stableConnection, originalRequestUrl);
+    /**
+     * NTLM authenticates a connection, not a request: the authenticate message is sent on the connection that carried
+     * the negotiate message. That need not be the connection the challenge came on, which may be gone already: a
+     * response without a body, e.g. to a HEAD request, released it when it arrived. The negotiate message gets a
+     * connection from the client, which its <code>Authorization</code> field binds to it, see
+     * {@link Request#isBindTargetConnectionToIncoming()}.
+     */
+    private Exchange authenticate(Exchange exc, String originalRequestUrl, String user, String pass, String domain, String workstation) throws Exception {
+        var resT1 = createT1MessageRequest(exc, originalRequestUrl);
         httpClient.call(resT1);
         prepareStreamByEmptyingIt(resT1);
 
-        var t3MessageRequest = createT3MessageRequest(stableConnection, originalRequestUrl, user, pass, domain, workstation, resT1);
+        var t3MessageRequest = createT3MessageRequest(exc, resT1.getTargetConnection(), originalRequestUrl, user, pass, domain, workstation, resT1);
         httpClient.call(t3MessageRequest);
         return t3MessageRequest;
     }
 
-    private Exchange createT3MessageRequest(Connection stableConnection, String originalRequestUrl, String user, String pass, String domain, String workstation, Exchange resT1) throws URISyntaxException, NTLMEngineException {
-        Exchange reqT3 = new Request.Builder().get(originalRequestUrl).header("Authorization", "NTLM " + NTLMEngineTrampoline.getResponseFor(getT2Payload(resT1), user, pass, workstation, domain)).buildExchange();
-        reqT3.getRequest().getHeader().add("Connection","keep-alive");
-        reqT3.setTargetConnection(stableConnection);
-
+    private Exchange createT3MessageRequest(Exchange exc, Connection connection, String originalRequestUrl, String user, String pass, String domain, String workstation, Exchange resT1) throws URISyntaxException, NTLMEngineException {
+        final var reqT3 = createHandshakeRequest(exc, originalRequestUrl, NTLMEngineTrampoline.getResponseFor(getT2Payload(resT1), user, pass, workstation, domain));
+        reqT3.setTargetConnection(connection);
         return reqT3;
     }
 
-    private Exchange createT1MessageRequest(Connection stableConnection, String originalRequestUrl) throws URISyntaxException, NTLMEngineException {
-        Exchange reqT1 = new Request.Builder().get(originalRequestUrl).header("Authorization", "NTLM " + NTLMEngineTrampoline.getResponseFor(null,null,null,null,null)).buildExchange();
-        reqT1.getRequest().getHeader().add("Connection","keep-alive");
-        reqT1.setTargetConnection(stableConnection);
-        return reqT1;
+    private Exchange createT1MessageRequest(Exchange exc, String originalRequestUrl) throws URISyntaxException, NTLMEngineException {
+        return createHandshakeRequest(exc, originalRequestUrl, NTLMEngineTrampoline.getResponseFor(null,null,null,null,null));
+    }
+
+    /**
+     * A request of the handshake connects with the TLS settings of the original request. A HEAD request stays one: the
+     * response to a GET would bring a body that is not sent to the client and stays unread on the connection kept for
+     * it.
+     */
+    private static Exchange createHandshakeRequest(Exchange exc, String originalRequestUrl, String ntlmMessage) throws URISyntaxException {
+        final var handshake = new Request.Builder()
+                .method(exc.getRequest().isHEADRequest() ? Request.METHOD_HEAD : Request.METHOD_GET)
+                .url(new URIFactory(), originalRequestUrl)
+                .header("Authorization", "NTLM " + ntlmMessage)
+                .header("Connection", "keep-alive")
+                .buildExchange();
+        handshake.setProperty(Exchange.SSL_CONTEXT, exc.getProperty(Exchange.SSL_CONTEXT));
+        handshake.setProperty(Exchange.SNI_SERVER_NAME, exc.getProperty(Exchange.SNI_SERVER_NAME));
+        return handshake;
     }
 
     private String getT2Payload(Exchange resT1) {
         return resT1.getResponse().getHeader().getWwwAuthenticate().split(Pattern.quote(" "))[1];
     }
 
-    private String buildRequestUrl(Exchange exc) {
-        return (exc.getTargetConnection().getSslProvider() != null ? "https" : "http") + "://" + exc.getRequest().getHeader().getHost() + exc.getOriginalRelativeURI();
+    /**
+     * Takes the scheme from the destination: the connection the request was sent on may be gone, see
+     * {@link #authenticate}.
+     */
+    private String buildRequestUrl(Exchange exc) throws MalformedURLException {
+        return "%s://%s%s".formatted(HostColonPort.parse(exc.getDestinations().getFirst()).getProtocol(), exc.getRequest().getHeader().getHost(), exc.getOriginalRelativeURI());
     }
 
     private void prepareStreamByEmptyingIt(Exchange exc) {
