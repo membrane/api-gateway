@@ -105,6 +105,17 @@ public class MimeType {
         }
     }
 
+    /**
+     * The fallback of {@link #parse(String)} for a media type whose parameters do not parse: parses only
+     * what comes before the first ';', e.g. <code>application/soap+xml</code> of
+     * <code>application/soap+xml; action=http://x/y</code>. The result carries no parameters, so a
+     * charset given there is lost.
+     *
+     * @param mediaType a media type that did not parse as a whole
+     * @return the type and subtype, or null if there is no ';' (then the type itself is broken, as in
+     *         <code>image/png,application/json</code>), if the part before it does not parse either, or
+     *         if it is multipart, which cannot be split without its boundary parameter
+     */
     private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
         int semicolon = mediaType.indexOf(';');
         if (semicolon < 0)
