@@ -35,7 +35,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -85,17 +84,10 @@ public class ScriptingUtils {
             bindResponse(params, exc.getResponse());
         }
 
-        if (msg != null) {
-            bindMessage(params, msg);
-            if (includeJsonObject) {
-                bindJson(params, msg);
-            }
-        } else {
-            // No message, e.g. no response in an abort flow. Bind null, so a script can test for it instead of
-            // failing on an undefined variable
-            for (var key : List.of("message", "body", "header", "headers", "cookie", "cookies", "json")) {
-                params.put(key, null);
-            }
+        bindMessage(params, msg);
+        // Without a message json is bound to null like the other message variables, whether requested or not
+        if (includeJsonObject || msg == null) {
+            bindJson(params, msg);
         }
 
         bindProperties(params, exc);
@@ -130,21 +122,29 @@ public class ScriptingUtils {
         params.put("statusCode", response != null ? response.getStatusCode() : null);
     }
 
+    /**
+     * Binds null without a message, e.g. no response in an abort flow, so a script can test for it instead of failing
+     * on an undefined variable
+     */
     private static void bindMessage(Map<String, Object> params, Message msg) {
         params.put("message", msg);
-        params.put("body", new LazyBody(msg));
-        final var headerMap = new HeaderMap(msg.getHeader());
+        params.put("body", msg != null ? new LazyBody(msg) : null);
+        final var headerMap = msg != null ? new HeaderMap(msg.getHeader()) : null;
         params.put("header", headerMap);
         params.put("headers", headerMap);
-        final var cookieMap = new LazyCookieMap(msg.getHeader());
+        final var cookieMap = msg != null ? new LazyCookieMap(msg.getHeader()) : null;
         params.put("cookie", cookieMap);
         params.put("cookies", cookieMap);
     }
 
     /**
-     * Leaves json unbound if the body is no JSON
+     * Binds null without a message, leaves json unbound if the body is no JSON
      */
     private static void bindJson(Map<String, Object> params, Message msg) {
+        if (msg == null) {
+            params.put("json", null);
+            return;
+        }
         try {
             log.debug("Parsing body as JSON for scripting plugins");
             try (final var body = msg.getBodyAsStreamDecoded()) {

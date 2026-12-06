@@ -128,6 +128,14 @@ class ScriptingUtilsTest {
     }
 
     @Test
+    @DisplayName("Without a message json is bound to null even when not requested")
+    void responseFlowWithoutResponseJsonNotRequested() throws URISyntaxException {
+        final var bindings = ScriptingUtils.createParameterBindings(new InterceptorAdapter(new DefaultRouter()), get("/foo").buildExchange(), RESPONSE, false, null);
+        assertTrue(bindings.containsKey("json"));
+        assertNull(bindings.get("json"));
+    }
+
+    @Test
     void requestFlow() throws URISyntaxException {
         final var exc = get("/foo?a=1").header("X-Foo", "bar").header("Cookie", "session=abc").body("Hello").buildExchange();
         exc.setProperty("it", "item");
