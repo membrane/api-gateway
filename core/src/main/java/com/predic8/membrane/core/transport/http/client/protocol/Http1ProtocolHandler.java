@@ -141,11 +141,14 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         Connection tc = exchange.getTargetConnection();
         if (tc != null) {
             applyKeepAliveHeader(exchange.getResponse(), tc);
-            exchange.getResponse().addObserver(tc);
+            // Decided now: the fields that tell are removed below, or replaced when the response is sent on
+            tc.setReusable(exchange.canKeepConnectionAlive());
+            // Before the observer is added: a body that is already complete, e.g. of a 204, notifies it at once
             tc.setExchange(exchange);
+            exchange.getResponse().addObserver(tc);
         }
-        // Read for the backend connection by now. Connection stays: it decides whether that connection is kept once
-        // the body is complete. It is replaced when the response is sent on.
+        // Read for the backend connection by now. Connection stays until the response is sent on: a close also closes
+        // the client connection, see HttpServerHandler.
         exchange.getResponse().getHeader().removeHopByHopFieldsExcept(CONNECTION);
     }
 

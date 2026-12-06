@@ -112,6 +112,28 @@ class HttpClientTest {
         }
     }
 
+    /**
+     * Whether the backend connection is reused is decided when the response arrives. A transport may replace
+     * <code>Connection</code> with the options for the client connection before the body is complete, as the servlet
+     * transport does before it streams the body.
+     */
+    @Test
+    void backendCloseHoldsWhenConnectionIsReplacedBeforeTheBodyIsRead() throws Exception {
+        try (final var backend = new RecordingBackend("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 5\r\n\r\nhello");
+             final var httpClient = new HttpClient()) {
+            for (var i = 0; i < 2; i++) {
+                final var exc = get("/").buildExchange();
+                exc.setDestinations(List.of("http://localhost:%d/".formatted(backend.getPort())));
+                httpClient.call(exc);
+
+                exc.getResponse().getHeader().replaceConnection();
+                assertEquals("hello", exc.getResponse().getBodyAsStringDecoded());
+            }
+
+            assertEquals(List.of(1, 2), backend.getConnectionNumbers());
+        }
+    }
+
     @Nested
     class ProxyAuthorization {
 

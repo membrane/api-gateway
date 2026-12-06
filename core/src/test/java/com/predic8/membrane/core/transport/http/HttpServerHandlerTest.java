@@ -36,6 +36,7 @@ import java.io.InputStream;
 import java.net.*;
 import java.nio.*;
 import java.time.*;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 
@@ -511,6 +512,116 @@ class HttpServerHandlerTest {
         }
 
         private record Forwarded(Request request, Response response, boolean clientConnectionClosed) {}
+    }
+
+    /**
+     * Whether the backend connection is reused depends on the backend's options only. They are read when the
+     * response arrives: before its body is complete, the response's <code>Connection</code> is replaced with the
+     * options for the client connection, and <code>Proxy-Connection</code> is removed.
+     */
+    @Nested
+    class BackendConnectionReuse {
+
+        private static final int TIMEOUT_MILLIS = 5000;
+        private static final String REQUEST = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"hello", ""})
+        void clientCloseKeepsTheBackendConnection(final String body) throws Exception {
+            try (final var backend = new RecordingBackend(response("", body))) {
+                final var port = startGatewayTo(backend);
+
+                final var closingRequest = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+                assertEquals(body, sendOnNewConnectionThatIsClosed(port, closingRequest));
+                assertEquals(body, sendOnNewConnectionThatIsClosed(port, closingRequest));
+
+                assertEquals(List.of(1, 1), backend.getConnectionNumbers());
+            }
+        }
+
+        /**
+         * The client connection is closed as well.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"hello", ""})
+        void backendCloseClosesTheBackendConnection(final String body) throws Exception {
+            try (final var backend = new RecordingBackend(response("Connection: close\r\n", body))) {
+                final var port = startGatewayTo(backend);
+
+                assertEquals(body, sendOnNewConnectionThatIsClosed(port, REQUEST));
+                assertEquals(body, sendOnNewConnectionThatIsClosed(port, REQUEST));
+
+                assertEquals(List.of(1, 2), backend.getConnectionNumbers());
+            }
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"hello", ""})
+        void backendProxyConnectionCloseClosesTheBackendConnection(final String body) throws Exception {
+            try (final var backend = new RecordingBackend(response("Connection: keep-alive\r\nProxy-Connection: close\r\n", body))) {
+                final var port = startGatewayTo(backend);
+
+                // One client connection, so the second request reaches the gateway after the first exchange is done
+                try (final var client = new Socket("localhost", port)) {
+                    client.setSoTimeout(TIMEOUT_MILLIS);
+                    final var in = new BufferedInputStream(client.getInputStream());
+                    assertEquals(body, send(client, in, REQUEST));
+                    assertEquals(body, send(client, in, REQUEST));
+                }
+
+                assertEquals(List.of(1, 2), backend.getConnectionNumbers());
+            }
+        }
+
+        /**
+         * A body is complete only after the response arrived. Without one, the response is a 204, whose body ends with
+         * its header fields, so it is complete when the response arrives.
+         */
+        private static String response(final String fields, final String body) {
+            if (body.isEmpty())
+                return "HTTP/1.1 204 No Content\r\n%s\r\n".formatted(fields);
+            return "HTTP/1.1 200 OK\r\n%sContent-Length: %d\r\n\r\n%s".formatted(fields, body.length(), body);
+        }
+
+        private int startGatewayTo(final RecordingBackend backend) throws Exception {
+            final var port = freePort();
+            gateway.add(new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getPort()));
+            gateway.start();
+            return port;
+        }
+
+        /**
+         * Waits until the gateway closes the client connection, so the exchange is done before the next request.
+         *
+         * @return the response body
+         */
+        private static String sendOnNewConnectionThatIsClosed(final int port, final String request) throws Exception {
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(TIMEOUT_MILLIS);
+                final var in = new BufferedInputStream(client.getInputStream());
+                final var body = send(client, in, request);
+                assertEquals(-1, in.read(), "the gateway closes the client connection");
+                return body;
+            }
+        }
+
+        /**
+         * @return the response body
+         */
+        private static String send(final Socket client, final InputStream in, final String request) throws Exception {
+            client.getOutputStream().write(request.getBytes(US_ASCII));
+            final var response = new Response();
+            response.read(in, true);
+            assertEquals(2, response.getStatusCode() / 100, "status %d".formatted(response.getStatusCode()));
+            return response.getBodyAsStringDecoded();
+        }
     }
 
     private static TestAppender startCapture() {

@@ -111,6 +111,7 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `util/StringTestUtil` | `InputStream` from string, CRLF normalization |
 | `util/ProblemDetailsTestUtil` | Parse a `Response` into `ProblemDetails` |
 | `util/RecordingServerTestUtil` | Throw-away server that records whether it was called |
+| `transport/http/RecordingBackend` | Raw backend that answers with a fixed response and records the connection each request arrived on, to test connection reuse |
 | `util/NetworkTestUtil` | `freePort()`: an OS-assigned free port for tests that cannot bind `new ServerSocket(0)` themselves |
 | `util/ThreadTestUtil` | `liveTimerThreads()`: the live `Timer-N` threads, for diffing before/after to detect leaked timers |
 | `openapi/util/JsonTestUtil` | Build `JsonNode`/bytes from maps in tests |
