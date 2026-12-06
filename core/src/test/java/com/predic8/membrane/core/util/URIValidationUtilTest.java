@@ -98,7 +98,7 @@ class URIValidationUtilTest {
 
         @ParameterizedTest
         @ValueSource(strings = {"localhost", "localhost:2000", "api.example.com", "192.0.2.1:8080", "[::1]", "[::1]:443",
-                "under_score.example", "localhost:", ""})
+                "under_score.example", "localhost:", "", "a%41.example", "[fe80::1%25eth0]:80"})
         void valid(String host) {
             assertTrue(isValidHostFieldValue(host));
         }
@@ -107,6 +107,15 @@ class URIValidationUtilTest {
         @ValueSource(strings = {"exa mple.com", "example.com/path", "user@example.com", "example.com:80a", "a:b:c",
                 "[::1", "[::1]x", "example.com:-1", "example.com?x", "example.com:65536", "a]b.example", "[]:80"})
         void invalid(String host) {
+            assertFalse(isValidHostFieldValue(host));
+        }
+
+        /**
+         * RFC 3986, section 2.1: <code>%</code> starts a percent-encoded octet, two hex digits.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"a%GG.example", "a%", "a%4", "a%4.example", "%:80", "[fe80::1%eth0]"})
+        void malformedPercentEncodingIsInvalid(String host) {
             assertFalse(isValidHostFieldValue(host));
         }
     }

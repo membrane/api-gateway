@@ -182,18 +182,6 @@ public final class UriIllegalCharacterDetector {
         }
     }
 
-    private static void validatePctEncoding(String s, String component) {
-        if (s == null) return;
-        for (int i = 0; i < s.length(); i++) {
-            if (s.charAt(i) == '%') {
-                if (i + 2 >= s.length() || !isHex(s.charAt(i + 1)) || !isHex(s.charAt(i + 2))) {
-                    throw new IllegalArgumentException("Invalid percent-encoding in %s at index %d".formatted(component, i));
-                }
-                i += 2;
-            }
-        }
-    }
-
     private static void validateRfc3986Path(String path, boolean allowBracesInPath) {
         if (path == null) return;
 

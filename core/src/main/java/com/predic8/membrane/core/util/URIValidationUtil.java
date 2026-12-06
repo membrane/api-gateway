@@ -87,6 +87,26 @@ public final class URIValidationUtil {
     }
 
     /**
+     * Checks that every <code>%</code> starts a percent-encoded octet: <code>"%" HEXDIG HEXDIG</code> (RFC 3986,
+     * section 2.1).
+     *
+     * @param value     may be null
+     * @param component names the URI component in the exception message, e.g. "path"
+     * @throws IllegalArgumentException if a <code>%</code> is not followed by two hex digits
+     */
+    public static void validatePctEncoding(String value, String component) {
+        if (value == null) return;
+        for (var i = 0; i < value.length(); i++) {
+            if (value.charAt(i) == '%') {
+                if (i + 2 >= value.length() || !isHex(value.charAt(i + 1)) || !isHex(value.charAt(i + 2))) {
+                    throw new IllegalArgumentException("Invalid percent-encoding in %s at index %d".formatted(component, i));
+                }
+                i += 2;
+            }
+        }
+    }
+
+    /**
      * Parses <code>host [ ":" port ]</code>, the authority without user-info (RFC 3986, section 3.2).
      *
      * @param validateHostCharacters whether a host name is checked with {@link #validateHost(String)}
@@ -102,7 +122,8 @@ public final class URIValidationUtil {
 
     /**
      * Checks the value of a <code>Host</code> field: <code>uri-host [ ":" port ]</code> (RFC 9112, section 3.2), where
-     * the port may be empty. An empty value is valid. Unlike an authority, it has no user-info.
+     * the port may be empty. An empty value is valid. Unlike an authority, it has no user-info. A <code>%</code> has to
+     * start a percent-encoded octet, also in the zone ID of an IP literal (RFC 6874).
      */
     public static boolean isValidHostFieldValue(String host) {
         if (host.isEmpty())
@@ -111,6 +132,7 @@ public final class URIValidationUtil {
         if (!isIP6Literal(host) && (host.indexOf('[') >= 0 || host.indexOf(']') >= 0))
             return false;
         try {
+            validatePctEncoding(host, "Host");
             parseHostPort(host, true);
             return true;
         } catch (IllegalArgumentException e) {

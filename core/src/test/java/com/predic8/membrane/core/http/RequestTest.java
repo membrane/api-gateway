@@ -1122,6 +1122,12 @@ public class RequestTest {
         }
 
         @Test
+        void malformedPercentEncoding() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: a%GG.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
         void severalHostLines() throws Exception {
             final var request = readRequest("GET / HTTP/1.1\nHost: a.example\nHost: b.example\n\n");
             assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
