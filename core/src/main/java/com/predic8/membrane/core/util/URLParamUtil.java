@@ -35,7 +35,7 @@ public class URLParamUtil {
 
     /**
      * DOTALL: a form body may carry a raw CR or LF in a value. Without it such a pair would not match and be dropped,
-     * while the backend's form parser still reads it.
+     * while the backend's form parser still reads it. With it the pattern matches every string.
      */
     private static final Pattern paramsPat = Pattern.compile("([^=]*)=?(.*)", Pattern.DOTALL);
 
@@ -235,9 +235,6 @@ public class URLParamUtil {
                         case ERROR -> throw new RuntimeException("Could not parse query: " + query);
                         case MERGE_USING_COMMA -> params.put(key, oldValue + "," + value);
                     }
-            } else {
-                if (duplicateKeyOrInvalidFormStrategy == ERROR)
-                    throw new RuntimeException("Could not parse query: " + query);
             }
         }
         return params;
