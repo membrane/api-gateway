@@ -65,6 +65,9 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
     @Override
     public void handle(Exchange exchange, OutgoingConnectionType ct, HostColonPort target) throws Exception {
 
+        // Also for a CONNECT, which goes to a proxy if one is configured
+        replaceConnectionOptions(exchange.getRequest());
+
         // 100 - Continue
         if (answerConnectRequest(exchange, ct))
             return;
@@ -72,7 +75,6 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         // TODO only for HTTP1 ?
         ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
 
-        replaceConnectionOptions(exchange.getRequest());
         trace(exchange.getRequest());
 
         exchange.getRequest().write(ct.con().out, retainBodyForRetry());
