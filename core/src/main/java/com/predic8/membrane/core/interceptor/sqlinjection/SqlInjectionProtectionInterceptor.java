@@ -115,7 +115,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
 
     private Outcome handle(Exchange exc, Flow flow) {
         try {
-            var message = getMessage(exc, flow);
+            final var message = getMessage(exc, flow);
             if (!message.isBodyEmpty() && message.getHeader().isContentTypeAmbiguous()) {
                 if (onDetect == OnDetect.BLOCK)
                     return rejectAmbiguousContentType(exc, flow);
@@ -123,7 +123,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
                 log.info("{} with several Content-Type header fields or one that does not parse, but onDetect=warn, passing through", flow);
             }
 
-            var hit = protection.scan(message);
+            final var hit = protection.scan(message);
             if (hit.isEmpty())
                 return CONTINUE;
 
@@ -170,7 +170,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
      * <code>onDetect: warn</code> it is only logged.
      */
     private Outcome rejectAmbiguousContentType(Exchange exc, Flow flow) {
-        boolean request = flow == Flow.REQUEST;
+        final var request = flow == Flow.REQUEST;
         log.info("Rejected {} with several Content-Type header fields or one that does not parse", flow);
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .title((request ? "Request" : "Response") + " rejected by SQL injection protection")

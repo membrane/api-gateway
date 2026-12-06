@@ -87,7 +87,7 @@ class SqlInjectionProtectionInterceptorTest {
 
     @Test
     void bodyWithSeveralContentTypesIsRejected() throws Exception {
-        Exchange exc = post("/api").contentType(APPLICATION_JSON).body("{\"name\":\"Alice\"}").buildExchange();
+        final var exc = post("/api").contentType(APPLICATION_JSON).body("{\"name\":\"Alice\"}").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
 
         assertEquals(ABORT, interceptor.handleRequest(exc));
@@ -108,7 +108,7 @@ class SqlInjectionProtectionInterceptorTest {
 
     @Test
     void responseWithSeveralContentTypesIsRejectedWith502() throws Exception {
-        Exchange exc = get("/users").buildExchange();
+        final var exc = get("/users").buildExchange();
         exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("{\"users\":[]}").build());
         exc.getResponse().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
 
@@ -121,7 +121,7 @@ class SqlInjectionProtectionInterceptorTest {
      */
     @Test
     void emptyBodyWithSeveralContentTypesContinues() throws Exception {
-        Exchange exc = get("/search?q=garden").buildExchange();
+        final var exc = get("/search?q=garden").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
         exc.getRequest().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
 
@@ -147,11 +147,11 @@ class SqlInjectionProtectionInterceptorTest {
      */
     @Test
     void warnModePassesBodyWithSeveralContentTypes() throws Exception {
-        SqlInjectionProtectionInterceptor warn = new SqlInjectionProtectionInterceptor();
+        final var warn = new SqlInjectionProtectionInterceptor();
         warn.setOnDetect(OnDetect.WARN);
         warn.init(new DefaultRouter());
 
-        Exchange exc = post("/api").contentType(APPLICATION_JSON).body("{\"name\":\"Alice\"}").buildExchange();
+        final var exc = post("/api").contentType(APPLICATION_JSON).body("{\"name\":\"Alice\"}").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
 
         assertEquals(CONTINUE, warn.handleRequest(exc));

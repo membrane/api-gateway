@@ -395,7 +395,7 @@ public class JsonProtectionInterceptorTest {
     @EnumSource(OtherContentTypes.class)
     void bodyWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
         jpiDev.setOtherContentTypes(otherContentTypes);
-        var exc = Request.post("/").contentType(APPLICATION_JSON).body("{}").buildExchange();
+        final var exc = Request.post("/").contentType(APPLICATION_JSON).body("{}").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
@@ -410,7 +410,7 @@ public class JsonProtectionInterceptorTest {
     @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json"})
     void bodyWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
         jpiDev.setOtherContentTypes(SKIP);
-        var exc = Request.post("/").contentType(contentType).body("{}").buildExchange();
+        final var exc = Request.post("/").contentType(contentType).body("{}").buildExchange();
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -421,7 +421,7 @@ public class JsonProtectionInterceptorTest {
     @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json"})
     void partWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
         jpiDev.setOtherContentTypes(SKIP);
-        var exc = multipartExchange(part("data", contentType, "{}"));
+        final var exc = multipartExchange(part("data", contentType, "{}"));
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -432,7 +432,7 @@ public class JsonProtectionInterceptorTest {
     @EnumSource(OtherContentTypes.class)
     void partWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
         jpiDev.setOtherContentTypes(otherContentTypes);
-        var exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_JSON, APPLICATION_JSON), "{}"));
+        final var exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_JSON, APPLICATION_JSON), "{}"));
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -445,7 +445,7 @@ public class JsonProtectionInterceptorTest {
     @Test
     void partOfOtherTypeWithBrokenParametersIsSkippedWhenConfigured() throws Exception {
         jpiDev.setOtherContentTypes(SKIP);
-        var exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", "<Envelope/>"));
+        final var exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", "<Envelope/>"));
 
         assertEquals(CONTINUE, jpiDev.handleRequest(exc));
         assertNull(exc.getResponse());

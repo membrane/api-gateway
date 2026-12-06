@@ -24,7 +24,6 @@ import java.util.function.IntPredicate;
 
 import static com.predic8.membrane.core.util.HttpUtil.isOptionalWhitespace;
 import static java.util.Comparator.comparingDouble;
-import static java.util.Locale.ROOT;
 import static org.apache.commons.lang3.StringUtils.containsIgnoreCase;
 import static org.springframework.http.MediaType.parseMediaTypes;
 
@@ -128,11 +127,11 @@ public class MimeType {
      *         without its boundary parameter
      */
     private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
-        int semicolon = mediaType.indexOf(';');
+        final var semicolon = mediaType.indexOf(';');
         if (semicolon < 0 || hasUnquotedComma(mediaType) || declaresCharset(mediaType))
             return null;
         try {
-            var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
+            final var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
             return "multipart".equalsIgnoreCase(type.getPrimaryType()) ? null : type;
         } catch (MimeTypeParseException e) {
             return null;
@@ -238,10 +237,10 @@ public class MimeType {
      * <code>application/json-seq</code> or <code>application/x-ndjson</code>.
      */
     public static boolean isJsonDocument(String mediaType) {
-        var type = parse(mediaType);
+        final var type = parse(mediaType);
         if (type == null)
             return false;
-        var subtype = type.getSubType().toLowerCase(ROOT);
+        final var subtype = type.getSubType(); // jakarta.activation.MimeType lower-cases it
         return subtype.equals("json") || subtype.endsWith("+json");
     }
 

@@ -292,7 +292,7 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
          */
         @Test
         void severalContentTypesWithJsonAreParsed() throws URISyntaxException {
-            var exc = post("/foo").contentType("image/png").body("{\"a\":1}").buildExchange();
+            final var exc = post("/foo").contentType("image/png").body("{\"a\":1}").buildExchange();
             exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
             assertTrue(eval("$.a", exc));
         }

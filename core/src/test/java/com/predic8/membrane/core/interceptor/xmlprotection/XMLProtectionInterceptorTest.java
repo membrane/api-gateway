@@ -142,7 +142,7 @@ class XMLProtectionInterceptorTest {
     @ParameterizedTest
     @ValueSource(strings = {"not-a-real-charset", "bad name"})
     void unsupportedCharsetInContentTypeIsRejected(String charset) throws Exception {
-        Exchange exc = post("/")
+        final var exc = post("/")
                 .contentType("application/xml; charset=\"%s\"".formatted(charset))
                 .body("<foo/>")
                 .buildExchange();
@@ -441,7 +441,7 @@ class XMLProtectionInterceptorTest {
     @ParameterizedTest
     @EnumSource(OtherContentTypes.class)
     void bodyWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
-        Exchange exc = post("/").contentType(APPLICATION_XML).body("<foo/>").buildExchange();
+        final var exc = post("/").contentType(APPLICATION_XML).body("<foo/>").buildExchange();
         exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_XML);
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
@@ -455,7 +455,7 @@ class XMLProtectionInterceptorTest {
     @ParameterizedTest
     @ValueSource(strings = {"image/png,application/xml", "image/png; charset=utf-8,application/xml"})
     void bodyWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
-        Exchange exc = post("/").contentType(contentType).body("<foo/>").buildExchange();
+        final var exc = post("/").contentType(contentType).body("<foo/>").buildExchange();
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -464,7 +464,7 @@ class XMLProtectionInterceptorTest {
 
     @Test
     void bodyWithUnparsableContentTypeIsRejectedAsClientError() throws Exception {
-        Exchange exc = post("/").contentType("application/xml; charset").body("<foo/>").buildExchange();
+        final var exc = post("/").contentType("application/xml; charset").body("<foo/>").buildExchange();
 
         assertEquals(ABORT, interceptor().handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -473,7 +473,7 @@ class XMLProtectionInterceptorTest {
     @ParameterizedTest
     @ValueSource(strings = {"image/png,application/xml", "image/png; charset=utf-8,application/xml"})
     void partWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
-        Exchange exc = multipartExchange(part("data", contentType, "<foo/>"));
+        final var exc = multipartExchange(part("data", contentType, "<foo/>"));
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -483,7 +483,7 @@ class XMLProtectionInterceptorTest {
     @ParameterizedTest
     @EnumSource(OtherContentTypes.class)
     void partWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
-        Exchange exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_XML, APPLICATION_XML), "<foo/>"));
+        final var exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_XML, APPLICATION_XML), "<foo/>"));
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
@@ -495,7 +495,7 @@ class XMLProtectionInterceptorTest {
      */
     @Test
     void xmlPartWithBrokenParametersIsInspected() throws Exception {
-        Exchange exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", DTD_DOCUMENT));
+        final var exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", DTD_DOCUMENT));
 
         assertEquals(CONTINUE, interceptor().handleRequest(exc));
         assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
