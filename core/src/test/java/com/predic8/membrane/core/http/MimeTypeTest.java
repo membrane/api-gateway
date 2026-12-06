@@ -144,10 +144,20 @@ public class MimeTypeTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"image/png,application/json", "json", "application/;charset=utf-8"})
+    @ValueSource(strings = {"image/png,application/json", "json", "application/;charset=utf-8",
+            "image/png; charset=utf-8,application/json", "image/png;;a=b, application/json"})
     void typeThatDoesNotParseIsNotParsable(String mediaType) {
         assertFalse(MimeType.isParsable(mediaType));
         assertFalse(MimeType.isJson(mediaType));
+    }
+
+    /**
+     * A comma inside a quoted parameter value does not separate media types.
+     */
+    @Test
+    void commaInQuotedParameterIsParsable() {
+        assertTrue(MimeType.isParsable("application/soap+xml; action=\"urn:a,b\""));
+        assertTrue(MimeType.isParsable("application/soap+xml; x=a/b; action=\"urn:a,b\""));
     }
 
     /**

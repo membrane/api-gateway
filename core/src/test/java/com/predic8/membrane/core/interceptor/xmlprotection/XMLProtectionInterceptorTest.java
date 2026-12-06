@@ -446,19 +446,20 @@ class XMLProtectionInterceptorTest {
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
-        assertTrue(bodyOf(exc).contains("Several Content-Type header fields"), bodyOf(exc));
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
     }
 
     /**
-     * Rejected before the SKIP rule applies: the plugin parses the Content-Type to tell whether the
-     * body is multipart.
+     * Nobody can tell the type of such content, so it is rejected, whatever otherContentTypes says.
      */
-    @Test
-    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping() throws Exception {
-        Exchange exc = post("/").contentType("image/png,application/xml").body("<foo/>").buildExchange();
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/xml", "image/png; charset=utf-8,application/xml"})
+    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
+        Exchange exc = post("/").contentType(contentType).body("<foo/>").buildExchange();
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
     }
 
     @Test
@@ -469,12 +470,14 @@ class XMLProtectionInterceptorTest {
         assertEquals(400, exc.getResponse().getStatusCode());
     }
 
-    @Test
-    void partWithUnparsableContentTypeIsInspectedWhenSkipping() throws Exception {
-        Exchange exc = multipartExchange(part("data", "image/png,application/xml", DTD_DOCUMENT));
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/xml", "image/png; charset=utf-8,application/xml"})
+    void partWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
+        Exchange exc = multipartExchange(part("data", contentType, "<foo/>"));
 
-        assertEquals(CONTINUE, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
-        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
     }
 
     @ParameterizedTest
@@ -484,7 +487,7 @@ class XMLProtectionInterceptorTest {
 
         assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
-        assertTrue(bodyOf(exc).contains("Several Content-Type header fields"), bodyOf(exc));
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
     }
 
     /**

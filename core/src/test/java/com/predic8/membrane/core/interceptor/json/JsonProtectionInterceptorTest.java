@@ -24,6 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -399,29 +400,32 @@ public class JsonProtectionInterceptorTest {
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
-        assertTrue(parse(exc.getResponse()).getDetail().contains("Several Content-Type header fields"));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
     }
 
     /**
-     * Rejected before the SKIP rule applies: the plugin parses the Content-Type to tell whether the
-     * body is multipart.
+     * Nobody can tell the type of such content, so it is rejected, whatever otherContentTypes says.
      */
-    @Test
-    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json"})
+    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
         jpiDev.setOtherContentTypes(SKIP);
-        var exc = Request.post("/").contentType("image/png,application/json").body("{}").buildExchange();
+        var exc = Request.post("/").contentType(contentType).body("{}").buildExchange();
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
     }
 
-    @Test
-    void partWithUnparsableContentTypeIsInspectedWhenSkipping() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json"})
+    void partWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
         jpiDev.setOtherContentTypes(SKIP);
-        var exc = multipartExchange(part("data", "image/png,application/json", deeplyNested()));
+        var exc = multipartExchange(part("data", contentType, "{}"));
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
-        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
     }
 
     @ParameterizedTest
@@ -432,7 +436,7 @@ public class JsonProtectionInterceptorTest {
 
         assertEquals(ABORT, jpiDev.handleRequest(exc));
         assertEquals(400, exc.getResponse().getStatusCode());
-        assertTrue(parse(exc.getResponse()).getDetail().contains("Several Content-Type header fields"));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
     }
 
     /**

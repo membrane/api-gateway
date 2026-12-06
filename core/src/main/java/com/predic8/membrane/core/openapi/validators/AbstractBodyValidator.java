@@ -67,12 +67,12 @@ public abstract class AbstractBodyValidator {
         }
 
         // Without a schema any content is acceptable, see #3561
-        if ((isJsonDocument(mediaType) || isXML(mediaType)) && mediaTypeObj.getSchema() == null)
+        if ((isJsonBody(mediaType) || isXML(mediaType)) && mediaTypeObj.getSchema() == null)
             return errors;
 
         // Use the value of the OpenAPI spec for comparison, so it can not
         // be influenced from the outside.
-        if (isJsonDocument(mediaType)) {
+        if (isJsonBody(mediaType)) {
             if (mediaTypeObj.getSchema() != null && mediaTypeObj.getSchema().get$ref() != null) {
                 ctx = ctx.schemaType(mediaTypeObj.getSchema().get$ref());
             }
@@ -93,6 +93,14 @@ public abstract class AbstractBodyValidator {
         }
         // Other types that can't be validated against OpenAPI are Ok.
         return errors;
+    }
+
+    /**
+     * Whether a media type of the spec holds one JSON document: application/json, a +json type, or a
+     * media range that matches application/json, such as application/*.
+     */
+    private static boolean isJsonBody(String mediaType) {
+        return isJsonDocument(mediaType) || APPLICATION_JSON_CONTENT_TYPE.match(mediaType);
     }
 
     protected ValidationErrors validateContentTypeHeader(ValidationContext ctx, Message<?,?> message)  {

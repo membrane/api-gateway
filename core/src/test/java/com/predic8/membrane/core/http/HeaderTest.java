@@ -390,7 +390,7 @@ class HeaderTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"image/png,application/json", "json", "application/", "multipart/form-data;;boundary=abc"})
+        @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json", "json", "application/", "multipart/form-data;;boundary=abc"})
         void unparsableTypeIsAmbiguous(String contentType) {
             var h = new Header();
             h.add(CONTENT_TYPE, contentType);
@@ -403,25 +403,6 @@ class HeaderTest {
             h.add(CONTENT_TYPE, "application/json");
             h.add(CONTENT_TYPE, "application/json");
             assertTrue(h.isContentTypeAmbiguous());
-        }
-    }
-
-    @Nested
-    class HasSeveralContentTypes {
-        @Test
-        void noneOrOneLineIsNotSeveral() {
-            var h = new Header();
-            assertFalse(h.hasSeveralContentTypes());
-            h.add(CONTENT_TYPE, "image/png,application/json");
-            assertFalse(h.hasSeveralContentTypes());
-        }
-
-        @Test
-        void identicalLinesAreSeveral() {
-            var h = new Header();
-            h.add(CONTENT_TYPE, "application/json");
-            h.add(CONTENT_TYPE, "application/json");
-            assertTrue(h.hasSeveralContentTypes());
         }
     }
 

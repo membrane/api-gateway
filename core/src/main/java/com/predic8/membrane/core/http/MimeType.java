@@ -114,12 +114,14 @@ public class MimeType {
      *
      * @param mediaType a media type that did not parse as a whole
      * @return the type and subtype, or null if there is no ';' (then the type itself is broken, as in
-     *         <code>image/png,application/json</code>), if the part before it does not parse either, or
-     *         if it is multipart, which cannot be split without its boundary parameter
+     *         <code>image/png,application/json</code>), if a comma outside a quoted string separates
+     *         several media types, as in <code>image/png; charset=utf-8,application/json</code>, if the
+     *         part before the ';' does not parse either, or if it is multipart, which cannot be split
+     *         without its boundary parameter
      */
     private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
         int semicolon = mediaType.indexOf(';');
-        if (semicolon < 0)
+        if (semicolon < 0 || hasUnquotedComma(mediaType))
             return null;
         try {
             var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
@@ -127,6 +129,24 @@ public class MimeType {
         } catch (MimeTypeParseException e) {
             return null;
         }
+    }
+
+    /**
+     * Whether a comma separates the value outside a quoted string. A comma inside quotes, as in
+     * <code>action="urn:a,b"</code>, belongs to the parameter value.
+     */
+    private static boolean hasUnquotedComma(String value) {
+        boolean quoted = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (quoted && c == '\\')
+                i++; // quoted-pair: the next character is taken literally
+            else if (c == '"')
+                quoted = !quoted;
+            else if (c == ',' && !quoted)
+                return true;
+        }
+        return false;
     }
 
     public static boolean isXML(String mediaType) {

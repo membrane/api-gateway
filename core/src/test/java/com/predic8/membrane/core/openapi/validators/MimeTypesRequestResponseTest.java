@@ -89,6 +89,15 @@ protected String getOpenAPIFileName() {
     }
 
     /**
+     * A media range in the spec, e.g. application/*, is validated as JSON, as before +json was added.
+     */
+    @Test
+    void jsonBodyForApplicationRangeIsValidated() throws ParseException {
+        assertEquals(1, validator.validate(
+                Request.post().path("/application-range").mediaType("application/json").body("{\"name\":7}")).size());
+    }
+
+    /**
      * A JSON sequence is not one document: without an itemSchema it is not validated, as before.
      */
     @Test

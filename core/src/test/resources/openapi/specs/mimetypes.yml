@@ -92,6 +92,16 @@ paths:
       responses:
         '200':
           description: OK
+  /application-range:
+    post:
+      requestBody:
+        content:
+          application/*:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
 
 components:
   schemas:

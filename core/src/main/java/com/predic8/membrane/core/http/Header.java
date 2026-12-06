@@ -728,14 +728,6 @@ public class Header {
         };
     }
 
-    /**
-     * Whether there are several Content-Type lines, even identical ones. A sender must not generate
-     * them (RFC 9110, section 5.3), and recipients may disagree on which of them counts.
-     */
-    public boolean hasSeveralContentTypes() {
-        return getNumberOf(CONTENT_TYPE) > 1;
-    }
-
     public int getNumberOf(String headerName) {
         return (int) filterByHeaderName(headerName).count();
     }
