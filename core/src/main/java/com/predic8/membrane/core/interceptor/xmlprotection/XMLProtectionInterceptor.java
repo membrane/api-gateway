@@ -169,6 +169,10 @@ public class XMLProtectionInterceptor extends AbstractBodyProtectionInterceptor 
             // XMLProtector uses once past the declaration: a broken or unsupported encoding
             // attribute is not a security concern, so telling the sender what to fix is safe here.
             return Inspection.failed(reject(exc, Rejected.at("XML declaration has an invalid or unsupported encoding", e), origin));
+        } catch (IllegalArgumentException e) {
+            // Charset.forName() with a charset Java does not know or a name that is not legal, e.g.
+            // from the Content-Type: the sender's to fix, like a broken encoding declaration.
+            return Inspection.failed(reject(exc, new Rejected("Unsupported charset: " + escapeControlCharsForLog(e.getMessage())), origin));
         }
         return scanAndRewrite(exc, document.get(), charset, origin);
     }

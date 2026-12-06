@@ -20,6 +20,8 @@ import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.router.DefaultRouter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -133,6 +135,19 @@ class XMLProtectionInterceptorTest {
         assertEquals(ABORT, interceptor().handleRequest(exc));
         assertRejectedByPolicy(exc);
         assertTrue(bodyOf(exc).contains("invalid or unsupported encoding"), bodyOf(exc));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-real-charset", "bad name"})
+    void unsupportedCharsetInContentTypeIsRejected(String charset) throws Exception {
+        Exchange exc = post("/")
+                .contentType("application/xml; charset=\"%s\"".formatted(charset))
+                .body("<foo/>")
+                .buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertRejectedByPolicy(exc);
+        assertTrue(bodyOf(exc).contains("Unsupported charset"), bodyOf(exc));
     }
 
     /**
