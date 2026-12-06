@@ -16,6 +16,7 @@ package com.predic8.membrane.core.transport.http;
 
 import com.predic8.membrane.core.config.security.*;
 import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.*;
@@ -27,18 +28,25 @@ import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
 import org.mockito.*;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.predic8.membrane.core.http.Header.EXPECT;
 import static com.predic8.membrane.core.http.Header.PROXY_AUTHORIZATION;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.HttpUtil.readLine;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -131,6 +139,166 @@ class HttpClientTest {
             }
 
             assertEquals(List.of(1, 2), backend.getConnectionNumbers());
+        }
+    }
+
+    /**
+     * A request with <code>Expect: 100-continue</code> is sent without its body until the backend answers 100 Continue.
+     */
+    @Nested
+    class ExpectContinue {
+
+        /**
+         * A backend that answers with a final status at once may still read the content the request announced
+         * (RFC 9110, section 10.1.1). That content was never sent, so the next request must not go over the same
+         * connection: the backend would read its beginning as the content. A response without a body, e.g. a 204,
+         * is complete as soon as it arrives.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 6\r\n\r\ndenied",
+                "HTTP/1.1 204 No Content\r\n\r\n"})
+        void connectionIsNotReusedWhenTheAnnouncedContentWasNotSent(final String earlyResponse) throws Exception {
+            try (final var backend = ExpectingBackend.answeringAtOnceWith(earlyResponse);
+                 final var httpClient = new HttpClient()) {
+                final var expecting = expectingRequest();
+                callBackend(httpClient, expecting, backend.getPort());
+                // Completes the body, which hands the connection back or closes it
+                expecting.getResponse().getBodyAsStringDecoded();
+
+                final var next = get("/next").buildExchange();
+                callBackend(httpClient, next, backend.getPort());
+                assertEquals("ok", next.getResponse().getBodyAsStringDecoded());
+
+                assertEquals(List.of("POST /expecting HTTP/1.1", "GET /next HTTP/1.1"), backend.getRequestLines());
+                assertEquals(2, backend.getConnections());
+            }
+        }
+
+        @Test
+        void connectionIsReusedOnceTheContentWasSent() throws Exception {
+            try (final var backend = ExpectingBackend.continuingFirst();
+                 final var httpClient = new HttpClient()) {
+                final var expecting = expectingRequest();
+                callBackend(httpClient, expecting, backend.getPort());
+                assertEquals("ok", expecting.getResponse().getBodyAsStringDecoded());
+
+                final var next = get("/next").buildExchange();
+                callBackend(httpClient, next, backend.getPort());
+                assertEquals("ok", next.getResponse().getBodyAsStringDecoded());
+
+                assertEquals(List.of("POST /expecting HTTP/1.1", "GET /next HTTP/1.1"), backend.getRequestLines());
+                assertEquals(1, backend.getConnections());
+            }
+        }
+
+        private static Exchange expectingRequest() throws Exception {
+            final var payload = "hello".getBytes(US_ASCII);
+            return post("/expecting")
+                    .header(EXPECT, "100-continue")
+                    .body(payload.length, new ByteArrayInputStream(payload))
+                    .buildExchange();
+        }
+
+        /**
+         * The destination keeps the request's path, which the backend sees in the request line.
+         */
+        private static void callBackend(final HttpClient httpClient, final Exchange exc, final int port) throws Exception {
+            exc.setDestinations(List.of("http://localhost:%d%s".formatted(port, exc.getRequest().getUri())));
+            httpClient.call(exc);
+        }
+
+        /**
+         * A backend that records the request line of every request and counts its connections. It answers a request
+         * with <code>Expect: 100-continue</code> either with 100 Continue before it reads the content, or at once with
+         * a final response and then reads the content all the same, as RFC 9110, section 10.1.1 allows. It answers
+         * 200 otherwise.
+         */
+        private static final class ExpectingBackend implements AutoCloseable {
+
+            private final ServerSocket server = new ServerSocket(0);
+            private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+            private final List<String> requestLines = new CopyOnWriteArrayList<>();
+            private final AtomicInteger connections = new AtomicInteger();
+
+            /**
+             * The response to a request with <code>Expect: 100-continue</code> before its content is read, or null to
+             * answer 100 Continue first.
+             */
+            private final String earlyResponse;
+
+            private ExpectingBackend(final String earlyResponse) throws IOException {
+                this.earlyResponse = earlyResponse;
+                executor.submit(this::accept);
+            }
+
+            static ExpectingBackend continuingFirst() throws IOException {
+                return new ExpectingBackend(null);
+            }
+
+            static ExpectingBackend answeringAtOnceWith(final String response) throws IOException {
+                return new ExpectingBackend(response);
+            }
+
+            int getPort() {
+                return server.getLocalPort();
+            }
+
+            List<String> getRequestLines() {
+                return List.copyOf(requestLines);
+            }
+
+            int getConnections() {
+                return connections.get();
+            }
+
+            private void accept() {
+                try {
+                    while (true) {
+                        final var socket = server.accept();
+                        connections.incrementAndGet();
+                        executor.submit(() -> answer(socket));
+                    }
+                } catch (IOException e) {
+                    // closed
+                }
+            }
+
+            private void answer(final Socket socket) {
+                try (socket) {
+                    socket.setSoTimeout(TIMEOUT_MILLIS);
+                    final var in = new BufferedInputStream(socket.getInputStream());
+                    final var out = socket.getOutputStream();
+                    while (true) {
+                        requestLines.add(readLine(in));
+                        final var header = new Header(in);
+                        final var contentLength = header.hasContentLength() ? (int) header.getContentLength() : 0;
+                        if (header.is100ContinueExpected() && earlyResponse != null) {
+                            write(out, earlyResponse);
+                            in.readNBytes(contentLength);
+                            continue;
+                        }
+                        if (header.is100ContinueExpected())
+                            write(out, "HTTP/1.1 100 Continue\r\n\r\n");
+                        in.readNBytes(contentLength);
+                        write(out, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                    }
+                } catch (Exception e) {
+                    // the client closed the connection, or the backend was closed
+                }
+            }
+
+            private static void write(final OutputStream out, final String message) throws IOException {
+                out.write(message.getBytes(US_ASCII));
+                out.flush();
+            }
+
+            @Override
+            public void close() throws IOException {
+                server.close();
+                // Interrupts the reads on connections that are still open, which a virtual thread allows
+                executor.shutdownNow();
+            }
         }
     }
 

@@ -86,9 +86,10 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         trace(exchange.getResponse());
 
-        readFinalResponse(exchange, ct.con());
+        final var bodyUnsent = readFinalResponse(exchange, ct.con());
         exchange.getResponse().getHeader().removeFieldsNamedInConnection();
         closeIfContentLeftUnread(exchange, ct.con());
+        closeAfterResponseIfContentLeftUnsent(exchange.getRequest(), bodyUnsent, ct.con());
 
         // Only HTTP 1?
         exchange.setReceived();
@@ -177,8 +178,11 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
      * RFC 9110 §15.2: a 1xx other than 101 is followed by the final response on the same connection.
      * Membrane does not relay interim responses, so they are dropped. The first 100 Continue releases a
      * body held back by <code>Expect: 100-continue</code>, whatever interim responses came before it.
+     *
+     * @return whether a body held back by <code>Expect: 100-continue</code> was never sent, because the final response
+     *         came without a 100 Continue
      */
-    private void readFinalResponse(Exchange exchange, Connection c) throws IOException, EndOfStreamException {
+    private boolean readFinalResponse(Exchange exchange, Connection c) throws IOException, EndOfStreamException {
         Response response = exchange.getResponse();
         boolean bodyPending = exchange.getRequest().getHeader().is100ContinueExpected();
         while (response.getStatusCode() < 200 && response.getStatusCode() >= 100 && response.getStatusCode() != 101) {
@@ -191,6 +195,18 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             }
             response.read(c.in, !exchange.getRequest().isHEADRequest());
         }
+        return bodyPending;
+    }
+
+    /**
+     * The request announced content that was held back by <code>Expect: 100-continue</code> and never sent, as the
+     * backend answered with a final status instead of 100 Continue. The backend may still read that content (RFC 9110,
+     * section 10.1.1), and would take the beginning of the next request on the connection for it. So the
+     * connection is closed once the response is complete.
+     */
+    private static void closeAfterResponseIfContentLeftUnsent(Request request, boolean bodyUnsent, Connection c) {
+        if (bodyUnsent && !request.shouldNotContainBody())
+            c.closeAfterResponse();
     }
 
     /**
