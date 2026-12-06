@@ -77,15 +77,20 @@ public class NtlmInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
-        String originalRequestUrl = buildRequestUrl(exc);
-        Connection stableConnection = exc.getTargetConnection();
-
         if(exc.getResponse().getHeader().getWwwAuthenticate() == null)
             return CONTINUE;
 
         List<HeaderField> wwwAuthenticate = exc.getResponse().getHeader().getValues(new HeaderName(WWW_AUTHENTICATE));
         if(wwwAuthenticate.stream().noneMatch(h -> h.getValue().equalsIgnoreCase("ntlm")))
             return CONTINUE;
+
+        // A response without a body, e.g. to a HEAD request, released its backend connection when it arrived
+        final var stableConnection = exc.getTargetConnection();
+        if (stableConnection == null) {
+            LOG.debug("No backend connection left for the NTLM handshake, passing the challenge on.");
+            return CONTINUE;
+        }
+        final var originalRequestUrl = buildRequestUrl(exc);
 
         prepareStreamByEmptyingIt(exc);
 
