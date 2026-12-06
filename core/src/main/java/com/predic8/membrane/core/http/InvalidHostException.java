@@ -15,8 +15,8 @@
 package com.predic8.membrane.core.http;
 
 /**
- * Thrown when a request has no <tt>Host</tt> although it needs one, more than one, or an invalid value. The request is
- * answered with 400 Bad Request (RFC 9112 &sect;3.2), see {@link Request#rejectInvalidHost()}.
+ * Thrown when a request has no <code>Host</code> although it needs one, more than one, or an invalid value. The
+ * request is answered with 400 Bad Request (RFC 9112, section 3.2), see {@link Request#rejectInvalidHost()}.
  */
 public class InvalidHostException extends MalformedHeaderException {
 
