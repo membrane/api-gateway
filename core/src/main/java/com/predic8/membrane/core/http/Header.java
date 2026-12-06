@@ -64,7 +64,8 @@ public class Header {
     /**
      * The most fields an HTTP/1 header section read from a stream may have, see {@link #Header(InputStream, boolean)}.
      * Each line is already limited by {@link com.predic8.membrane.core.util.HttpUtil#MAX_LINE_LENGTH}, so this bounds
-     * the memory a header section takes. Set with the system property <code>membrane.core.http.header.maxfields</code>.
+     * the memory a header section takes. Set with the system property <code>membrane.core.http.header.maxfields</code>;
+     * zero or less means no limit.
      */
     public static final int MAX_HEADER_FIELDS = Integer.getInteger("membrane.core.http.header.maxfields", 100);
 
@@ -198,17 +199,25 @@ public class Header {
      * @param stripWhitespaceBeforeColon true when parsing a response, false when parsing a request
      */
     public Header(InputStream in, boolean stripWhitespaceBeforeColon) throws IOException, EndOfStreamException {
+        this(in, stripWhitespaceBeforeColon, MAX_HEADER_FIELDS);
+    }
+
+    /**
+     * @param maxFields the most fields the header section may have; zero or less means no limit
+     * @see #Header(InputStream, boolean)
+     */
+    Header(final InputStream in, final boolean stripWhitespaceBeforeColon, final int maxFields) throws IOException, EndOfStreamException {
         String line;
         while (!(line = readLine(in)).isEmpty()) {
-            if (fields.size() == MAX_HEADER_FIELDS)
-                throw tooManyFields();
+            if (maxFields > 0 && fields.size() >= maxFields)
+                throw tooManyFields(maxFields);
             add(parseFieldLine(line, stripWhitespaceBeforeColon));
         }
     }
 
-    private static TooManyHeaderFieldsException tooManyFields() {
-        log.info("Header section with more than {} fields. Rejecting the message.", MAX_HEADER_FIELDS);
-        return new TooManyHeaderFieldsException("More than %d header fields.".formatted(MAX_HEADER_FIELDS));
+    private static TooManyHeaderFieldsException tooManyFields(final int maxFields) {
+        log.info("Header section with more than {} fields. Rejecting the message.", maxFields);
+        return new TooManyHeaderFieldsException("More than %d header fields.".formatted(maxFields));
     }
 
     /**

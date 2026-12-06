@@ -708,6 +708,15 @@ class HeaderTest {
             assertThrows(TooManyHeaderFieldsException.class, () -> new Header(fields(MAX_HEADER_FIELDS + 1), response));
         }
 
+        /**
+         * Zero or less turns the limit off, as for the maximum line length.
+         */
+        @ParameterizedTest
+        @ValueSource(ints = {0, -1})
+        void noLimitWithZeroOrLessMaxFields(int maxFields) throws Exception {
+            assertEquals(MAX_HEADER_FIELDS + 1, new Header(fields(MAX_HEADER_FIELDS + 1), false, maxFields).getAllHeaderFields().length);
+        }
+
         private static InputStream fields(int count) {
             final var sb = new StringBuilder();
             for (var i = 0; i < count; i++)
