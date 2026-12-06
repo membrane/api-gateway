@@ -62,10 +62,10 @@ public class Header {
     private static final Logger log = LoggerFactory.getLogger(Header.class.getName());
 
     /**
-     * The most fields an HTTP/1 header section read from a stream may have, see {@link #Header(InputStream, boolean)}.
-     * Each line is already limited by {@link com.predic8.membrane.core.util.HttpUtil#MAX_LINE_LENGTH}, so this bounds
-     * the memory a header section takes. Set with the system property <code>membrane.core.http.header.maxfields</code>;
-     * zero or less means no limit.
+     * The most fields an HTTP/1 header section read from a stream may have, see {@link #Header(InputStream, boolean)},
+     * and the most fields the trailer section of a chunked body may have. Each line is already limited by
+     * {@link com.predic8.membrane.core.util.HttpUtil#MAX_LINE_LENGTH}, so this bounds the memory such a section takes.
+     * Set with the system property <code>membrane.core.http.header.maxfields</code>; zero or less means no limit.
      */
     public static final int MAX_HEADER_FIELDS = Integer.getInteger("membrane.core.http.header.maxfields", 100);
 
