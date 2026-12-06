@@ -26,6 +26,7 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Map;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
@@ -284,6 +285,16 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
         @Test
         void missingContentTypeIsParsed() throws URISyntaxException {
             assertTrue(eval("$.a", post("/foo").body("{\"a\":1}").buildExchange()));
+        }
+
+        /**
+         * A recipient may read the body by the second line, so the first one must not hide the JSON.
+         */
+        @Test
+        void severalContentTypesWithJsonAreParsed() throws URISyntaxException {
+            var exc = post("/foo").contentType("image/png").body("{\"a\":1}").buildExchange();
+            exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
+            assertTrue(eval("$.a", exc));
         }
 
         @Test
