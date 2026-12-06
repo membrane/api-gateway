@@ -116,8 +116,12 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     private Outcome handle(Exchange exc, Flow flow) {
         try {
             var message = getMessage(exc, flow);
-            if (!message.isBodyEmpty() && message.getHeader().isContentTypeAmbiguous())
-                return rejectAmbiguousContentType(exc, flow);
+            if (!message.isBodyEmpty() && message.getHeader().isContentTypeAmbiguous()) {
+                if (onDetect == OnDetect.BLOCK)
+                    return rejectAmbiguousContentType(exc, flow);
+                // warn never blocks: log it and scan as before, by the first Content-Type line.
+                log.info("{} with several Content-Type header fields or one that does not parse, but onDetect=warn, passing through", flow);
+            }
 
             var hit = protection.scan(message);
             if (hit.isEmpty())
@@ -161,7 +165,8 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     /**
      * The scanner picks JSON, form or text by the Content-Type. With several Content-Type lines, or one
      * whose type and subtype do not parse, the backend may read the body as another type than the
-     * scanner did, so such a body is not scanned but rejected.
+     * scanner did, so such a body is not scanned but rejected. With <code>onDetect: warn</code> it is only
+     * logged.
      */
     private Outcome rejectAmbiguousContentType(Exchange exc, Flow flow) {
         boolean request = flow == Flow.REQUEST;
@@ -207,6 +212,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     /**
      * @description What to do on detection: <code>block</code> rejects a detected request with HTTP 400 and a
      * detected response with HTTP 502; <code>warn</code> only logs, allowing the message through (useful while tuning).
+     * The same applies to a body with several Content-Type header fields, or with one whose type does not parse.
      * @default block
      */
     @MCAttribute

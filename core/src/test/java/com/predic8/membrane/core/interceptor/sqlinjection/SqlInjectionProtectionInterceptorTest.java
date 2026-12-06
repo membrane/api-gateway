@@ -136,6 +136,22 @@ class SqlInjectionProtectionInterceptorTest {
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
     }
 
+    /**
+     * warn never blocks: an ambiguous Content-Type is only logged, like detection.
+     */
+    @Test
+    void warnModePassesBodyWithSeveralContentTypes() throws Exception {
+        SqlInjectionProtectionInterceptor warn = new SqlInjectionProtectionInterceptor();
+        warn.setOnDetect(OnDetect.WARN);
+        warn.init(new DefaultRouter());
+
+        Exchange exc = post("/api").contentType(APPLICATION_JSON).body("{\"name\":\"Alice\"}").buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
+
+        assertEquals(CONTINUE, warn.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
     @Test
     void warnModeDoesNotBlock() throws Exception {
         SqlInjectionProtectionInterceptor warn = new SqlInjectionProtectionInterceptor();
