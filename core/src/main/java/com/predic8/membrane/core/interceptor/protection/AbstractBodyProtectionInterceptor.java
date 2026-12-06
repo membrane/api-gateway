@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes.SKIP;
 
 /**
  * Applies a document-level check to every document a message carries: the whole body, or - when the
@@ -105,11 +106,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
 
     private Outcome inspectBody(Exchange exc, Message message) {
         Origin origin = Origin.body(message.getHeader());
-        Treatment treatment = treatmentOf(origin);
-        if (treatment == Treatment.SKIP)
-            return CONTINUE;
-        if (treatment == Treatment.REJECT)
-            return rejectOtherContentType(exc, origin);
+        if (!holdsInspectableContent(origin))
+            return skipOrReject(exc, origin);
 
         Inspection inspection = inspectDocument(exc, message::getBodyAsStreamDecoded, origin);
         if (inspection.rewritten() != null)
@@ -145,6 +143,12 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
         return CONTINUE;
     }
 
+    private Outcome skipOrReject(Exchange exc, Origin origin) {
+        if (otherContentTypes == SKIP)
+            return CONTINUE;
+        return rejectOtherContentType(exc, origin);
+    }
+
     /**
      * Runs the check over the inspectable parts, remembering the first part that was not accepted and
      * every part the check rewrote.
@@ -173,15 +177,14 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
                 outcome = rejectUnprocessableBody(exc, origin, AMBIGUOUS_CONTENT_TYPE);
                 return PartAction.STOP;
             }
-            return switch (treatmentOf(origin)) {
-                case INSPECT -> PartAction.INSPECT;
-                case SKIP -> PartAction.SKIP;
-                case REJECT -> {
-                    // Rejecting needs the header only, so the offending body is never buffered.
-                    outcome = rejectOtherContentType(exc, origin);
-                    yield PartAction.STOP;
-                }
-            };
+            if (holdsInspectableContent(origin))
+                return PartAction.INSPECT;
+            if (otherContentTypes == SKIP)
+                return PartAction.SKIP;
+
+            // Rejecting needs the header only, so the offending body is never buffered.
+            outcome = rejectOtherContentType(exc, origin);
+            return PartAction.STOP;
         }
 
         @Override
@@ -191,22 +194,6 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
             if (inspection.rewritten() != null)
                 rewrites.put(index, inspection.rewritten());
         }
-    }
-
-    /**
-     * What to do with one document: the whole body, or one part of a multipart body.
-     */
-    private enum Treatment {INSPECT, SKIP, REJECT}
-
-    /**
-     * Content of the plugin's own type is inspected. Other content is skipped or rejected as
-     * {@code otherContentTypes} says. An ambiguous Content-Type never gets here, see
-     * {@link Header#isContentTypeAmbiguous()}.
-     */
-    private Treatment treatmentOf(Origin origin) {
-        if (holdsInspectableContent(origin))
-            return Treatment.INSPECT;
-        return otherContentTypes == OtherContentTypes.REJECT ? Treatment.REJECT : Treatment.SKIP;
     }
 
     /**
