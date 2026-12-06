@@ -466,6 +466,55 @@ class HttpServerHandlerTest {
         }
 
         /**
+         * RFC 9110, section 7.6.1 applies to the trailer of a chunked body as well. The fixed hop-by-hop fields are
+         * removed from it, as from the header.
+         */
+        @Test
+        void requestTrailerFieldsAreNotForwarded() throws Exception {
+            final var forwarded = forward("""
+                    POST / HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: X-Hop\r
+                    Transfer-Encoding: chunked\r
+                    \r
+                    5\r
+                    hello\r
+                    0\r
+                    X-Hop: for this connection only\r
+                    Keep-Alive: timeout=5\r
+                    X-Kept: 1\r
+                    \r
+                    """, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+
+            final var trailer = forwarded.request().getBody().getTrailer();
+            assertNull(trailer.getFirstValue("X-Hop"));
+            assertNull(trailer.getFirstValue(KEEP_ALIVE));
+            assertEquals("1", trailer.getFirstValue("X-Kept"));
+        }
+
+        @Test
+        void responseTrailerFieldsAreNotForwarded() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
+                    HTTP/1.1 200 OK\r
+                    Connection: X-Secret\r
+                    Transfer-Encoding: chunked\r
+                    \r
+                    5\r
+                    hello\r
+                    0\r
+                    X-Secret: for this connection only\r
+                    Keep-Alive: timeout=5\r
+                    X-Kept: 1\r
+                    \r
+                    """);
+
+            final var trailer = forwarded.response().getBody().getTrailer();
+            assertNull(trailer.getFirstValue("X-Secret"));
+            assertNull(trailer.getFirstValue(KEEP_ALIVE));
+            assertEquals("1", trailer.getFirstValue("X-Kept"));
+        }
+
+        /**
          * Sends the request through the gateway to a backend that answers with the given response.
          *
          * @return the request as the backend received it and the response as the client received it
@@ -478,6 +527,7 @@ class HttpServerHandlerTest {
                     try (final var peer = backend.accept()) {
                         final var received = new Request();
                         received.read(peer.getInputStream(), true);
+                        received.readBody();
                         peer.getOutputStream().write(backendResponse.getBytes(US_ASCII));
                         peer.getOutputStream().flush();
                         return received;
@@ -492,7 +542,8 @@ class HttpServerHandlerTest {
                     client.getOutputStream().write(request.getBytes(US_ASCII));
                     final var in = new BufferedInputStream(client.getInputStream());
                     final var response = new Response();
-                    response.read(in, false);
+                    response.read(in, true);
+                    response.readBody();
                     return new Forwarded(backendTask.get(TIMEOUT_MILLIS, MILLISECONDS), response, isClosed(client, in));
                 }
             }

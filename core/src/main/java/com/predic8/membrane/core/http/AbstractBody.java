@@ -583,4 +583,13 @@ public abstract class AbstractBody {
 	public boolean hasTrailer() {
 		return false;
 	}
+
+	/**
+	 * Removes the given fields from the trailer when it is read: they apply to the connection the message arrived on.
+	 * A body without a trailer ignores them, and a trailer set with {@link #setTrailer(Header)} keeps them.
+	 *
+	 * @param fieldNames names of the fields, ignoring case
+	 */
+	public void removeFromTrailer(List<String> fieldNames) {
+	}
 }

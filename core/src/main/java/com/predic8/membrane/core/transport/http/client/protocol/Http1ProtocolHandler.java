@@ -87,7 +87,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         trace(exchange.getResponse());
 
         final var bodyUnsent = readFinalResponse(exchange, ct.con());
-        exchange.getResponse().getHeader().removeFieldsNamedInConnection();
+        exchange.getResponse().removeFieldsNamedInConnection();
         closeIfContentLeftUnread(exchange, ct.con());
         closeAfterResponseIfContentLeftUnsent(exchange.getRequest(), bodyUnsent, ct.con());
 
