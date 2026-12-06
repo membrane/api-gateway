@@ -118,5 +118,23 @@ class URIValidationUtilTest {
         void malformedPercentEncodingIsInvalid(String host) {
             assertFalse(isValidHostFieldValue(host));
         }
+
+        /**
+         * RFC 3986, section 3.2.2: in brackets, an IPv6 address, also with a zone ID after <code>%25</code> (RFC 6874), or
+         * an IPvFuture.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"[2001:db8::1]", "[::ffff:192.0.2.1]:80", "[fe80::1%25en1]", "[fe80::1%25a%2Fb]",
+                "[v1.fe80::a+en1]", "[V1F.x]"})
+        void ipLiteral(String host) {
+            assertTrue(isValidHostFieldValue(host));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"[localhost]", "[192.0.2.1]", "[g::1]", "[::1::2]", "[12345::]", "[:::]", "[[::1]",
+                "[::1%25]", "[fe80::1%25a!b]", "[fe80::1%41]", "[v.x]", "[v1.]", "[v1x]"})
+        void malformedIpLiteralIsInvalid(String host) {
+            assertFalse(isValidHostFieldValue(host));
+        }
     }
 }

@@ -16,6 +16,8 @@ package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.core.util.ip.IPv6Util;
 
+import static com.predic8.membrane.core.util.NetworkUtil.parseIpLiteral;
+
 public final class URIValidationUtil {
 
     private URIValidationUtil() {}
@@ -123,7 +125,8 @@ public final class URIValidationUtil {
     /**
      * Checks the value of a <code>Host</code> field: <code>uri-host [ ":" port ]</code> (RFC 9112, section 3.2), where
      * the port may be empty. An empty value is valid. Unlike an authority, it has no user-info. A <code>%</code> has to
-     * start a percent-encoded octet, also in the zone ID of an IP literal (RFC 6874).
+     * start a percent-encoded octet, also in the zone ID of an IP literal (RFC 6874). An IP literal has to be an IPv6
+     * address or an IPvFuture, see {@link #isValidIpLiteral(String)}.
      */
     public static boolean isValidHostFieldValue(String host) {
         if (host.isEmpty())
@@ -133,11 +136,51 @@ public final class URIValidationUtil {
             return false;
         try {
             validatePctEncoding(host, "Host");
-            parseHostPort(host, true);
-            return true;
+            final var hostPort = parseHostPort(host, true);
+            return !isIP6Literal(host) || isValidIpLiteral(hostPort.host());
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    /**
+     * Checks the syntax of <code>IP-literal = "[" ( IPv6address / IPv6addrz / IPvFuture ) "]"</code> (RFC 3986, section
+     * 3.2.2, and RFC 6874, section 2), with <code>IPv6addrz = IPv6address "%25" ZoneID</code>. Expects every
+     * <code>%</code> to start a percent-encoded octet.
+     * <p>
+     * Only the <code>Host</code> field is checked this way: {@link #parseHostPort(String, boolean)} checks the
+     * characters of an IP literal only.
+     *
+     * @param bracketed the IP literal with its brackets, e.g. <code>[::1]</code>
+     */
+    private static boolean isValidIpLiteral(String bracketed) {
+        final var literal = bracketed.substring(1, bracketed.length() - 1);
+        if (literal.startsWith("v") || literal.startsWith("V"))
+            return isIpFuture(literal);
+        final var percent = literal.indexOf('%');
+        if (percent >= 0 && !isZoneId(literal.substring(percent)))
+            return false;
+        final var address = percent < 0 ? literal : literal.substring(0, percent);
+        // With a colon, parseIpLiteral parses an IPv6 address only, without a DNS lookup
+        return address.contains(":") && parseIpLiteral(address).isPresent();
+    }
+
+    /**
+     * <code>"%25" ZoneID</code>, with <code>ZoneID = 1*( unreserved / pct-encoded )</code>
+     */
+    private static boolean isZoneId(String percentAndZone) {
+        return percentAndZone.startsWith("%25") && percentAndZone.length() > 3 &&
+               percentAndZone.substring(3).chars().allMatch(c -> isUnreserved((char) c) || c == '%');
+    }
+
+    /**
+     * <code>IPvFuture = "v" 1*HEXDIG "." 1*( unreserved / sub-delims / ":" )</code>
+     */
+    private static boolean isIpFuture(String literal) {
+        final var dot = literal.indexOf('.');
+        return dot > 1 && dot < literal.length() - 1 &&
+               literal.substring(1, dot).chars().allMatch(c -> isHex((char) c)) &&
+               literal.substring(dot + 1).chars().allMatch(c -> isUnreserved((char) c) || isSubDelims((char) c) || c == ':');
     }
 
     static HostPort parseIPv4OrHostname(String hostAndPort, boolean validateHostCharacters) {
