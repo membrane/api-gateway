@@ -88,6 +88,40 @@ class NtlmInterceptorTest {
         }
     }
 
+    /**
+     * A backend may challenge a connection it authenticated before, e.g. IIS with <code>authPersistSingleRequest</code>.
+     * That connection is bound to the client connection, so the new handshake runs on it: on another connection, it
+     * would stay open without being used.
+     */
+    @Test
+    void reChallengeOnTheBoundConnectionIsAnsweredOnIt() throws Exception {
+        try (final var backend = new NtlmBackend()) {
+            final var gatewayPort = startGateway(backend.getPort());
+
+            try (final var client = new Socket("localhost", gatewayPort)) {
+                final var in = new BufferedInputStream(client.getInputStream());
+                for (var i = 0; i < 2; i++) {
+                    client.getOutputStream().write("""
+                            GET / HTTP/1.1\r
+                            Host: localhost\r
+                            X-NTLM-User: alice\r
+                            X-NTLM-Pass: secret\r
+                            \r
+                            """.getBytes(US_ASCII));
+                    final var response = new Response();
+                    response.read(in, true);
+                    assertEquals(200, response.getStatusCode());
+                    assertEquals("authenticated", response.getBodyAsStringDecoded());
+                }
+            }
+
+            final var received = backend.getReceived();
+            assertEquals(List.of(0, 1, 3, 0, 1, 3), received.stream().map(Received::ntlmMessageType).toList());
+            final var bound = received.get(2).connection();
+            assertEquals(List.of(bound, bound, bound, bound), received.subList(2, 6).stream().map(Received::connection).toList());
+        }
+    }
+
     private int startGateway(final int backendPort) throws Exception {
         final var gatewayPort = freePort();
         final var gateway = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", gatewayPort), "localhost", backendPort);

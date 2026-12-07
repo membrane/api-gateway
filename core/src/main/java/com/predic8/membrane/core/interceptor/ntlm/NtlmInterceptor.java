@@ -125,6 +125,10 @@ public class NtlmInterceptor extends AbstractInterceptor {
      * response without a body, e.g. to a HEAD request, released it when it arrived. The negotiate message gets a
      * connection from the client, which its <code>Authorization</code> field binds to it, see
      * {@link Request#isBindTargetConnectionToIncoming()}.
+     * <p>
+     * Only a connection that is bound to the client connection outlives reading the challenge: the backend challenged a
+     * connection that an earlier handshake authenticated. The negotiate message is sent on that connection, which
+     * would otherwise stay open without being used.
      */
     private Exchange authenticate(Exchange exc, String originalRequestUrl, String user, String pass, String domain, String workstation) throws Exception {
         var resT1 = createT1MessageRequest(exc, originalRequestUrl);
@@ -143,7 +147,9 @@ public class NtlmInterceptor extends AbstractInterceptor {
     }
 
     private Exchange createT1MessageRequest(Exchange exc, String originalRequestUrl) throws URISyntaxException, NTLMEngineException {
-        return createHandshakeRequest(exc, originalRequestUrl, NTLMEngineTrampoline.getResponseFor(null,null,null,null,null));
+        final var reqT1 = createHandshakeRequest(exc, originalRequestUrl, NTLMEngineTrampoline.getResponseFor(null,null,null,null,null));
+        reqT1.setTargetConnection(exc.getTargetConnection());
+        return reqT1;
     }
 
     /**
