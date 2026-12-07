@@ -614,4 +614,71 @@ public class ChunkedBodyTest {
         }
     }
 
+    /**
+     * The fields are removed from the trailer however the body is read, ignoring case.
+     */
+    @Nested
+    class RemoveFromTrailer {
+
+        private static ChunkedBody bodyRemovingHopFields() {
+            final var body = new ChunkedBody(new ByteArrayInputStream(("5" + CRLF + "hello" + CRLF + "0" + CRLF +
+                    "X-Hop: 1" + CRLF + "Keep-Alive: timeout=5" + CRLF + "X-Kept: 2" + CRLF + CRLF).getBytes(US_ASCII)));
+            body.removeFromTrailer(List.of("x-hop", "Keep-Alive"));
+            return body;
+        }
+
+        private static void assertOnlyKeptField(final Header trailer) {
+            assertNull(trailer.getFirstValue("X-Hop"));
+            assertNull(trailer.getFirstValue("Keep-Alive"));
+            assertEquals("2", trailer.getFirstValue("X-Kept"));
+        }
+
+        @Test
+        void read() {
+            final var body = bodyRemovingHopFields();
+            body.read();
+            assertOnlyKeptField(body.getTrailer());
+        }
+
+        @Test
+        void readAsStream() throws IOException {
+            final var body = bodyRemovingHopFields();
+            assertEquals("hello", new String(body.getContentAsStream().readAllBytes(), US_ASCII));
+            assertOnlyKeptField(body.getTrailer());
+        }
+
+        @Test
+        void discard() {
+            final var body = bodyRemovingHopFields();
+            body.discard();
+            assertOnlyKeptField(body.getTrailer());
+        }
+
+        @Test
+        void writeStreamed() throws IOException {
+            final var body = bodyRemovingHopFields();
+            final var out = new ByteArrayOutputStream();
+
+            body.write(new ChunkedBodyTransferer(out), false);
+
+            assertOnlyKeptField(body.getTrailer());
+            final var written = out.toString(US_ASCII);
+            assertTrue(written.contains("X-Kept: 2"), written);
+            assertFalse(written.contains("X-Hop"), written);
+            assertFalse(written.contains("Keep-Alive"), written);
+        }
+
+        @Test
+        void trailerSetLaterKeepsTheFields() {
+            final var body = bodyRemovingHopFields();
+            body.read();
+            final var trailer = new Header();
+            trailer.add("X-Hop", "1");
+
+            body.setTrailer(trailer);
+
+            assertEquals("1", body.getTrailer().getFirstValue("X-Hop"));
+        }
+    }
+
 }
