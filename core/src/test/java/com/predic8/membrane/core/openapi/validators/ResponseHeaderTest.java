@@ -16,6 +16,8 @@ package com.predic8.membrane.core.openapi.validators;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.net.*;
 
@@ -204,5 +206,37 @@ class ResponseHeaderTest extends AbstractValidatorTest {
         exc.setRequest(Request.get(path).build());
         exc.setOriginalRequestUri(path);
         return exc;
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Ids|1,2,3",
+            "X-Color|R,100,G,200",
+            "X-Exploded-Color|R=100,G=200"
+    })
+    void structuredHeader(String name, String value) throws Exception {
+        assertTrue(validateStructuredHeader(name, value).isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Ids|1,a",
+            "X-Color|R,red",
+            "X-Color|R,1,G",
+            "X-Exploded-Color|R=1,B=2",
+            "X-Exploded-Color|R=1,G"
+    })
+    void invalidStructuredHeader(String name, String value) throws Exception {
+        final var errors = validateStructuredHeader(name, value);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
+        assertEquals(name, errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+    }
+
+    private ValidationErrors validateStructuredHeader(String name, String value) throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header(name, value).build());
+        return validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
     }
 }

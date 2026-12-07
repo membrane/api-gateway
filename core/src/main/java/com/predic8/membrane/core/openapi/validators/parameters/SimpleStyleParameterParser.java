@@ -17,6 +17,8 @@ package com.predic8.membrane.core.openapi.validators.parameters;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.headers.Header;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 
 import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
@@ -25,9 +27,10 @@ import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasObjectType;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.isExplode;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
+import static java.lang.Boolean.TRUE;
 
 /**
- * Parses a value of style simple, the style of path and header parameters.
+ * Parses a value of style simple, the style of path parameters and of request and response headers.
  * The items of an array are separated by commas, with or without explode.
  * An object is a list of name,value pairs, or with explode of name=value pairs.
  * The value is not decoded: a path parameter is already URL-decoded, so a percent-encoded comma or equals sign
@@ -43,11 +46,23 @@ public final class SimpleStyleParameterParser {
      * @throws ParameterParsingException if an object is not a list of name/value pairs
      */
     public static Object parse(OpenAPI api, Parameter parameter, String value) {
-        final var schema = resolveRef(api, parameter.getSchema());
+        return parse(api, parameter.getSchema(), isExplode(parameter), value);
+    }
+
+    /**
+     * @return an ArrayNode or ObjectNode if the schema of the response header is an array or object, otherwise the value as it is
+     * @throws ParameterParsingException if an object is not a list of name/value pairs
+     */
+    public static Object parse(OpenAPI api, Header header, String value) {
+        return parse(api, header.getSchema(), TRUE.equals(header.getExplode()), value);
+    }
+
+    private static Object parse(OpenAPI api, Schema<?> unresolvedSchema, boolean explode, String value) {
+        final var schema = resolveRef(api, unresolvedSchema);
         if (hasArrayType(schema))
             return parseArray(value);
         if (hasObjectType(schema))
-            return isExplode(parameter) ? parseExplodedObject(value) : parseObject(value);
+            return explode ? parseExplodedObject(value) : parseObject(value);
         return value;
     }
 
