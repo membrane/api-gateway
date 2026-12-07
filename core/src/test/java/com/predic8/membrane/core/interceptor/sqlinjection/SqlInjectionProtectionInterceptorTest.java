@@ -31,6 +31,7 @@ import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.Header.TRANSFER_ENCODING;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_PLAIN;
+import static com.predic8.membrane.core.http.Request.METHOD_HEAD;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -126,6 +127,24 @@ class SqlInjectionProtectionInterceptorTest {
         exc.getRequest().getHeader().add(CONTENT_TYPE, TEXT_PLAIN);
 
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
+    }
+
+    /**
+     * A response to HEAD may carry the Content-Length of the GET representation, RFC 9110 section 9.3.2,
+     * but has no content. The HTTP client reads it without a body, as done here.
+     */
+    @Test
+    void responseToHeadWithSeveralContentTypesContinues() throws Exception {
+        final var exc = get("/users").method(METHOD_HEAD).buildExchange();
+        exc.setResponse(Response.fromStream(new ByteArrayInputStream("""
+                HTTP/1.1 200 OK\r
+                Content-Length: 12\r
+                Content-Type: application/json\r
+                Content-Type: text/plain\r
+                \r
+                """.getBytes(US_ASCII)), false));
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
     }
 
     @Test

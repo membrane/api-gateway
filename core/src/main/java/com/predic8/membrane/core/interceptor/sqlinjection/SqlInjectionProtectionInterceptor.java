@@ -17,6 +17,7 @@ package com.predic8.membrane.core.interceptor.sqlinjection;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -116,7 +117,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     private Outcome handle(Exchange exc, Flow flow) {
         try {
             final var message = getMessage(exc, flow);
-            if (!message.isBodyEmpty() && message.getHeader().isContentTypeAmbiguous()) {
+            if (carriesContent(exc, flow, message) && message.getHeader().isContentTypeAmbiguous()) {
                 if (onDetect == OnDetect.BLOCK)
                     return rejectAmbiguousContentType(exc, flow);
                 // warn never blocks: log it and scan as before, by the first Content-Type line.
@@ -160,6 +161,16 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         }
+    }
+
+    /**
+     * A response to HEAD may carry the Content-Length of the GET representation, but has no content,
+     * see RFC 9110, section 9.3.2.
+     */
+    private static boolean carriesContent(final Exchange exc, final Flow flow, final Message message) throws ReadingBodyException {
+        if (flow == Flow.RESPONSE && exc.getRequest().isHEADRequest())
+            return false;
+        return !message.isBodyEmpty();
     }
 
     /**
