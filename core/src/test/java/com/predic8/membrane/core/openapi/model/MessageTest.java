@@ -17,6 +17,8 @@ package com.predic8.membrane.core.openapi.model;
 import com.fasterxml.jackson.core.*;
 import org.junit.jupiter.api.*;
 
+import java.util.*;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class MessageTest {
@@ -47,5 +49,32 @@ class MessageTest {
     @Test
     void simple() {
         assertEquals(new Message.Headers.HeaderKey("foo"),new Message.Headers.HeaderKey("Foo"));
+    }
+
+    @Test
+    void repeatedHeaderLines() {
+        final var headers = new Message.Headers();
+        headers.add("X-Foo", "a");
+        headers.add("x-foo", "b, c");
+        assertEquals("a, b, c", headers.get("X-FOO"));
+        assertEquals(List.of("a", "b, c"), headers.getLines("X-Foo"));
+        assertEquals(1, headers.size());
+    }
+
+    @Test
+    void putReplacesAllLines() {
+        final var headers = new Message.Headers();
+        headers.add("X-Foo", "a");
+        headers.add("X-Foo", "b");
+        headers.put("X-Foo", "c");
+        assertEquals("c", headers.get("X-Foo"));
+        assertEquals(List.of("c"), headers.getLines("X-Foo"));
+    }
+
+    @Test
+    void absentHeader() {
+        final var headers = new Message.Headers();
+        assertNull(headers.get("X-Foo"));
+        assertEquals(List.of(), headers.getLines("X-Foo"));
     }
 }

@@ -276,6 +276,51 @@ class ResponseHeaderTest extends AbstractValidatorTest {
         assertEquals(500, errors.getFirst().getContext().getStatusCode());
     }
 
+    @Test
+    void setCookieLinesAreValidatedOneByOne() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        // Each line is within maxLength: 50, both combined are not
+        exc.setResponse(Response.ok()
+                .header("Set-Cookie", "SESSION=abc123; Path=/; HttpOnly")
+                .header("Set-Cookie", "theme=dark; Path=/; Max-Age=60").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void setCookieWithCommaInExpires() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        exc.setResponse(Response.ok()
+                .header("Set-Cookie", "id=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT")
+                .header("Set-Cookie", "theme=dark").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void invalidSetCookieLine() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        exc.setResponse(Response.ok()
+                .header("Set-Cookie", "theme=dark")
+                .header("Set-Cookie", "SESSION=abc123; Path=/; Domain=example.com; HttpOnly; Secure").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
+        assertEquals("Set-Cookie", errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+        assertTrue(errors.getFirst().getMessage().contains("axLength"));
+    }
+
+    @Test
+    void setCookieRequiredButMissing() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        exc.setResponse(Response.ok().build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("Set-Cookie", errors.getFirst().getContext().getValidatedEntity());
+        assertTrue(errors.getFirst().getMessage().contains("Missing"));
+    }
+
     private ValidationErrors validateStructuredHeader(String name, String value) throws Exception {
         final var exc = getExchange("/structured-headers-in-response");
         exc.setResponse(Response.ok().header(name, value).build());

@@ -128,6 +128,17 @@ paths:
               schema:
                 type: string
                 maxLength: 3
+  /set-cookie-in-response:
+    get:
+      responses:
+        '200':
+          description: Ok
+          headers:
+            "Set-Cookie":
+              required: true
+              schema:
+                type: string
+                maxLength: 50
 components:
   schemas:
     Names:

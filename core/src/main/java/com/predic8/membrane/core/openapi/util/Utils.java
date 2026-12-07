@@ -262,10 +262,9 @@ public class Utils {
     public static <T extends Body> Request<T> getOpenapiValidatorRequest(Exchange exc) throws ParseException {
         // Same path as routing: path parameters (";...") and duplicate slashes must not change the matched operation
         Request<T> request = new Request<>(exc.getRequest().getMethod(), exc.getRequest().getRoutingPath());
-        // Repeated field lines are combined, so that all of them are validated (RFC 9110 §5.3)
-        final var header = exc.getRequest().getHeader();
-        for (final var name : header.getUniqueHeaderNames()) {
-            request.getHeaders().put(name, header.getValuesAsString(name));
+        // Every field line is kept, so that all of them are validated
+        for (final var field : exc.getRequest().getHeader().getAllHeaderFields()) {
+            request.getHeaders().add(field.getHeaderName().toString(), field.getValue());
         }
         if (exc.getRequest().getHeader().getContentType() != null) {
             request.mediaType(exc.getRequest().getHeader().getContentType());
@@ -283,10 +282,9 @@ public class Utils {
     public static <T extends Body> Response<T> getOpenapiValidatorResponse(Exchange exc) throws ParseException {
         Response<T> response = Response.statusCode(exc.getResponse().getStatusCode());
 
-        // Repeated field lines are combined, so that all of them are validated (RFC 9110 §5.3)
-        final var header = exc.getResponse().getHeader();
-        for (final var name : header.getUniqueHeaderNames()) {
-            response.getHeaders().put(name, header.getValuesAsString(name));
+        // Every field line is kept, so that all of them are validated
+        for (final var field : exc.getResponse().getHeader().getAllHeaderFields()) {
+            response.getHeaders().add(field.getHeaderName().toString(), field.getValue());
         }
 
         if (exc.getResponse().getHeader().getContentType() != null) {
