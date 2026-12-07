@@ -80,6 +80,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
         }
     }
 
+    private static final String AMBIGUOUS_CONTENT_TYPE = "Ambiguous Content-Type: several Content-Type header fields, or one that does not parse";
+
     private OtherContentTypes otherContentTypes = OtherContentTypes.REJECT;
 
     /**
@@ -90,6 +92,10 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
     protected final Outcome protect(Exchange exc, Message message) throws ParseException {
         if (message.isBodyEmpty())
             return CONTINUE;
+
+        // Rejected whatever otherContentTypes says: recipients may read such content as any type.
+        if (message.getHeader().isContentTypeAmbiguous())
+            return rejectUnprocessableBody(exc, Origin.body(message.getHeader()), AMBIGUOUS_CONTENT_TYPE);
 
         // A plain body is inspected straight off the body stream, without buffering it into a byte[].
         if (!MultipartUtil.isMultipart(message))
@@ -167,6 +173,10 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
 
             index++;
             Origin origin = Origin.part(partHeader, index);
+            if (partHeader.isContentTypeAmbiguous()) {
+                outcome = rejectUnprocessableBody(exc, origin, AMBIGUOUS_CONTENT_TYPE);
+                return PartAction.STOP;
+            }
             if (holdsInspectableContent(origin))
                 return PartAction.INSPECT;
             if (otherContentTypes == SKIP)
@@ -221,7 +231,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
     protected abstract Outcome rejectOtherContentType(Exchange exc, Origin origin);
 
     /**
-     * Responds to a multipart body that could not be traversed or reassembled: a part above
+     * Responds to content that could not be inspected: content with an ambiguous Content-Type, or a
+     * multipart body that could not be traversed or reassembled: a part above
      * {@link #maxDocumentSize()}, a nested multipart, an unsupported Content-Transfer-Encoding, or a
      * rewritten part that cannot be put back safely.
      */
@@ -240,6 +251,8 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
      * @description What to do with content this plugin does not inspect. This applies both to the
      * body of a request of another type and to the individual parts of a multipart body, so
      * <code>skip</code> allows e.g. an image to be uploaded alongside the document that is checked.
+     * Content with several Content-Type lines, or with one whose type does not parse or that declares a
+     * charset among parameters that do not parse, is always rejected with 400.
      * <p>Values: REJECT, SKIP</p>
      * @default REJECT
      * @example SKIP

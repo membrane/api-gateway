@@ -22,6 +22,8 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 
+import static java.lang.Boolean.TRUE;
+
 public class RequestBodyValidator extends AbstractBodyValidator {
 
     @Override
@@ -53,17 +55,29 @@ public class RequestBodyValidator extends AbstractBodyValidator {
         }
 
         if (operation.getRequestBody().getContent() != null) {
-            errors.add(validateBodyInternal(ctx, request, operation.getRequestBody().getContent()));
+            errors.add(validateBody(ctx, request, operation.getRequestBody()));
         } else {
             String ref = operation.getRequestBody().get$ref();
             if (ref != null) {
-                errors.add(validateBodyInternal(ctx, request, getRequestBodyFromSchema(ref).getContent()));
+                errors.add(validateBody(ctx, request, getRequestBodyFromSchema(ref)));
             } else {
                 throw new RuntimeException("Should not happen!");
             }
         }
 
         return errors;
+    }
+
+    /**
+     * A request body is optional unless the spec declares it required, see the Request Body Object of
+     * the OpenAPI specification.
+     */
+    private ValidationErrors validateBody(final ValidationContext ctx, final Request<?> request, final RequestBody requestBody) {
+        if (request.hasBody())
+            return validateBodyInternal(ctx, request, requestBody.getContent());
+        if (TRUE.equals(requestBody.getRequired()))
+            return ValidationErrors.error(ctx.statusCode(getDefaultStatusCode()), "Request requires a body, but has none.");
+        return new ValidationErrors();
     }
 
     private RequestBody getRequestBodyFromSchema(String ref) {

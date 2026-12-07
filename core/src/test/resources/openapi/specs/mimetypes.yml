@@ -68,8 +68,96 @@ paths:
           content:
             application/json: {}
             application/xml: {}
+  /plus-json:
+    post:
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+  /ndjson:
+    post:
+      requestBody:
+        content:
+          application/x-ndjson:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
+  /application-range:
+    post:
+      requestBody:
+        content:
+          application/*:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
+  /plus-json-required:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
+  /plus-json-required-ref:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/RequiredPerson"
+      responses:
+        '200':
+          description: OK
+  /declared-content:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        '204':
+          description: No Content
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        '304':
+          description: Not Modified
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+    head:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
 
 components:
+  requestBodies:
+    RequiredPerson:
+      required: true
+      content:
+        application/merge-patch+json:
+          schema:
+            $ref: "#/components/schemas/Person"
   schemas:
     Person:
       type: object

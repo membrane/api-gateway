@@ -14,12 +14,19 @@
 
 package com.predic8.membrane.core.http;
 
+import jakarta.activation.MimeTypeParseException;
 import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.ParseException;
 import org.springframework.http.MediaType;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.IntPredicate;
 
+import static com.predic8.membrane.core.util.HttpUtil.isOptionalWhitespace;
 import static java.util.Comparator.comparingDouble;
 import static org.apache.commons.lang3.StringUtils.containsIgnoreCase;
 import static org.springframework.http.MediaType.parseMediaTypes;
@@ -77,12 +84,217 @@ public class MimeType {
 
     public static final ContentType APPLICATION_JSON_CONTENT_TYPE = new ContentType(APPLICATION, "json", null);
 
-    public static boolean isXML(String mediaType) {
+    private static final List<String> PARAMETERS_READ_BY_JAKARTA_MAIL = List.of("boundary", "charset", "start", "type");
+
+    /**
+     * Whether the checks of this class can tell the type: the media type parses without conflicting
+     * parameters, or at least its type and subtype do and the parameters that do not parse change
+     * nothing about the content (see {@link #parse(String)}).
+     */
+    public static boolean isParsable(String mediaType) {
+        return parse(mediaType) != null;
+    }
+
+    /**
+     * Parses a media type for the checks of this class with {@link jakarta.activation.MimeType}, not
+     * {@link ContentType} of Jakarta Mail. If the parameters do not parse, the type and subtype before
+     * the first ';' decide alone, e.g. <code>application/soap+xml</code> for
+     * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not if the value
+     * declares a charset or several media types: other parsers may read those in spite of the broken
+     * parameters. Nor for multipart, whose body cannot be split without its parameters.
+     * <p>
+     * A parameter repeated with another value, as in <code>charset=utf-8; charset=iso-8859-1</code>, makes
+     * the media type unparsable: Jakarta Activation keeps the last value, other parsers keep the first and
+     * decode the content with another charset or split it at another boundary.
+     *
+     * @return the media type, or null if it has conflicting parameters, or if it does not parse and its
+     *         type and subtype alone do not tell the content
+     */
+    private static jakarta.activation.MimeType parse(String mediaType) {
+        final var type = parseIgnoringConflictingParameters(mediaType);
+        return type == null || hasConflictingParameters(mediaType) ? null : type;
+    }
+
+    /**
+     * Like {@link #parse(String)}, but keeps the media type if parameters conflict. For checks the
+     * parameters cannot change, as whether the content is binary: <code>image/png; version=1; version=2</code>
+     * is an image to every parser.
+     */
+    private static jakarta.activation.MimeType parseIgnoringConflictingParameters(String mediaType) {
+        if (mediaType == null)
+            return null;
         try {
-            return isXML(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
+            return new jakarta.activation.MimeType(mediaType);
+        } catch (MimeTypeParseException e) {
+            return typeAndSubtype(mediaType);
         }
+    }
+
+    /**
+     * The fallback of {@link #parse(String)} for a media type whose parameters do not parse: parses only
+     * what comes before the first ';', e.g. <code>application/soap+xml</code> of
+     * <code>application/soap+xml; action=http://x/y</code>. The result carries no parameters, so it is
+     * refused for a value that declares a charset: other parsers may skip the parameters that do not
+     * parse and decode the content with that charset, as Spring's does for
+     * <code>application/xml;;charset=ISO-8859-1</code>.
+     *
+     * @param mediaType a media type that did not parse as a whole
+     * @return the type and subtype, or null if there is no ';' (then the type itself is broken, as in
+     *         <code>image/png,application/json</code>), if a quoted string never closes, as in
+     *         <code>application/xml; a="x; charset=ISO-8859-1</code> (then nobody can tell whether a later
+     *         comma or charset belongs to it), if a comma outside a quoted string separates
+     *         several media types, as in <code>image/png; charset=utf-8,application/json</code>, if a
+     *         parameter declares a charset, as in <code>application/xml;;charset=ISO-8859-1</code>, if
+     *         the part before the ';' does not parse either, or if it is multipart, which cannot be split
+     *         without its boundary parameter
+     */
+    private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
+        final var semicolon = mediaType.indexOf(';');
+        if (semicolon < 0 || endsInsideQuote(mediaType) || hasUnquotedComma(mediaType) || declaresCharset(mediaType))
+            return null;
+        try {
+            final var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
+            return "multipart".equalsIgnoreCase(type.getPrimaryType()) ? null : type;
+        } catch (MimeTypeParseException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a parameter is repeated with another value, as in <code>boundary=a; boundary=b</code>. Names
+     * ignore case; values are compared after unquoting, charsets ignoring case. A parameter that does not
+     * parse, as in <code>action=http://x/y</code>, is compared by its raw value: lenient parsers still read
+     * it. One without '=' is skipped, as those parsers skip it, too.
+     * <p>
+     * A boundary, charset, start or type in an RFC 2231 form, as in <code>boundary*=''b</code> or
+     * <code>charset*0=iso-8859; charset*1=-1</code>, conflicts as well: Jakarta Mail, which reads them,
+     * decodes those forms and prefers them, while most other parsers read only the plain name.
+     */
+    private static boolean hasConflictingParameters(String mediaType) {
+        final var semicolons = new ArrayList<Integer>();
+        anyUnquoted(mediaType, index -> {
+            if (mediaType.charAt(index) == ';')
+                semicolons.add(index);
+            return false; // visit every index
+        });
+        semicolons.add(mediaType.length());
+
+        final var values = new HashMap<String, String>();
+        for (var i = 0; i < semicolons.size() - 1; i++) {
+            final var parameter = mediaType.substring(semicolons.get(i) + 1, semicolons.get(i + 1));
+            if (parameter.indexOf('=') < 0)
+                continue; // blank, or a bare token like utf-8
+            final var nameAndValue = nameAndValue(parameter);
+            if (isExtendedFormOfParameterReadByJakartaMail(nameAndValue.getKey()))
+                return true;
+            final var previous = values.putIfAbsent(nameAndValue.getKey(), nameAndValue.getValue());
+            if (previous != null && !sameValue(nameAndValue.getKey(), previous, nameAndValue.getValue()))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * The lower-cased name and the unquoted value of a single parameter with '=', or its raw value if it
+     * does not parse.
+     */
+    private static Map.Entry<String, String> nameAndValue(String parameter) {
+        try {
+            // Lets Jakarta Activation lower-case the name and unquote the value of this parameter alone
+            final var parameters = new jakarta.activation.MimeType("a/b;" + parameter).getParameters();
+            final var name = parameters.getNames().nextElement();
+            return Map.entry(name, parameters.get(name));
+        } catch (MimeTypeParseException e) {
+            final var equals = parameter.indexOf('=');
+            return Map.entry(parameter.substring(0, equals).trim().toLowerCase(Locale.ROOT),
+                    parameter.substring(equals + 1).trim());
+        }
+    }
+
+    /**
+     * Whether a lower-cased parameter name is one that Membrane reads with Jakarta Mail (boundary,
+     * charset, and start and type of multipart/related) with an RFC 2231 suffix: '*' for an encoded value,
+     * '*0', '*1', ... for a continuation, or both.
+     */
+    private static boolean isExtendedFormOfParameterReadByJakartaMail(String name) {
+        return PARAMETERS_READ_BY_JAKARTA_MAIL.stream().anyMatch(parameter -> name.startsWith(parameter + "*"));
+    }
+
+    private static boolean sameValue(String name, String value, String other) {
+        return "charset".equals(name) ? value.equalsIgnoreCase(other) : value.equals(other);
+    }
+
+    /**
+     * Whether a comma separates the value outside a quoted string. A comma inside quotes, as in
+     * <code>action="urn:a,b"</code>, belongs to the parameter value.
+     */
+    private static boolean hasUnquotedComma(String value) {
+        return anyUnquoted(value, index -> value.charAt(index) == ',');
+    }
+
+    /**
+     * Whether a parameter outside a quoted string is a charset with a value, as in
+     * <code>application/xml;;charset=ISO-8859-1</code>. A <code>charset</code> without '=' does not
+     * count: parsers that skip broken parameters ignore it, too.
+     */
+    private static boolean declaresCharset(String value) {
+        return anyUnquoted(value, index -> value.charAt(index) == ';' && isCharsetParameterAt(value, index + 1));
+    }
+
+    /**
+     * Whether a quoted string is still open at the end of the value, as in <code>a="x</code> or
+     * <code>a="x\</code>.
+     */
+    private static boolean endsInsideQuote(String value) {
+        var quoted = false;
+        for (var i = 0; i < value.length(); i++) {
+            final var c = value.charAt(i);
+            if (quoted && c == '\\')
+                i++; // quoted-pair: the next character is taken literally
+            else if (c == '"')
+                quoted = !quoted;
+        }
+        return quoted;
+    }
+
+    /**
+     * Whether the test holds at an index outside a quoted string.
+     */
+    private static boolean anyUnquoted(String value, IntPredicate test) {
+        var quoted = false;
+        for (var i = 0; i < value.length(); i++) {
+            final var c = value.charAt(i);
+            if (quoted && c == '\\')
+                i++; // quoted-pair: the next character is taken literally
+            else if (c == '"')
+                quoted = !quoted;
+            else if (!quoted && test.test(i))
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether the parameter that starts at {@code index} is named charset and has a '=', with optional
+     * whitespace around the name.
+     */
+    private static boolean isCharsetParameterAt(String value, int index) {
+        var i = skipOptionalWhitespace(value, index);
+        if (!value.regionMatches(true, i, "charset", 0, "charset".length()))
+            return false;
+        i = skipOptionalWhitespace(value, i + "charset".length());
+        return i < value.length() && value.charAt(i) == '=';
+    }
+
+    private static int skipOptionalWhitespace(String value, int index) {
+        var i = index;
+        while (i < value.length() && isOptionalWhitespace(value.charAt(i)))
+            i++;
+        return i;
+    }
+
+    public static boolean isXML(String mediaType) {
+        return isXML(parse(mediaType));
     }
 
     public static boolean isXML(jakarta.activation.MimeType mediaType) {
@@ -102,11 +314,7 @@ public class MimeType {
     }
 
     public static boolean isText(String mediaType) {
-        try {
-            return isText(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isText(parse(mediaType));
     }
 
     public static boolean isText(jakarta.activation.MimeType mediaType) {
@@ -121,11 +329,21 @@ public class MimeType {
     }
 
     public static boolean isJson(String mediaType) {
-        try {
-            return isJson(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
+        return isJson(parse(mediaType));
+    }
+
+    /**
+     * Whether the media type is one JSON document: <code>application/json</code>, or a type with the
+     * <code>+json</code> structured syntax suffix (RFC 6839, section 3.1) such as
+     * <code>application/problem+json</code>. Unlike {@link #isJson(String)}, not JSON sequences such as
+     * <code>application/json-seq</code> or <code>application/x-ndjson</code>.
+     */
+    public static boolean isJsonDocument(String mediaType) {
+        final var type = parse(mediaType);
+        if (type == null)
             return false;
-        }
+        final var subtype = type.getSubType(); // jakarta.activation.MimeType lower-cases it
+        return subtype.equals("json") || subtype.endsWith("+json");
     }
 
     public static boolean isJson(jakarta.activation.MimeType type) {
@@ -135,11 +353,7 @@ public class MimeType {
     }
 
     public static boolean isImage(String mediaType) {
-        try {
-            return isImage(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isImage(parse(mediaType));
     }
 
     public static boolean isImage(jakarta.activation.MimeType mediaType) {
@@ -153,11 +367,7 @@ public class MimeType {
     }
 
     public static boolean isHtml(String mediaType) {
-        try {
-            return isHtml(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isHtml(parse(mediaType));
     }
 
     public static boolean isHtml(jakarta.activation.MimeType mediaType) {
@@ -170,12 +380,13 @@ public class MimeType {
         return false;
     }
 
+    /**
+     * Whether the media type is binary content. Conflicting parameters do not make it unknown, as they
+     * do for {@link #parse(String)}: callers that find it not binary may decode the content as text and
+     * write it back.
+     */
     public static boolean isBinary(String mediaType) {
-        try {
-            return isBinary(new jakarta.activation.MimeType(mediaType));
-        } catch (Exception e) {
-            return false;
-        }
+        return isBinary(parseIgnoringConflictingParameters(mediaType));
     }
 
     public static boolean isBinary(jakarta.activation.MimeType mediaType) {

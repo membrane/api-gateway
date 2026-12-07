@@ -17,20 +17,28 @@ package com.predic8.membrane.core.interceptor.json;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes;
 import com.predic8.membrane.core.router.DefaultRouter;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
 
 import static com.google.common.base.Strings.repeat;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.ATTENTION;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.SEE;
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.json.JsonLimits.UNLIMITED;
 import static com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes.SKIP;
 import static com.predic8.membrane.core.util.ProblemDetailsTestUtil.parse;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class JsonProtectionInterceptorTest {
@@ -379,6 +387,70 @@ public class JsonProtectionInterceptorTest {
         assertNull(exc.getResponse());
     }
 
+    /**
+     * Recipients may disagree on which Content-Type line counts, so neither is trusted, whatever
+     * otherContentTypes says. Identical lines are no exception.
+     */
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void bodyWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        jpiDev.setOtherContentTypes(otherContentTypes);
+        final var exc = Request.post("/").contentType(APPLICATION_JSON).body("{}").buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
+    }
+
+    /**
+     * Nobody can tell the type of such content, so it is rejected, whatever otherContentTypes says.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json"})
+    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        final var exc = Request.post("/").contentType(contentType).body("{}").buildExchange();
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json"})
+    void partWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        final var exc = multipartExchange(part("data", contentType, "{}"));
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void partWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        jpiDev.setOtherContentTypes(otherContentTypes);
+        final var exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_JSON, APPLICATION_JSON), "{}"));
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Ambiguous Content-Type"));
+    }
+
+    /**
+     * The parameters don't parse, but the type is clear: not JSON, so SKIP applies.
+     */
+    @Test
+    void partOfOtherTypeWithBrokenParametersIsSkippedWhenConfigured() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        final var exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", "<Envelope/>"));
+
+        assertEquals(CONTINUE, jpiDev.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
     @Test
     void nestedMultipartIsRejected() throws Exception {
         var exc = multipartExchange(part("nested", "multipart/mixed; boundary=inner", "..."));
@@ -395,6 +467,15 @@ public class JsonProtectionInterceptorTest {
     private static String part(String name, String contentType, String body) {
         return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
                + (contentType == null ? "" : "Content-Type: " + contentType + "\r\n")
+               + "\r\n" + body;
+    }
+
+    /**
+     * A part with a Content-Type line for each of {@code contentTypes}.
+     */
+    private static String partWithContentTypes(String name, List<String> contentTypes, String body) {
+        return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
+               + contentTypes.stream().map(type -> "Content-Type: " + type + "\r\n").collect(joining())
                + "\r\n" + body;
     }
 

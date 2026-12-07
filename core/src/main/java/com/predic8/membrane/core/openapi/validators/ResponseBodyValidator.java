@@ -117,6 +117,12 @@ public class ResponseBodyValidator extends AbstractBodyValidator {
     }
 
     private ValidationErrors validateBody(ValidationContext ctx, ApiResponse responseSpec, Response<?> response) {
+        if (!response.hasBody()) {
+            if (mayHaveContent(ctx.getMethod(), response.getStatusCode()) && describesContent(responseSpec))
+                return ValidationErrors.error(ctx, "Response has no body, but the API specification describes one.");
+            return new ValidationErrors();
+        }
+
         if (responseSpec.getContent() != null) {
             return validateBodyInternal(ctx, response, responseSpec.getContent());
         }
@@ -130,5 +136,22 @@ public class ResponseBodyValidator extends AbstractBodyValidator {
             return ValidationErrors.error(ctx, "Response shouldn't have a body. There is no content described in the API specification.");
         }
         return new ValidationErrors();
+    }
+
+    private boolean describesContent(final ApiResponse responseSpec) {
+        var content = responseSpec.getContent();
+        if (content == null && responseSpec.get$ref() != null)
+            content = api.getComponents().getResponses().get(getComponentLocalNameFromRef(responseSpec.get$ref())).getContent();
+        return content != null && !content.isEmpty();
+    }
+
+    /**
+     * RFC 9110, sections 9.3.2, 15.2, 15.3.5, 15.3.6 and 15.4.5: a response to HEAD and a 1xx, 204, 205 or 304
+     * response carry no content, whatever the API specification describes.
+     */
+    private static boolean mayHaveContent(final String method, final int statusCode) {
+        if ("HEAD".equalsIgnoreCase(method))
+            return false;
+        return statusCode >= 200 && statusCode != 204 && statusCode != 205 && statusCode != 304;
     }
 }
