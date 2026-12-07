@@ -1,0 +1,48 @@
+openapi: 3.1.0
+info:
+  title: Simple Style Parameters API
+  version: "1.0.0"
+
+paths:
+  /object-or-string/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ColorOrName"
+    get:
+      parameters:
+        - name: X-Color
+          in: header
+          explode: true
+          schema:
+            $ref: "#/components/schemas/ColorOrName"
+      responses:
+        "200":
+          description: OK
+  /object/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Color"
+    get:
+      responses:
+        "200":
+          description: OK
+
+components:
+  schemas:
+    Color:
+      type: object
+      properties:
+        R:
+          type: integer
+    ColorOrName:
+      type: [object, string]
+      maxLength: 5
+      properties:
+        R:
+          type: integer

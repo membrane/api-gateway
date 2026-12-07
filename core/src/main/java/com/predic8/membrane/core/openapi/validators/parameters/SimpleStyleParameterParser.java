@@ -43,7 +43,7 @@ public final class SimpleStyleParameterParser {
 
     /**
      * @return an ArrayNode or ObjectNode if the schema of the parameter is an array or object, otherwise the value as it is
-     * @throws ParameterParsingException if an object is not a list of name/value pairs
+     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
      */
     public static Object parse(OpenAPI api, Parameter parameter, String value) {
         return parse(api, parameter.getSchema(), isExplode(parameter), value);
@@ -51,7 +51,7 @@ public final class SimpleStyleParameterParser {
 
     /**
      * @return an ArrayNode or ObjectNode if the schema of the response header is an array or object, otherwise the value as it is
-     * @throws ParameterParsingException if an object is not a list of name/value pairs
+     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
      */
     public static Object parse(OpenAPI api, Header header, String value) {
         return parse(api, header.getSchema(), TRUE.equals(header.getExplode()), value);
@@ -62,8 +62,22 @@ public final class SimpleStyleParameterParser {
         if (hasArrayType(schema))
             return parseArray(value);
         if (hasObjectType(schema))
-            return explode ? parseExplodedObject(value) : parseObject(value);
+            return parseObject(schema, explode, value);
         return value;
+    }
+
+    /**
+     * A value that is no list of name/value pairs is left as it is if the schema allows other types,
+     * e.g. a string for <code>type: [object, string]</code>.
+     */
+    private static Object parseObject(Schema<?> schema, boolean explode, String value) {
+        try {
+            return explode ? parseExplodedObject(value) : parseObject(value);
+        } catch (ParameterParsingException e) {
+            if (schema.getTypes() != null && schema.getTypes().size() > 1)
+                return value;
+            throw e;
+        }
     }
 
     private static ArrayNode parseArray(String value) {

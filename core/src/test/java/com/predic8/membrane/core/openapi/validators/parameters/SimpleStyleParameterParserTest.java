@@ -1,0 +1,55 @@
+/* Copyright 2026 predic8 GmbH, www.predic8.com
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License. */
+
+package com.predic8.membrane.core.openapi.validators.parameters;
+
+import com.predic8.membrane.core.openapi.validators.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
+
+import static com.predic8.membrane.core.openapi.model.Request.get;
+import static org.junit.jupiter.api.Assertions.*;
+
+class SimpleStyleParameterParserTest extends AbstractValidatorTest {
+
+    @Override
+    protected String getOpenAPIFileName() {
+        return "/openapi/specs/oas31/parameters/simple-style.yaml";
+    }
+
+    /**
+     * A value that is no list of name/value pairs may still match another type of the schema.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/object-or-string/hello", "/object-or-string/R,1"})
+    void objectOrStringInPath(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hello", "R=1"})
+    void objectOrStringInHeader(String value) {
+        final var request = get().path("/object-or-string/R,1");
+        request.getHeaders().put("X-Color", value);
+        final var errors = validator.validate(request);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/object-or-string/toolong", "/object/hello"})
+    void notAnObjectNorAValidString(String path) {
+        assertEquals(1, validator.validate(get().path(path)).size());
+    }
+}
