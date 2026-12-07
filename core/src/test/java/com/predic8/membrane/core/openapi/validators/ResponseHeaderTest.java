@@ -266,6 +266,16 @@ class ResponseHeaderTest extends AbstractValidatorTest {
         assertEquals(500, errors.getFirst().getContext().getStatusCode());
     }
 
+    @Test
+    void duplicatePropertyInRepeatedObjectHeaderFields() throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header("X-Exploded-Color", "R=x").header("X-Exploded-Color", "R=1").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("X-Exploded-Color", errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+    }
+
     private ValidationErrors validateStructuredHeader(String name, String value) throws Exception {
         final var exc = getExchange("/structured-headers-in-response");
         exc.setResponse(Response.ok().header(name, value).build());

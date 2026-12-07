@@ -138,4 +138,32 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
     void overlappingPatternPropertiesRejectNonInteger() {
         assertEquals(1, validator.validate(get().path("/overlapping-pattern/R,a")).size());
     }
+
+    /**
+     * A property given twice is rejected rather than validating only its last value. In a path, the names are
+     * compared after decoding.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/object/R,x,R,1", "/object/R,1,R,1", "/object/R,x,%52,1"})
+    void duplicatePropertyInPath(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("more than once"), errors.toString());
+    }
+
+    /**
+     * A value that names a property twice is no object, but may still be a valid string.
+     */
+    @Test
+    void duplicatePropertyFallsBackToString() {
+        assertEquals(1, validator.validate(get().path("/object-or-string/R,1,R,1")).size()); // maxLength: 5
+        assertTrue(validator.validate(get().path("/object-or-string/R,R")).isEmpty());
+    }
+
+    @Test
+    void duplicatePropertyInHeader() {
+        final var request = get().path("/pattern-object/R,1");
+        request.getHeaders().put("X-Color", "R=x, R=1");
+        assertEquals(1, validator.validate(request).size());
+    }
 }

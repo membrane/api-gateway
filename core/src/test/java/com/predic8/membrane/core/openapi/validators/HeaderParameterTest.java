@@ -156,6 +156,20 @@ class HeaderParameterTest extends AbstractValidatorTest {
         assertEquals(400, errors.getFirst().getContext().getStatusCode());
     }
 
+    /**
+     * A property in two field lines is rejected rather than validating only the value of the last line.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Color|R,x|R,1",
+            "X-Exploded-Color|R=x|R=1"
+    })
+    void duplicatePropertyInRepeatedObjectHeaderFields(String name, String first, String second) throws Exception {
+        final var errors = validateHeaderLines("/header-objects", name, first, second);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
     private ValidationErrors validateHeaderLines(String path, String name, String... values) throws Exception {
         final var builder = Request.get(path);
         for (final var value : values)

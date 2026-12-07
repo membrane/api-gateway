@@ -145,7 +145,8 @@ public final class SimpleStyleParameterParser {
     /**
      * @return the interpretations of the value the types of the schema allow, in this order: an ArrayNode, an
      * ObjectNode, the value itself
-     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
+     * @throws ParameterParsingException if an object is not a list of name/value pairs or names a property more than
+     * once, and the schema allows no other type
      */
     private static List<Object> parse(OpenAPI api, Schema<?> unresolvedSchema, boolean explode, Source source, String value) {
         final var schema = resolveRef(api, unresolvedSchema);
@@ -200,7 +201,13 @@ public final class SimpleStyleParameterParser {
         return object;
     }
 
+    /**
+     * @throws ParameterParsingException if the object already has the property, as only one of the values could be
+     * validated. The message does not name the property, since the value may be masked.
+     */
     private static void setProperty(OpenAPI api, Schema<?> schema, ObjectNode object, String name, String value) {
+        if (object.has(name))
+            throw new ParameterParsingException("names a property more than once.");
         object.set(name, toJson(api, propertySchema(api, schema, name), value));
     }
 
