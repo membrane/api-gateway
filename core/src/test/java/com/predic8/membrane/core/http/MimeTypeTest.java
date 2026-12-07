@@ -191,6 +191,32 @@ public class MimeTypeTest {
         assertFalse(MimeType.isParsable("multipart/form-data;;boundary=abc"));
     }
 
+    /**
+     * The parser keeps the last of repeated parameters; others keep the first and would decode or split
+     * the content differently.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; charset=utf-8; charset=iso-8859-1",
+            "application/json; CHARSET=utf-8; charset=\"utf-16\"",
+            "multipart/form-data; boundary=a; boundary=b",
+            "multipart/related; boundary=abc; type=\"application/xop+xml\"; boundary=ABC",
+            "application/soap+xml; action=\"urn:a\"; action=\"urn:b\""})
+    void conflictingParametersAreNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+    }
+
+    /**
+     * A repeated parameter with the same value means the same to every parser; charset names ignore case
+     * and quotes.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; charset=utf-8; charset=\"UTF-8\"",
+            "multipart/form-data; boundary=abc; boundary=\"abc\"",
+            "application/soap+xml; action=\"urn:a;action=urn:b\""})
+    void repeatedParameterWithSameValueIsParsable(String mediaType) {
+        assertTrue(MimeType.isParsable(mediaType));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"application/json", "application/json; charset=utf-8", "application/problem+json", "application/vnd.api+json", "APPLICATION/MERGE-PATCH+JSON"})
     void jsonDocument(String mediaType) {

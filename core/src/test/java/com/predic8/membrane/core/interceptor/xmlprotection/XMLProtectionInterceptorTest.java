@@ -516,6 +516,37 @@ class XMLProtectionInterceptorTest {
         assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
     }
 
+    /**
+     * A recipient that keeps the first charset decodes the body differently from this plugin, which
+     * keeps the last.
+     */
+    @Test
+    void bodyWithConflictingCharsetsIsRejected() throws Exception {
+        final var exc = post("/")
+                .contentType("application/xml; charset=utf-8; charset=iso-8859-1")
+                .body("<foo/>")
+                .buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
+     * A recipient that keeps the first boundary splits the body into other parts than this plugin,
+     * which keeps the last, and would receive a part that was never inspected.
+     */
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void multipartWithConflictingBoundariesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        final var exc = multipartExchange(part("soap", APPLICATION_XML, DTD_DOCUMENT));
+        exc.getRequest().getHeader().setContentType("multipart/form-data; boundary=other; boundary=" + BOUNDARY);
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
     @Test
     @DisplayName("A part without a Content-Type defaults to text/plain per RFC 2045 and is therefore not XML")
     void partWithoutContentTypeIsNotXml() throws Exception {

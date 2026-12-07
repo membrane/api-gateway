@@ -19,6 +19,8 @@ import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.ParseException;
 import org.springframework.http.MediaType;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.function.IntPredicate;
 
@@ -81,9 +83,9 @@ public class MimeType {
     public static final ContentType APPLICATION_JSON_CONTENT_TYPE = new ContentType(APPLICATION, "json", null);
 
     /**
-     * Whether the checks of this class can tell the type: the media type parses, or at least its type
-     * and subtype do and the parameters that do not parse change nothing about the content (see
-     * {@link #parse(String)}).
+     * Whether the checks of this class can tell the type: the media type parses without conflicting
+     * parameters, or at least its type and subtype do and the parameters that do not parse change
+     * nothing about the content (see {@link #parse(String)}).
      */
     public static boolean isParsable(String mediaType) {
         return parse(mediaType) != null;
@@ -96,15 +98,20 @@ public class MimeType {
      * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not if the value
      * declares a charset or several media types: other parsers may read those in spite of the broken
      * parameters. Nor for multipart, whose body cannot be split without its parameters.
+     * <p>
+     * A parameter repeated with another value, as in <code>charset=utf-8; charset=iso-8859-1</code>, makes
+     * the media type unparsable: Jakarta Activation keeps the last value, other parsers keep the first and
+     * decode the content with another charset or split it at another boundary.
      *
-     * @return the media type, or null if it does not parse and its type and subtype alone do not tell
-     *         the content
+     * @return the media type, or null if it has conflicting parameters, or if it does not parse and its
+     *         type and subtype alone do not tell the content
      */
     private static jakarta.activation.MimeType parse(String mediaType) {
         if (mediaType == null)
             return null;
         try {
-            return new jakarta.activation.MimeType(mediaType);
+            final var type = new jakarta.activation.MimeType(mediaType);
+            return hasConflictingParameters(mediaType) ? null : type;
         } catch (MimeTypeParseException e) {
             return typeAndSubtype(mediaType);
         }
@@ -136,6 +143,43 @@ public class MimeType {
         } catch (MimeTypeParseException e) {
             return null;
         }
+    }
+
+    /**
+     * Whether a parameter is repeated with another value, as in <code>boundary=a; boundary=b</code>. Names
+     * ignore case; values are compared after unquoting, charsets ignoring case. Expects a media type that
+     * parses as a whole.
+     */
+    private static boolean hasConflictingParameters(String mediaType) {
+        final var semicolons = new ArrayList<Integer>();
+        anyUnquoted(mediaType, index -> {
+            if (mediaType.charAt(index) == ';')
+                semicolons.add(index);
+            return false; // visit every index
+        });
+        semicolons.add(mediaType.length());
+
+        final var values = new HashMap<String, String>();
+        for (var i = 0; i < semicolons.size() - 1; i++) {
+            final var parameter = mediaType.substring(semicolons.get(i) + 1, semicolons.get(i + 1));
+            if (parameter.isBlank())
+                continue;
+            try {
+                // Lets Jakarta Activation lower-case the name and unquote the value of this parameter alone
+                final var parameters = new jakarta.activation.MimeType("a/b;" + parameter).getParameters();
+                final var name = parameters.getNames().nextElement();
+                final var previous = values.putIfAbsent(name, parameters.get(name));
+                if (previous != null && !sameValue(name, previous, parameters.get(name)))
+                    return true;
+            } catch (MimeTypeParseException e) {
+                return true; // does not happen for a media type that parses as a whole
+            }
+        }
+        return false;
+    }
+
+    private static boolean sameValue(String name, String value, String other) {
+        return "charset".equals(name) ? value.equalsIgnoreCase(other) : value.equals(other);
     }
 
     /**
