@@ -255,4 +255,80 @@ protected String getOpenAPIFileName() {
         final var errors = validator.validate(get().path("/v1/codes/123,456"));
         assertTrue(errors.isEmpty(), errors.toString());
     }
+
+    /**
+     * RFC 6570 §3.2.2: only a literal comma separates items, a comma within an item is percent-encoded.
+     * Here two items "a,b" and "c,d", within maxItems: 2 and maxLength: 3.
+     */
+    @Test
+    void encodedCommaIsPartOfAnItem() {
+        final var errors = validator.validate(delete().path("/v1/referenced-arrays/a%2Cb,c%2Cd"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    /**
+     * The single item "123,456" is not in the enum.
+     */
+    @Test
+    void itemWithEncodedCommaIsValidatedAsOneValue() {
+        final var errors = validator.validate(get().path("/v1/codes/123%2C456"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("123,456"), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/objects/R,1,name,a%2Cb", "/v1/exploded-objects/R=1,name=a%2Cb"})
+    void encodedCommaIsPartOfAPropertyValue(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    /**
+     * The property name is "G=2", which is not allowed by additionalProperties: false.
+     */
+    @Test
+    void encodedEqualsSignIsPartOfAPropertyName() {
+        final var errors = validator.validate(get().path("/v1/exploded-objects/R=1,G%3D2=3"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("G=2"), errors.toString());
+    }
+
+    /**
+     * Whitespace in a path is always percent-encoded and therefore part of the value: " 123" and "123 " are not in the enum.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/codes/%20123", "/v1/codes/123%20", "/v1/codes/456,123%20"})
+    void whitespaceOfAnItemIsKept(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertEquals(1, errors.size(), errors.toString());
+    }
+
+    /**
+     * The property name " G" is not allowed by additionalProperties: false.
+     */
+    @Test
+    void whitespaceOfAPropertyNameIsKept() {
+        final var errors = validator.validate(get().path("/v1/objects/R,1,%20G,2"));
+        assertEquals(1, errors.size(), errors.toString());
+    }
+
+    /**
+     * An integer item with whitespace is no integer, like a single integer path parameter.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/arrays/%201", "/v1/arrays/1,2%20"})
+    void integerItemWithWhitespaceIsNoInteger(String path) {
+        assertNotAnInteger(validator.validate(delete().path(path)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/objects/R,%201", "/v1/exploded-objects/R=1%20"})
+    void integerPropertyWithWhitespaceIsNoInteger(String path) {
+        assertNotAnInteger(validator.validate(get().path(path)));
+    }
+
+    private static void assertNotAnInteger(ValidationErrors errors) {
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("not an integer"), errors.toString());
+    }
 }

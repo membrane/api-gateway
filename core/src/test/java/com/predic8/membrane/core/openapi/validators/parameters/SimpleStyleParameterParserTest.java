@@ -73,6 +73,17 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
         assertTrue(errors.isEmpty(), errors.toString());
     }
 
+    /**
+     * Unlike in a path, whitespace around the names and values of a header is optional whitespace (RFC 9110 §5.6.1).
+     */
+    @Test
+    void whitespaceAroundHeaderTokensIsIgnored() {
+        final var request = get().path("/pattern-object/R,1");
+        request.getHeaders().put("X-Color", " R = 1 , G = 2 ");
+        final var errors = validator.validate(request);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/pattern-object/R,a", "/pattern-object/G,a"})
     void patternPropertyRejectsNonInteger(String path) {

@@ -25,7 +25,7 @@ import java.util.*;
 
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.*;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
-import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parse;
+import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parseHeader;
 import static java.lang.String.*;
 
 public class RequestHeaderParameterValidator extends AbstractParameterValidator{
@@ -55,7 +55,7 @@ public class RequestHeaderParameterValidator extends AbstractParameterValidator{
                             final var headerValue = value;
                             final Object parsed;
                             try {
-                                parsed = parse(api, param, headerValue);
+                                parsed = parseHeader(api, param, headerValue);
                             } catch (ParameterParsingException e) {
                                 return ValidationErrors.error(parameterCtx, mask -> "%s %s".formatted(v(headerValue, mask), e.getMessage()));
                             }

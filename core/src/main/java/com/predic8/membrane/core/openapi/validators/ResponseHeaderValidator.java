@@ -25,7 +25,7 @@ import io.swagger.v3.oas.models.responses.*;
 import static com.predic8.membrane.core.openapi.util.Utils.*;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.HEADER_PARAMETER;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
-import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parse;
+import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parseHeader;
 import static java.lang.String.format;
 
 public class ResponseHeaderValidator {
@@ -68,7 +68,7 @@ public class ResponseHeaderValidator {
                         .entityType(HEADER_PARAMETER);
                 final var headerValue = value;
                 try {
-                    errors.add(new SchemaValidator(api, headerSpec.getSchema()).validate(headerCtx, parse(api, headerSpec, headerValue)));
+                    errors.add(new SchemaValidator(api, headerSpec.getSchema()).validate(headerCtx, parseHeader(api, headerSpec, headerValue)));
                 } catch (ParameterParsingException e) {
                     errors.add(headerCtx, mask -> "%s %s".formatted(v(headerValue, mask), e.getMessage()));
                 }

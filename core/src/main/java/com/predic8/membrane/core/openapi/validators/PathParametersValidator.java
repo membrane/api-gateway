@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 
 import static com.predic8.membrane.core.openapi.util.Utils.getComponentLocalNameFromRef;
-import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parse;
+import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parsePath;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.PATH_PARAMETER;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.error;
@@ -49,7 +49,7 @@ public class PathParametersValidator {
             return errors;
 
         schemaParameters.stream().map(this::resolveRefs).filter(this::isPathParameter).forEach(parameter -> {
-            String value = req.getPathParameters().get(parameter.getName());
+            final var value = req.getUndecodedPathParameters().get(parameter.getName());
             if (value == null) {
                 log.warn("Invalid OpenAPI '{}': the path parameter '{}' is declared, but the path template '{}' has no template expression {{}}. Skipping the validation of this parameter. Please correct the OpenAPI document and check it with a linter.",
                         api.getInfo() != null ? api.getInfo().getTitle() : "", parameter.getName(), ctx.getUriTemplate(), parameter.getName());
@@ -61,7 +61,7 @@ public class PathParametersValidator {
                     .statusCode(400);
             final Object parsed;
             try {
-                parsed = parse(api, parameter, value);
+                parsed = parsePath(api, parameter, value);
             } catch (ParameterParsingException e) {
                 errors.add(error(parameterCtx, mask -> "%s %s".formatted(v(value, mask), e.getMessage())));
                 return;

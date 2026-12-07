@@ -35,6 +35,7 @@ import static com.predic8.membrane.core.openapi.util.SchemaUtil.compilePatternPr
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.getEffectiveType;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.itemSchema;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
+import static com.predic8.membrane.core.openapi.util.UriTemplate.decodePathSegment;
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.STRING;
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
 import static java.lang.Boolean.TRUE;
@@ -43,78 +44,131 @@ import static java.lang.Boolean.TRUE;
  * Parses a value of style simple, the style of path parameters and of request and response headers.
  * The items of an array are separated by commas, with or without explode.
  * An object is a list of name,value pairs, or with explode of name=value pairs.
- * The value is not decoded: a path parameter is already URL-decoded, so a percent-encoded comma or equals sign
- * separates as well.
  */
 public final class SimpleStyleParameterParser {
 
+    /**
+     * Where the value comes from, which decides how the value and the names and values between the delimiters are read.
+     */
+    private enum Source {
+        /**
+         * A path parameter as it is in the path, not decoded: only a literal comma or equals sign is a delimiter, one
+         * within a name or value is percent-encoded (RFC 6570 §3.2.2). Each name and value is decoded after splitting.
+         * Whitespace is part of it, since a path contains whitespace only percent-encoded.
+         */
+        PATH {
+            @Override
+            String value(String raw) {
+                return decodePathSegment(raw);
+            }
+
+            @Override
+            String token(String raw) {
+                return decodePathSegment(raw);
+            }
+        },
+        /**
+         * A header: the names and values may be surrounded by optional whitespace (RFC 9110 §5.6.1).
+         */
+        HEADER {
+            @Override
+            String value(String raw) {
+                return raw;
+            }
+
+            @Override
+            String token(String raw) {
+                return raw.trim();
+            }
+        };
+
+        /**
+         * @return the whole value, if it is not split
+         */
+        abstract String value(String raw);
+
+        /**
+         * @return a name or value between the delimiters
+         */
+        abstract String token(String raw);
+    }
+
     private SimpleStyleParameterParser() {
+    }
+
+    /**
+     * @param value the value as it is in the path, not URL-decoded
+     * @return an ArrayNode or ObjectNode if the schema of the parameter is an array or object, otherwise the decoded value
+     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
+     */
+    public static Object parsePath(OpenAPI api, Parameter parameter, String value) {
+        return parse(api, parameter.getSchema(), isExplode(parameter), Source.PATH, value);
     }
 
     /**
      * @return an ArrayNode or ObjectNode if the schema of the parameter is an array or object, otherwise the value as it is
      * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
      */
-    public static Object parse(OpenAPI api, Parameter parameter, String value) {
-        return parse(api, parameter.getSchema(), isExplode(parameter), value);
+    public static Object parseHeader(OpenAPI api, Parameter parameter, String value) {
+        return parse(api, parameter.getSchema(), isExplode(parameter), Source.HEADER, value);
     }
 
     /**
      * @return an ArrayNode or ObjectNode if the schema of the response header is an array or object, otherwise the value as it is
      * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
      */
-    public static Object parse(OpenAPI api, Header header, String value) {
-        return parse(api, header.getSchema(), TRUE.equals(header.getExplode()), value);
+    public static Object parseHeader(OpenAPI api, Header header, String value) {
+        return parse(api, header.getSchema(), TRUE.equals(header.getExplode()), Source.HEADER, value);
     }
 
-    private static Object parse(OpenAPI api, Schema<?> unresolvedSchema, boolean explode, String value) {
+    private static Object parse(OpenAPI api, Schema<?> unresolvedSchema, boolean explode, Source source, String value) {
         final var schema = resolveRef(api, unresolvedSchema);
         if (hasArrayType(schema))
-            return parseArray(api, schema, value);
+            return parseArray(api, schema, source, value);
         if (hasObjectType(schema))
-            return parseObject(api, schema, explode, value);
-        return value;
+            return parseObject(api, schema, explode, source, value);
+        return source.value(value);
     }
 
     /**
      * A value that is no list of name/value pairs is left as it is if the schema allows other types,
      * e.g. a string for <code>type: [object, string]</code>.
      */
-    private static Object parseObject(OpenAPI api, Schema<?> schema, boolean explode, String value) {
+    private static Object parseObject(OpenAPI api, Schema<?> schema, boolean explode, Source source, String value) {
         try {
-            return explode ? parseExplodedObject(api, schema, value) : parseObject(api, schema, value);
+            return explode ? parseExplodedObject(api, schema, source, value) : parseObject(api, schema, source, value);
         } catch (ParameterParsingException e) {
             if (schema.getTypes() != null && schema.getTypes().size() > 1)
-                return value;
+                return source.value(value);
             throw e;
         }
     }
 
-    private static ArrayNode parseArray(OpenAPI api, Schema<?> schema, String value) {
+    private static ArrayNode parseArray(OpenAPI api, Schema<?> schema, Source source, String value) {
         final var array = instance.arrayNode();
         final var items = value.split(",", -1);
         for (var i = 0; i < items.length; i++)
-            array.add(toJson(api, itemSchema(schema, i), items[i]));
+            array.add(toJson(api, itemSchema(schema, i), source.token(items[i])));
         return array;
     }
 
-    private static ObjectNode parseObject(OpenAPI api, Schema<?> schema, String value) {
+    private static ObjectNode parseObject(OpenAPI api, Schema<?> schema, Source source, String value) {
         final var tokens = value.split(",", -1);
         if (tokens.length % 2 != 0)
             throw new ParameterParsingException("is not a list of name,value pairs.");
         final var object = instance.objectNode();
         for (var i = 0; i < tokens.length; i += 2)
-            setProperty(api, schema, object, tokens[i].trim(), tokens[i + 1]);
+            setProperty(api, schema, object, source.token(tokens[i]), source.token(tokens[i + 1]));
         return object;
     }
 
-    private static ObjectNode parseExplodedObject(OpenAPI api, Schema<?> schema, String value) {
+    private static ObjectNode parseExplodedObject(OpenAPI api, Schema<?> schema, Source source, String value) {
         final var object = instance.objectNode();
         for (final var pair : value.split(",", -1)) {
             final var separator = pair.indexOf('=');
             if (separator < 0)
                 throw new ParameterParsingException("is not a list of name=value pairs.");
-            setProperty(api, schema, object, pair.substring(0, separator).trim(), pair.substring(separator + 1));
+            setProperty(api, schema, object, source.token(pair.substring(0, separator)), source.token(pair.substring(separator + 1)));
         }
         return object;
     }
@@ -154,12 +208,13 @@ public final class SimpleStyleParameterParser {
 
     /**
      * A token is a string if its schema allows strings, so that e.g. <code>0001</code> keeps its leading zeros.
-     * Otherwise it is converted to the JSON value it looks like.
+     * Otherwise it is converted to the JSON value it looks like. A token with surrounding whitespace, which only a
+     * path value keeps, stays a string, as <code>scalarAsJson</code> would ignore the whitespace.
      */
     private static JsonNode toJson(OpenAPI api, Schema<?> unresolvedSchema, String token) {
         final var schema = resolveRef(api, unresolvedSchema);
-        if (schema != null && allowsType(schema, STRING))
-            return instance.textNode(token.trim());
+        if ((schema != null && allowsType(schema, STRING)) || !token.equals(token.trim()))
+            return instance.textNode(token);
         return scalarAsJson(token);
     }
 }
