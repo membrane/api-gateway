@@ -49,6 +49,17 @@ paths:
       responses:
         "200":
           description: OK
+  /overlapping-pattern/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/OverlappingPattern"
+    get:
+      responses:
+        "200":
+          description: OK
 
 components:
   schemas:
@@ -73,3 +84,14 @@ components:
           type: integer
       additionalProperties:
         type: string
+    OverlappingPattern:
+      type: object
+      patternProperties:
+        "^R":
+          type: [string, number]
+        "^R$":
+          type: integer
+        "^N":
+          type: [string, "null"]
+        "^N$":
+          type: [integer, "null"]

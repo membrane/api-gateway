@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.openapi.validators.parameters;
 
 import com.predic8.membrane.core.openapi.validators.*;
+import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
 
@@ -76,5 +77,21 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
     @ValueSource(strings = {"/pattern-object/R,a", "/pattern-object/G,a"})
     void patternPropertyRejectsNonInteger(String path) {
         assertEquals(1, validator.validate(get().path(path)).size());
+    }
+
+    /**
+     * Several matching patternProperties schemas with no common type name: a token that one of them requires
+     * as a number or null is converted, whatever the order of the patterns.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/overlapping-pattern/R,1", "/overlapping-pattern/N,null"})
+    void overlappingPatternPropertiesConvertToken(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void overlappingPatternPropertiesRejectNonInteger() {
+        assertEquals(1, validator.validate(get().path("/overlapping-pattern/R,a")).size());
     }
 }

@@ -32,7 +32,6 @@ import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasObjectType;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.isExplode;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.allowsType;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.compilePatternPropertyRegex;
-import static com.predic8.membrane.core.openapi.util.SchemaUtil.decodingSchema;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.getEffectiveType;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.itemSchema;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
@@ -145,11 +144,12 @@ public final class SimpleStyleParameterParser {
         final var resolved = schemas.stream().filter(Objects::nonNull).toList();
         if (resolved.size() <= 1)
             return resolved.isEmpty() ? null : resolved.getFirst();
-        // Keep the token a string only if every typed schema allows strings, otherwise convert it to the shared type.
+        // Keep the token a string only if every typed schema allows strings, otherwise convert it to the JSON value
+        // it looks like (no schema), whatever the order of the schemas.
         final var typed = resolved.stream().filter(s -> getEffectiveType(s) != null).toList();
         if (!typed.isEmpty() && typed.stream().allMatch(s -> allowsType(s, STRING)))
             return new Schema<>().type(STRING);
-        return new Schema<>().type(getEffectiveType(decodingSchema(resolved)));
+        return null;
     }
 
     /**
