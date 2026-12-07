@@ -1047,6 +1047,21 @@ public class RequestTest {
             assertEquals("hello", new String(in.readAllBytes(), UTF_8));
         }
 
+        /**
+         * The header field limit is an HTTP/1 limit, not a STOMP one.
+         */
+        @Test
+        void moreHeadersThanTheHttpFieldLimitAreRead() throws Exception {
+            final var fieldCount = Header.MAX_HEADER_FIELDS + 1;
+            final var frame = new StringBuilder("SEND\n");
+            for (var i = 0; i < fieldCount; i++)
+                frame.append("x-%d:%d\n".formatted(i, i));
+            frame.append('\n');
+            final var req = new Request();
+            req.readSTOMP(new ByteArrayInputStream(frame.toString().getBytes(UTF_8)));
+            assertEquals(fieldCount, req.getHeader().getAllHeaderFields().length);
+        }
+
         @Test
         void emptyCommandIsRejected() {
             assertThrows(IOException.class, () -> new Request().readSTOMP(new ByteArrayInputStream("\ndestination:/a\n\n".getBytes(UTF_8))));

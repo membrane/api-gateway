@@ -39,9 +39,12 @@ import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
 import java.net.URISyntaxException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 import static com.predic8.membrane.core.http.Header.CONNECTION;
+import static com.predic8.membrane.core.http.Header.MAX_HEADER_FIELDS;
 import static com.predic8.membrane.core.http.Header.UPGRADE;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.*;
 import static com.predic8.membrane.core.util.HttpUtil.readLine;
@@ -294,12 +297,49 @@ class HTTPClientInterceptorTest {
         }
 
         @Test
+        void responseWithTooManyHeaderFieldsYields502() throws Exception {
+            final var fields = new StringBuilder();
+            for (var i = 0; i <= MAX_HEADER_FIELDS; i++)
+                fields.append("X-%d: v\r\n".formatted(i));
+
+            final var exc = callBackend("/foo", requestLine -> "HTTP/1.1 200 OK\r\n%sContent-Length: 0\r\n\r\n".formatted(fields));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("header-fields-too-large"));
+        }
+
+        @Test
+        void responseWithTooLongHeaderLineYields502() throws Exception {
+            final var exc = callBackend("/foo", requestLine -> "HTTP/1.1 200 OK\r\nX-Long: %s\r\nContent-Length: 0\r\n\r\n".formatted("a".repeat(MAX_LINE_LENGTH)));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("header-fields-too-large"), body);
+            assertFalse(body.contains("aaaa"), body);
+        }
+
+        @Test
         void echoedRequestLineDoesNotLeakQueryValues() throws Exception {
-            try (final var echo = new ServerSocket(0)) {
+            final var exc = new AtomicReference<Exchange>();
+            final var log = captureLog(() -> exc.getAndSet(callBackend("/foo?api-key=secret", requestLine -> requestLine + "\r\n\r\n")));
+
+            final var body = exc.get().getResponse().getBodyAsStringDecoded();
+            assertTrue(log.contains("Invalid server response: GET /foo?api-key=***"), log.getMessages().toString());
+            assertFalse(log.contains("secret"), log.getMessages().toString());
+            assertTrue(body.contains("Invalid server response"), body);
+            assertFalse(body.contains("secret"), body);
+        }
+
+        /**
+         * Sends a GET for {@code pathAndQuery} to a backend that reads the request line and writes the raw
+         * response {@code response} builds from it. Retries are off, so the exchange shows the first answer.
+         */
+        private Exchange callBackend(String pathAndQuery, UnaryOperator<String> response) throws Exception {
+            try (final var backend = new ServerSocket(0)) {
                 Thread.ofVirtual().start(() -> {
-                    try (final var socket = echo.accept()) {
+                    try (final var socket = backend.accept()) {
                         final var requestLine = readLine(socket.getInputStream());
-                        socket.getOutputStream().write((requestLine + "\r\n\r\n").getBytes(ISO_8859_1));
+                        socket.getOutputStream().write(response.apply(requestLine).getBytes(ISO_8859_1));
                         socket.getOutputStream().flush();
                     } catch (IOException ignored) {
                         // the test fails on the missing response
@@ -309,18 +349,13 @@ class HTTPClientInterceptorTest {
                 config.getRetryHandler().setRetries(0);
                 hci.setHttpClientConfig(config);
                 hci.init(router);
-                final var url = "http://localhost:%d/foo?api-key=secret".formatted(echo.getLocalPort());
+                final var url = "http://localhost:%d%s".formatted(backend.getLocalPort(), pathAndQuery);
                 final var exc = get(url).buildExchange();
                 exc.setProxy(new NullProxy());
                 exc.getDestinations().add(url);
 
-                final var log = captureLog(() -> hci.handleRequest(exc));
-
-                final var body = exc.getResponse().getBodyAsStringDecoded();
-                assertTrue(log.contains("Invalid server response: GET /foo?api-key=***"), log.getMessages().toString());
-                assertFalse(log.contains("secret"), log.getMessages().toString());
-                assertTrue(body.contains("Invalid server response"), body);
-                assertFalse(body.contains("secret"), body);
+                hci.handleRequest(exc);
+                return exc;
             }
         }
     }

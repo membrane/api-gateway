@@ -61,6 +61,14 @@ public class Header {
 
     private static final Logger log = LoggerFactory.getLogger(Header.class.getName());
 
+    /**
+     * The most fields an HTTP/1 header section read from a stream may have, see {@link #Header(InputStream, boolean)},
+     * and the most fields the trailer section of a chunked body may have. Each line is already limited by
+     * {@link com.predic8.membrane.core.util.HttpUtil#MAX_LINE_LENGTH}, so this bounds the memory such a section takes.
+     * Set with the system property <code>membrane.core.http.header.maxfields</code>; zero or less means no limit.
+     */
+    public static final int MAX_HEADER_FIELDS = Integer.getInteger("membrane.core.http.header.maxfields", 100);
+
     public static final String TRANSFER_ENCODING = "Transfer-Encoding";
 
     /**
@@ -177,6 +185,7 @@ public class Header {
      * @throws IOException              if an I/O error occurs while reading the stream
      * @throws EndOfStreamException     if the stream ends unexpectedly before a complete header is read
      * @throws MalformedHeaderException if a line is not a valid field line
+     * @throws TooManyHeaderFieldsException if there are more than {@link #MAX_HEADER_FIELDS} fields
      */
     public Header(InputStream in) throws IOException, EndOfStreamException {
         this(in, false);
@@ -190,9 +199,25 @@ public class Header {
      * @param stripWhitespaceBeforeColon true when parsing a response, false when parsing a request
      */
     public Header(InputStream in, boolean stripWhitespaceBeforeColon) throws IOException, EndOfStreamException {
+        this(in, stripWhitespaceBeforeColon, MAX_HEADER_FIELDS);
+    }
+
+    /**
+     * @param maxFields the most fields the header section may have; zero or less means no limit
+     * @see #Header(InputStream, boolean)
+     */
+    Header(final InputStream in, final boolean stripWhitespaceBeforeColon, final int maxFields) throws IOException, EndOfStreamException {
         String line;
-        while (!(line = readLine(in)).isEmpty())
+        while (!(line = readLine(in)).isEmpty()) {
+            if (maxFields > 0 && fields.size() >= maxFields)
+                throw tooManyFields(maxFields);
             add(parseFieldLine(line, stripWhitespaceBeforeColon));
+        }
+    }
+
+    private static TooManyHeaderFieldsException tooManyFields(final int maxFields) {
+        log.info("Header section with more than {} fields. Rejecting the message.", maxFields);
+        return new TooManyHeaderFieldsException("More than %d header fields.".formatted(maxFields));
     }
 
     /**
@@ -219,8 +244,12 @@ public class Header {
      * recognized the field, so trimming it could make Membrane read a different body length than
      * that proxy did. A backend at the end of the chain leaves nobody to disagree with.
      *
-     * @throws MalformedHeaderException if the line carries no field name followed by a colon, or
-     *                                  if the field name is not a token
+     * <p>
+     * A field value with NUL is rejected as RFC 9110 &sect;5.5 allows: a backend that reads the value
+     * as a C string ends it there. Other control characters are kept, which that section permits.
+     *
+     * @throws MalformedHeaderException if the line carries no field name followed by a colon, if
+     *                                  the field name is not a token, or if the value carries NUL
      */
     static HeaderField parseFieldLine(String line, boolean stripWhitespaceBeforeColon) {
         final int colon = line.indexOf(':');
@@ -234,6 +263,8 @@ public class Header {
                 end--;
         if (!isToken(line, end))
             throw malformedFieldLine(line.substring(0, colon), "its field name carries a character a field name must not contain, such as whitespace or a control character. Rejecting the message rather than forwarding it, because a parser that trims or ignores the character reads a different header than Membrane does.");
+        if (line.indexOf('\0', colon + 1) >= 0)
+            throw malformedFieldLine(line.substring(0, colon), "its field value carries a NUL character. Rejecting the message, because a parser that ends the value at the NUL reads a different value than Membrane does.");
         if (end == colon)
             return new HeaderField(line);
         log.debug("Stripping whitespace between field name and colon in header line \"{}\".", maskNonPrintableCharacters(truncateAfter(line.substring(0, colon), 80)));

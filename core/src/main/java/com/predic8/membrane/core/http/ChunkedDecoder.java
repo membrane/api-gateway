@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.util.HexFormat;
 
 import static com.predic8.membrane.annot.Constants.*;
+import static com.predic8.membrane.core.http.Header.MAX_HEADER_FIELDS;
 import static com.predic8.membrane.core.util.ByteUtil.readByteArray;
 import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.SystemPropertyUtil.getPositiveIntProperty;
@@ -118,24 +119,30 @@ final class ChunkedDecoder {
      * <pre><code>trailer-section = *( field-line CRLF )</code></pre>
      *
      * @return the trailer, or <code>null</code> if the body has none
-     * @throws IOException if reading fails, a line does not end with CRLF or a field line is malformed
+     * @throws IOException if reading fails, a line does not end with CRLF, a field line is malformed or there are
+     *                     more than {@link Header#MAX_HEADER_FIELDS} fields
      */
     static Header readTrailer(InputStream in) throws IOException {
-        return readTrailer(in, MAX_LINE_LENGTH);
+        return readTrailer(in, MAX_LINE_LENGTH, MAX_HEADER_FIELDS);
     }
 
     /**
      * @param maxLineLength a line of this many chars or more is rejected; zero or less means no limit,
      *                      as for {@link com.predic8.membrane.core.util.HttpUtil#readLine(InputStream)}
+     * @param maxFields     the most fields the trailer section may have; zero or less means no limit, as for
+     *                      {@link Header#MAX_HEADER_FIELDS}
      * @see #readTrailer(InputStream)
      */
-    static Header readTrailer(InputStream in, int maxLineLength) throws IOException {
+    static Header readTrailer(InputStream in, int maxLineLength, int maxFields) throws IOException {
         var line = readTrailerLine(in, maxLineLength);
         if (line.isEmpty()) {
             return null;
         }
         final var trailer = new Header();
         do {
+            if (maxFields > 0 && trailer.size() >= maxFields) {
+                throw new IOException("Trailer section exceeds the limit of %d fields".formatted(maxFields));
+            }
             try {
                 trailer.add(Header.parseFieldLine(line, false));
             } catch (MalformedHeaderException e) {
