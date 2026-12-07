@@ -194,4 +194,40 @@ protected String getOpenAPIFileName() {
         final var errors = validator.validate(delete().path("/v1/referenced-arrays/a,b,abcd"));
         assertEquals(2, errors.size(), errors.toString());
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/objects/R,100,G,200", "/v1/objects/R,100,name,123", "/v1/exploded-objects/R=100,G=200", "/v1/exploded-objects/R=1,name=a%3Db"})
+    void object(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void objectWithInvalidProperty() {
+        final var errors = validator.validate(get().path("/v1/objects/R,red"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("/R", errors.getFirst().getContext().getJSONpointer());
+    }
+
+    @Test
+    void objectWithUnknownProperty() {
+        final var errors = validator.validate(get().path("/v1/exploded-objects/R=1,B=2"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("B"), errors.toString());
+    }
+
+    @Test
+    void objectWithoutRequiredProperty() {
+        final var errors = validator.validate(get().path("/v1/objects/G,1"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("R"), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/objects/R,1,G", "/v1/exploded-objects/R=1,G"})
+    void objectNotOfNameValuePairs(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("name"), errors.toString());
+    }
 }

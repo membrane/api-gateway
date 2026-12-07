@@ -46,6 +46,29 @@ paths:
       responses:
         '200':
           description: OK
+  /objects/{color}:
+    parameters:
+      - in: path
+        name: color
+        required: true
+        schema:
+          $ref: '#/components/schemas/Color'
+    get:
+      responses:
+        '200':
+          description: OK
+  /exploded-objects/{color}:
+    parameters:
+      - in: path
+        name: color
+        required: true
+        explode: true
+        schema:
+          $ref: '#/components/schemas/Color'
+    get:
+      responses:
+        '200':
+          description: OK
   /uuid-parameter/{id}:
     parameters:
       - name: id
@@ -189,3 +212,14 @@ components:
       items:
         type: string
         maxLength: 3
+    Color:
+      type: object
+      additionalProperties: false
+      required: [R]
+      properties:
+        R:
+          type: integer
+        G:
+          type: integer
+        name:
+          type: string
