@@ -120,6 +120,35 @@ paths:
       responses:
         '200':
           description: OK
+  /declared-content:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        '204':
+          description: No Content
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+        '304':
+          description: Not Modified
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
+    head:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Person"
 
 components:
   requestBodies:

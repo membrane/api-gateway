@@ -181,4 +181,52 @@ protected String getOpenAPIFileName() {
         assertEquals(400, errors.getFirst().getContext().getStatusCode());
         assertTrue(errors.getFirst().getMessage().contains("requires a body"), errors.getFirst().getMessage());
     }
+
+    /**
+     * The spec describes a body, so a response without one is the backend's fault.
+     */
+    @Test
+    void emptyPlusJsonResponseBodyIsServerError() throws ParseException {
+        assertMissingResponseBody(validator.validateResponse(Request.get().path("/declared-content"),
+                Response.statusCode(200).mediaType("application/problem+json")));
+    }
+
+    @Test
+    void missingResponseBodyWithoutContentTypeIsServerError() {
+        assertMissingResponseBody(validator.validateResponse(Request.get().path("/declared-content"),
+                Response.statusCode(200)));
+    }
+
+    @Test
+    void emptyXmlResponseBodyIsServerError() throws ParseException {
+        assertMissingResponseBody(validator.validateResponse(Request.get().path("/mimetypes"),
+                Response.statusCode(200).mediaType(APPLICATION_XML)));
+    }
+
+    /**
+     * Responses to HEAD and 204 and 304 responses never carry content, whatever the spec describes.
+     */
+    @Test
+    void responseToHeadWithoutBodyIsAccepted() {
+        assertEquals(0, validator.validateResponse(new Request<>("HEAD", "/declared-content"),
+                Response.statusCode(200)).size());
+    }
+
+    @Test
+    void noContentResponseWithoutBodyIsAccepted() {
+        assertEquals(0, validator.validateResponse(Request.get().path("/declared-content"),
+                Response.statusCode(204)).size());
+    }
+
+    @Test
+    void notModifiedResponseWithoutBodyIsAccepted() throws ParseException {
+        assertEquals(0, validator.validateResponse(Request.get().path("/declared-content"),
+                Response.statusCode(304).mediaType("application/problem+json")).size());
+    }
+
+    private static void assertMissingResponseBody(ValidationErrors errors) {
+        assertEquals(1, errors.size());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+        assertTrue(errors.getFirst().getMessage().contains("Response has no body"), errors.getFirst().getMessage());
+    }
 }
