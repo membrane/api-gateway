@@ -26,7 +26,7 @@
          rateLimiter's requestLimit is set far above this test's total request count (up to
          11,000,000 with the default 1,000,000 warmup at LOAD_TOTAL=10000000) so no request is ever actually rejected with 429; default keying (client IP)
          is used, and since all load comes from one client VM, every request hits the same counter
-         key, the worst case for the interceptor's internal lock contention (LazyRateLimit: a
+         key, the worst case for the interceptor's internal lock contention (MemoryRateLimitStore: a
          ConcurrentHashMap increment plus a synchronized clock check on every single request, with
          no comparable per-request allocation). The gateway is already CPU-saturated in every
          scenario here (roughly 95% busy), so basicAuthentication's extra allocation/regex work
