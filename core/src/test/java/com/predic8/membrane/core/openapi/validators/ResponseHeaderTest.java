@@ -94,6 +94,21 @@ class ResponseHeaderTest extends AbstractValidatorTest {
     }
 
     @Test
+    void repeatedHeaderFieldIsValidatedAsAWhole() throws Exception {
+        final var exc = getExchange("/header-in-response");
+        exc.setResponse(Response.ok()
+                .header("X-REQUIRED-INTEGER", "abc")
+                .header("X-REQUIRED-INTEGER", "8")
+                .header("X-REQUIRED-STRING", "dummy").build());
+
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+
+        assertEquals(1, errors.size());
+        assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
+        assertEquals("X-REQUIRED-INTEGER", errors.getFirst().getContext().getValidatedEntity());
+    }
+
+    @Test
     void responseRef() throws Exception {
         Exchange exc = getExchange("/response-ref");
         exc.setResponse(Response.ok().header("X-REQUIRED","$").build());
@@ -231,6 +246,23 @@ class ResponseHeaderTest extends AbstractValidatorTest {
         assertEquals(1, errors.size(), errors.toString());
         assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
         assertEquals(name, errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @Test
+    void repeatedArrayHeaderFieldsAreOneList() throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header("X-Ids", "1").header("X-Ids", "2").build()); // minItems: 2
+        assertTrue(validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc)).isEmpty());
+    }
+
+    @Test
+    void repeatedArrayHeaderFieldsWithInvalidItem() throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header("X-Ids", "a").header("X-Ids", "1").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("X-Ids", errors.getFirst().getContext().getValidatedEntity());
         assertEquals(500, errors.getFirst().getContext().getStatusCode());
     }
 

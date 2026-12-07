@@ -27,6 +27,7 @@ paths:
           name: X-Ids
           schema:
             type: array
+            minItems: 2
             maxItems: 3
             items:
               type: integer
@@ -61,6 +62,7 @@ paths:
             X-Ids:
               schema:
                 type: array
+                minItems: 2
                 items:
                   type: integer
             X-Color:
