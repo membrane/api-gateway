@@ -668,9 +668,70 @@ class HttpServerHandlerTest {
             return "HTTP/1.1 200 OK\r\n%sContent-Length: %d\r\n\r\n%s".formatted(fields, body.length(), body);
         }
 
-        private int startGatewayTo(final RecordingBackend backend) throws Exception {
+        /**
+         * Membrane sends its own <code>Connection</code> options to the backend, and the client connection depends on
+         * the client's.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"hello", ""})
+        void requestCloseSetInTheFlowClosesNoConnection(final String body) throws Exception {
+            try (final var backend = new RecordingBackend(response("", body))) {
+                final var port = startGatewayTo(backend, new AbstractInterceptor() {
+                    @Override
+                    public Outcome handleRequest(final Exchange exc) {
+                        exc.getRequest().getHeader().setValue(CONNECTION, "close");
+                        return Outcome.CONTINUE;
+                    }
+                });
+
+                try (final var client = new Socket("localhost", port)) {
+                    client.setSoTimeout(TIMEOUT_MILLIS);
+                    final var in = new BufferedInputStream(client.getInputStream());
+                    assertEquals(body, send(client, in, REQUEST));
+                    assertEquals(body, send(client, in, REQUEST));
+                }
+
+                assertEquals(List.of(1, 1), backend.getConnectionNumbers());
+            }
+        }
+
+        /**
+         * Whether the backend connection is reused was decided when the response arrived, before the flow.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"hello", ""})
+        void responseCloseSetInTheFlowClosesOnlyTheClientConnection(final String body) throws Exception {
+            try (final var backend = new RecordingBackend(response("", body))) {
+                final var port = startGatewayTo(backend, new AbstractInterceptor() {
+                    @Override
+                    public Outcome handleResponse(final Exchange exc) {
+                        exc.getResponse().getHeader().setValue(CONNECTION, "close");
+                        return Outcome.CONTINUE;
+                    }
+                });
+
+                for (var i = 0; i < 2; i++) {
+                    try (final var client = new Socket("localhost", port)) {
+                        client.setSoTimeout(TIMEOUT_MILLIS);
+                        client.getOutputStream().write(REQUEST.getBytes(US_ASCII));
+                        final var in = new BufferedInputStream(client.getInputStream());
+                        final var response = new Response();
+                        response.read(in, true);
+                        assertEquals(body, response.getBodyAsStringDecoded());
+                        assertEquals(List.of("close"), response.getHeader().getSingleValues(CONNECTION).toList());
+                        assertEquals(-1, in.read(), "the gateway closes the client connection");
+                    }
+                }
+
+                assertEquals(List.of(1, 1), backend.getConnectionNumbers());
+            }
+        }
+
+        private int startGatewayTo(final RecordingBackend backend, final AbstractInterceptor... flow) throws Exception {
             final var port = freePort();
-            gateway.add(new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getPort()));
+            final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getPort());
+            proxy.getFlow().addAll(List.of(flow));
+            gateway.add(proxy);
             gateway.start();
             return port;
         }
