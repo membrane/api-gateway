@@ -76,6 +76,34 @@ paths:
       responses:
         "200":
           description: OK
+  /short-items/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ShortItems"
+    get:
+      responses:
+        "200":
+          description: OK
+  /short-values/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ShortValues"
+    get:
+      parameters:
+        - name: X-Values
+          in: header
+          explode: true
+          schema:
+            $ref: "#/components/schemas/ShortValues"
+      responses:
+        "200":
+          description: OK
 
 components:
   schemas:
@@ -116,3 +144,13 @@ components:
           type: [string, "null"]
         "^N$":
           type: [integer, "null"]
+    ShortItems:
+      type: array
+      items:
+        type: [string, integer]
+        maxLength: 1
+    ShortValues:
+      type: object
+      additionalProperties:
+        type: [string, integer]
+        maxLength: 1

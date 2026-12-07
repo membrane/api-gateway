@@ -244,11 +244,24 @@ public final class SimpleStyleParameterParser {
      * A token is a string if its schema allows strings, so that e.g. <code>0001</code> keeps its leading zeros.
      * Otherwise it is converted to the JSON value it looks like. A token with surrounding whitespace, which only a
      * path value keeps, stays a string, as <code>scalarAsJson</code> would ignore the whitespace.
+     * <p>
+     * If the schema allows strings and another type, the token is converted only if it is valid as the converted value
+     * but not as a string, e.g. <code>12</code> for <code>type: [string, integer]</code> with <code>maxLength: 1</code>.
+     * Each token is chosen on its own, as an item or property schema applies to each token independently.
      */
     private static JsonNode toJson(OpenAPI api, Schema<?> unresolvedSchema, String token) {
         final var schema = resolveRef(api, unresolvedSchema);
-        if ((schema != null && allowsType(schema, STRING)) || !token.equals(token.trim()))
-            return instance.textNode(token);
-        return scalarAsJson(token);
+        final var text = instance.textNode(token);
+        if (!token.equals(token.trim()))
+            return text;
+        if (schema == null || !allowsType(schema, STRING))
+            return scalarAsJson(token);
+        final var converted = scalarAsJson(token);
+        if (converted.isTextual())
+            return text;
+        final var validator = new SchemaValidator(api, unresolvedSchema);
+        if (!validator.isValid(new ValidationContext(), text) && validator.isValid(new ValidationContext(), converted))
+            return converted;
+        return text;
     }
 }

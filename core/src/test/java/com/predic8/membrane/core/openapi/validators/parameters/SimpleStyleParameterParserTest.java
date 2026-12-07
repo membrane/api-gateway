@@ -166,4 +166,44 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
         request.getHeaders().put("X-Color", "R=x, R=1");
         assertEquals(1, validator.validate(request).size());
     }
+
+    /**
+     * An item whose schema allows a string and a number is valid if it is valid as either: <code>12</code> is too long
+     * as a string (maxLength: 1), but valid as an integer.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/short-items/12", "/short-items/a,12", "/short-items/1,a"})
+    void itemValidAsAnyDeclaredType(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    /**
+     * An item that is valid as no type reports the errors of the string.
+     */
+    @Test
+    void itemValidAsNoDeclaredType() {
+        final var errors = validator.validate(get().path("/short-items/ab"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("MaxLength"), errors.toString());
+    }
+
+    @Test
+    void propertyValidAsAnyDeclaredTypeInPath() {
+        final var errors = validator.validate(get().path("/short-values/a,12,b,x"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void propertyValidAsAnyDeclaredTypeInHeader() {
+        final var request = get().path("/short-values/a,1");
+        request.getHeaders().put("X-Values", "a=12,b=x");
+        final var errors = validator.validate(request);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void propertyValidAsNoDeclaredType() {
+        assertEquals(1, validator.validate(get().path("/short-values/a,xy")).size());
+    }
 }
