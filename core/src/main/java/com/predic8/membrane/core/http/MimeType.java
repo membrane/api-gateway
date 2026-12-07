@@ -84,6 +84,8 @@ public class MimeType {
 
     public static final ContentType APPLICATION_JSON_CONTENT_TYPE = new ContentType(APPLICATION, "json", null);
 
+    private static final List<String> PARAMETERS_READ_BY_JAKARTA_MAIL = List.of("boundary", "charset", "start", "type");
+
     /**
      * Whether the checks of this class can tell the type: the media type parses without conflicting
      * parameters, or at least its type and subtype do and the parameters that do not parse change
@@ -155,6 +157,10 @@ public class MimeType {
      * ignore case; values are compared after unquoting, charsets ignoring case. A parameter that does not
      * parse, as in <code>action=http://x/y</code>, is compared by its raw value: lenient parsers still read
      * it. One without '=' is skipped, as those parsers skip it, too.
+     * <p>
+     * A boundary, charset, start or type in an RFC 2231 form, as in <code>boundary*=''b</code> or
+     * <code>charset*0=iso-8859; charset*1=-1</code>, conflicts as well: Jakarta Mail, which reads them,
+     * decodes those forms and prefers them, while most other parsers read only the plain name.
      */
     private static boolean hasConflictingParameters(String mediaType) {
         final var semicolons = new ArrayList<Integer>();
@@ -171,6 +177,8 @@ public class MimeType {
             if (parameter.indexOf('=') < 0)
                 continue; // blank, or a bare token like utf-8
             final var nameAndValue = nameAndValue(parameter);
+            if (isExtendedFormOfParameterReadByJakartaMail(nameAndValue.getKey()))
+                return true;
             final var previous = values.putIfAbsent(nameAndValue.getKey(), nameAndValue.getValue());
             if (previous != null && !sameValue(nameAndValue.getKey(), previous, nameAndValue.getValue()))
                 return true;
@@ -193,6 +201,15 @@ public class MimeType {
             return Map.entry(parameter.substring(0, equals).trim().toLowerCase(Locale.ROOT),
                     parameter.substring(equals + 1).trim());
         }
+    }
+
+    /**
+     * Whether a lower-cased parameter name is one that Membrane reads with Jakarta Mail (boundary,
+     * charset, and start and type of multipart/related) with an RFC 2231 suffix: '*' for an encoded value,
+     * '*0', '*1', ... for a continuation, or both.
+     */
+    private static boolean isExtendedFormOfParameterReadByJakartaMail(String name) {
+        return PARAMETERS_READ_BY_JAKARTA_MAIL.stream().anyMatch(parameter -> name.startsWith(parameter + "*"));
     }
 
     private static boolean sameValue(String name, String value, String other) {

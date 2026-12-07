@@ -220,6 +220,42 @@ public class MimeTypeTest {
     }
 
     /**
+     * Jakarta Mail, which reads the boundary, the charset, and start and type of multipart/related,
+     * decodes the RFC 2231 forms of a parameter and prefers them; most other parsers read only the plain
+     * name. None of these values ever needs those forms.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/related; boundary=a; boundary*=''b",
+            "multipart/related; boundary*=''b; boundary=a",
+            "multipart/form-data; boundary=a; boundary*0=b; boundary*1=c",
+            "multipart/form-data; boundary*0=b; boundary*1=c",
+            "multipart/form-data; BOUNDARY*0*=''b",
+            "application/xml; charset=utf-8; charset*=utf-8''iso-8859-1",
+            "application/xml; charset=utf-8; charset*0=iso-8859; charset*1=-1",
+            "application/xml; Charset*=utf-8''iso-8859-1",
+            "application/soap+xml; action=http://x/y; charset*=utf-8''iso-8859-1",
+            "multipart/related; boundary=a; start=\"<root>\"; start*=''%3Cother%3E",
+            "multipart/related; boundary=a; start*0=\"<ro\"; start*1=\"ot>\"",
+            "multipart/related; boundary=a; type=\"application/xop+xml\"; type*=''text%2Fplain",
+            "multipart/related; boundary=a; TYPE*0=text; type*1=\"/xml\""})
+    void extendedFormOfParameterReadByJakartaMailIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+    }
+
+    /**
+     * Only boundary, charset, start and type count, and only their RFC 2231 forms.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; title*=utf-8''Gr%C3%BC%C3%9Fe",
+            "multipart/form-data; boundary=a; boundary2=b",
+            "application/xml; charsets*=x",
+            "multipart/related; boundary=a; start-info*=''x; types*=y",
+            "application/soap+xml; action=\"urn:a;charset*=b\""})
+    void otherExtendedParameterIsParsable(String mediaType) {
+        assertTrue(MimeType.isParsable(mediaType));
+    }
+
+    /**
      * A repeated parameter with the same value means the same to every parser; charset names ignore case
      * and quotes.
      */
