@@ -4,4 +4,4 @@ area: OpenAPI
 ---
 - OpenAPI validation accepts array path parameters such as `/items/1,2,3`, with style `simple` and with or without `explode`. The comma-separated items are validated against the array schema and its `items`. Before, every such request was rejected with `... is not of array format.`
 - OpenAPI validation accepts object path parameters: `/colors/R,100,G,200`, or with `explode: true` `/colors/R=100,G=200`. The properties are validated against the object schema. A value that is not a list of name/value pairs is answered with `400 Bad Request`. Before, every such request was rejected with `... is not an object.`
-- The same applies to request header parameters and response headers with an array or object schema, e.g. `X-Ids: 1,2,3`.
+- Header parameters with an array or object schema, e.g. `X-Ids: 1,2,3`, are parsed the same way. An invalid request header is answered with `400 Bad Request`; an invalid response header is reported with `500 Internal Server Error`, as for other response validation errors.
