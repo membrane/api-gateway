@@ -55,6 +55,39 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
     }
 
     /**
+     * A list of name/value pairs that is no valid object may still be a valid string.
+     */
+    @Test
+    void invalidObjectButValidStringInPath() {
+        final var errors = validator.validate(get().path("/object-or-string/R,x"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    /**
+     * A value that is no valid array may still match another type of the schema.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/array-or-string/hello", "/array-or-string/1,2,3"})
+    void arrayOrStringInPath(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hello", "1,2,3"})
+    void arrayOrStringInHeader(String value) {
+        final var request = get().path("/array-or-string/1");
+        request.getHeaders().put("X-Ids", value);
+        final var errors = validator.validate(request);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void notAnArrayNorAValidString() {
+        assertFalse(validator.validate(get().path("/array-or-string/hello,1")).isEmpty());
+    }
+
+    /**
      * A matching patternProperties schema applies instead of additionalProperties, and together with a declared property.
      */
     @ParameterizedTest

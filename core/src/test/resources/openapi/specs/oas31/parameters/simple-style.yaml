@@ -21,6 +21,22 @@ paths:
       responses:
         "200":
           description: OK
+  /array-or-string/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/IdsOrName"
+    get:
+      parameters:
+        - name: X-Ids
+          in: header
+          schema:
+            $ref: "#/components/schemas/IdsOrName"
+      responses:
+        "200":
+          description: OK
   /object/{value}:
     parameters:
       - name: value
@@ -74,6 +90,11 @@ components:
       properties:
         R:
           type: integer
+    IdsOrName:
+      type: [array, string]
+      maxLength: 5
+      items:
+        type: integer
     PatternColor:
       type: object
       properties:

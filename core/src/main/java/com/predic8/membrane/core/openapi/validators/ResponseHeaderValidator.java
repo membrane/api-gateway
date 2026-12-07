@@ -24,8 +24,6 @@ import io.swagger.v3.oas.models.responses.*;
 
 import static com.predic8.membrane.core.openapi.util.Utils.*;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.HEADER_PARAMETER;
-import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
-import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parseHeader;
 import static java.lang.String.format;
 
 public class ResponseHeaderValidator {
@@ -63,15 +61,9 @@ public class ResponseHeaderValidator {
 
         if (value != null) {
             if (headerSpec.getSchema() != null) {
-                final var headerCtx = ctx.statusCode(500)
+                errors.add(SimpleStyleParameterParser.validateHeader(api, headerSpec, value, ctx.statusCode(500)
                         .entity(s)
-                        .entityType(HEADER_PARAMETER);
-                final var headerValue = value;
-                try {
-                    errors.add(new SchemaValidator(api, headerSpec.getSchema()).validate(headerCtx, parseHeader(api, headerSpec, headerValue)));
-                } catch (ParameterParsingException e) {
-                    errors.add(headerCtx, mask -> "%s %s".formatted(v(headerValue, mask), e.getMessage()));
-                }
+                        .entityType(HEADER_PARAMETER)));
             }
         } else if (headerSpec.getRequired() != null && headerSpec.getRequired()) {
             errors.add(ctx.entity(s).entityType(HEADER_PARAMETER), format("Missing required header %s.", s));

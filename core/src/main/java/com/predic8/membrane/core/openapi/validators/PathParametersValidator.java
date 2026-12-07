@@ -17,7 +17,6 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.Request;
-import com.predic8.membrane.core.openapi.validators.parameters.ParameterParsingException;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.PathParameter;
@@ -27,10 +26,8 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 
 import static com.predic8.membrane.core.openapi.util.Utils.getComponentLocalNameFromRef;
-import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parsePath;
+import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.validatePath;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.PATH_PARAMETER;
-import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
-import static com.predic8.membrane.core.openapi.validators.ValidationErrors.error;
 
 public class PathParametersValidator {
 
@@ -59,14 +56,7 @@ public class PathParametersValidator {
                     .entity(parameter.getName())
                     .path(req.getPath())
                     .statusCode(400);
-            final Object parsed;
-            try {
-                parsed = parsePath(api, parameter, value);
-            } catch (ParameterParsingException e) {
-                errors.add(error(parameterCtx, mask -> "%s %s".formatted(v(value, mask), e.getMessage())));
-                return;
-            }
-            errors.add(new SchemaValidator(api, parameter.getSchema()).validate(parameterCtx, parsed));
+            errors.add(validatePath(api, parameter, value, parameterCtx));
         });
         return errors;
     }

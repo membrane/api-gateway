@@ -17,12 +17,16 @@ package com.predic8.membrane.core.openapi.validators.parameters;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.predic8.membrane.core.openapi.validators.SchemaValidator;
+import com.predic8.membrane.core.openapi.validators.ValidationContext;
+import com.predic8.membrane.core.openapi.validators.ValidationErrors;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
@@ -36,12 +40,16 @@ import static com.predic8.membrane.core.openapi.util.SchemaUtil.getEffectiveType
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.itemSchema;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
 import static com.predic8.membrane.core.openapi.util.UriTemplate.decodePathSegment;
+import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.ARRAY;
+import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.OBJECT;
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.STRING;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
+import static com.predic8.membrane.core.openapi.validators.ValidationErrors.error;
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
 import static java.lang.Boolean.TRUE;
 
 /**
- * Parses a value of style simple, the style of path parameters and of request and response headers.
+ * Parses a value of style simple, the style of path parameters and of request and response headers, and validates it.
  * The items of an array are separated by commas, with or without explode.
  * An object is a list of name,value pairs, or with explode of name=value pairs.
  */
@@ -98,50 +106,69 @@ public final class SimpleStyleParameterParser {
 
     /**
      * @param value the value as it is in the path, not URL-decoded
-     * @return an ArrayNode or ObjectNode if the schema of the parameter is an array or object, otherwise the decoded value
-     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
      */
-    public static Object parsePath(OpenAPI api, Parameter parameter, String value) {
-        return parse(api, parameter.getSchema(), isExplode(parameter), Source.PATH, value);
+    public static ValidationErrors validatePath(OpenAPI api, Parameter parameter, String value, ValidationContext ctx) {
+        return validate(api, parameter.getSchema(), isExplode(parameter), Source.PATH, value, ctx);
+    }
+
+    public static ValidationErrors validateHeader(OpenAPI api, Parameter parameter, String value, ValidationContext ctx) {
+        return validate(api, parameter.getSchema(), isExplode(parameter), Source.HEADER, value, ctx);
+    }
+
+    public static ValidationErrors validateHeader(OpenAPI api, Header header, String value, ValidationContext ctx) {
+        return validate(api, header.getSchema(), TRUE.equals(header.getExplode()), Source.HEADER, value, ctx);
     }
 
     /**
-     * @return an ArrayNode or ObjectNode if the schema of the parameter is an array or object, otherwise the value as it is
-     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
+     * The value is valid if one of its interpretations is, e.g. <code>hello</code> as a string for
+     * <code>type: [array, string]</code> with integer items. Otherwise, the errors of the first interpretation are reported.
      */
-    public static Object parseHeader(OpenAPI api, Parameter parameter, String value) {
-        return parse(api, parameter.getSchema(), isExplode(parameter), Source.HEADER, value);
-    }
-
-    /**
-     * @return an ArrayNode or ObjectNode if the schema of the response header is an array or object, otherwise the value as it is
-     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
-     */
-    public static Object parseHeader(OpenAPI api, Header header, String value) {
-        return parse(api, header.getSchema(), TRUE.equals(header.getExplode()), Source.HEADER, value);
-    }
-
-    private static Object parse(OpenAPI api, Schema<?> unresolvedSchema, boolean explode, Source source, String value) {
-        final var schema = resolveRef(api, unresolvedSchema);
-        if (hasArrayType(schema))
-            return parseArray(api, schema, source, value);
-        if (hasObjectType(schema))
-            return parseObject(api, schema, explode, source, value);
-        return source.value(value);
-    }
-
-    /**
-     * A value that is no list of name/value pairs is left as it is if the schema allows other types,
-     * e.g. a string for <code>type: [object, string]</code>.
-     */
-    private static Object parseObject(OpenAPI api, Schema<?> schema, boolean explode, Source source, String value) {
+    private static ValidationErrors validate(OpenAPI api, Schema<?> schema, boolean explode, Source source, String value, ValidationContext ctx) {
+        final List<Object> interpretations;
         try {
-            return explode ? parseExplodedObject(api, schema, source, value) : parseObject(api, schema, source, value);
+            interpretations = parse(api, schema, explode, source, value);
         } catch (ParameterParsingException e) {
-            if (schema.getTypes() != null && schema.getTypes().size() > 1)
-                return source.value(value);
-            throw e;
+            return error(ctx, mask -> "%s %s".formatted(v(value, mask), e.getMessage()));
         }
+        final var validator = new SchemaValidator(api, schema);
+        ValidationErrors first = null;
+        for (final var interpretation : interpretations) {
+            final var errors = validator.validate(ctx, interpretation);
+            if (errors.isEmpty())
+                return errors;
+            if (first == null)
+                first = errors;
+        }
+        return first;
+    }
+
+    /**
+     * @return the interpretations of the value the types of the schema allow, in this order: an ArrayNode, an
+     * ObjectNode, the value itself
+     * @throws ParameterParsingException if an object is not a list of name/value pairs and the schema allows no other type
+     */
+    private static List<Object> parse(OpenAPI api, Schema<?> unresolvedSchema, boolean explode, Source source, String value) {
+        final var schema = resolveRef(api, unresolvedSchema);
+        final var interpretations = new ArrayList<Object>();
+        if (hasArrayType(schema))
+            interpretations.add(parseArray(api, schema, source, value));
+        ParameterParsingException objectError = null;
+        if (hasObjectType(schema)) {
+            try {
+                interpretations.add(explode ? parseExplodedObject(api, schema, source, value) : parseObject(api, schema, source, value));
+            } catch (ParameterParsingException e) {
+                objectError = e;
+            }
+        }
+        if (allowsNonContainerType(schema) || (interpretations.isEmpty() && objectError == null))
+            interpretations.add(source.value(value));
+        if (interpretations.isEmpty())
+            throw objectError;
+        return interpretations;
+    }
+
+    private static boolean allowsNonContainerType(Schema<?> schema) {
+        return schema != null && schema.getTypes() != null && schema.getTypes().stream().anyMatch(type -> !ARRAY.equals(type) && !OBJECT.equals(type));
     }
 
     private static ArrayNode parseArray(OpenAPI api, Schema<?> schema, Source source, String value) {
