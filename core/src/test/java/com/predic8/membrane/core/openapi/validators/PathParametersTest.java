@@ -230,4 +230,29 @@ protected String getOpenAPIFileName() {
         assertEquals(1, errors.size(), errors.toString());
         assertTrue(errors.getFirst().getMessage().contains("name"), errors.toString());
     }
+
+    /**
+     * A string item is validated as it was sent, not as the number it looks like.
+     */
+    @Test
+    void stringItemKeepsLeadingZeros() {
+        assertMaxLengthOf0001Exceeded(validator.validate(delete().path("/v1/referenced-arrays/0001,abc")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/v1/objects/R,1,name,0001", "/v1/exploded-objects/R=1,name=0001"})
+    void stringPropertyKeepsLeadingZeros(String path) {
+        assertMaxLengthOf0001Exceeded(validator.validate(get().path(path)));
+    }
+
+    private static void assertMaxLengthOf0001Exceeded(ValidationErrors errors) {
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("'0001'"), errors.toString());
+    }
+
+    @Test
+    void stringEnumItemThatLooksLikeANumber() {
+        final var errors = validator.validate(get().path("/v1/codes/123,456"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
 }

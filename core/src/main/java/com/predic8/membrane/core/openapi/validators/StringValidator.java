@@ -65,7 +65,7 @@ public class StringValidator implements JsonSchemaValidator {
         if (obj instanceof JsonNode node) {
             if (JsonNodeType.STRING.equals(node.getNodeType())) {
                 value = node.textValue();
-            } else if (QUERY_PARAMETER.equals(ctx.getValidatedEntityType()) || PATH_PARAMETER.equals(ctx.getValidatedEntityType()) || HEADER_PARAMETER.equals(ctx.getValidatedEntityType())) {
+            } else if (QUERY_PARAMETER.equals(ctx.getValidatedEntityType())) {
                 value = node.asText();
             } else {
                 errors.add(ctx, mask -> format("String expected but got %s of type %s", v(node, mask), node.getNodeType()));

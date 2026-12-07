@@ -46,6 +46,20 @@ paths:
       responses:
         '200':
           description: OK
+  /codes/{codes}:
+    parameters:
+      - in: path
+        name: codes
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+            enum: ["123", "456"]
+    get:
+      responses:
+        '200':
+          description: OK
   /objects/{color}:
     parameters:
       - in: path
@@ -223,3 +237,4 @@ components:
           type: integer
         name:
           type: string
+          maxLength: 3
