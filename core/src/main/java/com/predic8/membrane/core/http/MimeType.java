@@ -127,7 +127,9 @@ public class MimeType {
      *
      * @param mediaType a media type that did not parse as a whole
      * @return the type and subtype, or null if there is no ';' (then the type itself is broken, as in
-     *         <code>image/png,application/json</code>), if a comma outside a quoted string separates
+     *         <code>image/png,application/json</code>), if a quoted string never closes, as in
+     *         <code>application/xml; a="x; charset=ISO-8859-1</code> (then nobody can tell whether a later
+     *         comma or charset belongs to it), if a comma outside a quoted string separates
      *         several media types, as in <code>image/png; charset=utf-8,application/json</code>, if a
      *         parameter declares a charset, as in <code>application/xml;;charset=ISO-8859-1</code>, if
      *         the part before the ';' does not parse either, or if it is multipart, which cannot be split
@@ -135,7 +137,7 @@ public class MimeType {
      */
     private static jakarta.activation.MimeType typeAndSubtype(String mediaType) {
         final var semicolon = mediaType.indexOf(';');
-        if (semicolon < 0 || hasUnquotedComma(mediaType) || declaresCharset(mediaType))
+        if (semicolon < 0 || endsInsideQuote(mediaType) || hasUnquotedComma(mediaType) || declaresCharset(mediaType))
             return null;
         try {
             final var type = new jakarta.activation.MimeType(mediaType.substring(0, semicolon).trim());
@@ -197,6 +199,22 @@ public class MimeType {
      */
     private static boolean declaresCharset(String value) {
         return anyUnquoted(value, index -> value.charAt(index) == ';' && isCharsetParameterAt(value, index + 1));
+    }
+
+    /**
+     * Whether a quoted string is still open at the end of the value, as in <code>a="x</code> or
+     * <code>a="x\</code>.
+     */
+    private static boolean endsInsideQuote(String value) {
+        var quoted = false;
+        for (var i = 0; i < value.length(); i++) {
+            final var c = value.charAt(i);
+            if (quoted && c == '\\')
+                i++; // quoted-pair: the next character is taken literally
+            else if (c == '"')
+                quoted = !quoted;
+        }
+        return quoted;
     }
 
     /**

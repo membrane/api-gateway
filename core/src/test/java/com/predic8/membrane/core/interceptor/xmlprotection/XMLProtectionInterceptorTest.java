@@ -517,6 +517,18 @@ class XMLProtectionInterceptorTest {
     }
 
     /**
+     * A recipient that ignores quotes reads the charset that this plugin takes for part of a quoted value.
+     */
+    @Test
+    void xmlPartWithUnterminatedQuoteIsRejected() throws Exception {
+        final var exc = multipartExchange(part("soap", "application/xml; a=\"x; charset=ISO-8859-1", DTD_DOCUMENT));
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
      * A recipient that keeps the first charset decodes the body differently from this plugin, which
      * keeps the last.
      */

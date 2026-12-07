@@ -192,6 +192,17 @@ public class MimeTypeTest {
     }
 
     /**
+     * Where a quoted string never closes, nobody can tell whether a later comma or charset belongs to it.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; a=\"x; charset=ISO-8859-1", "application/xml; a=\"x, application/json",
+            "image/png; a=\"x", "application/xml; a=\"x\\"})
+    void unterminatedQuoteIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isXML(mediaType) || MimeType.isImage(mediaType));
+    }
+
+    /**
      * The parser keeps the last of repeated parameters; others keep the first and would decode or split
      * the content differently.
      */
