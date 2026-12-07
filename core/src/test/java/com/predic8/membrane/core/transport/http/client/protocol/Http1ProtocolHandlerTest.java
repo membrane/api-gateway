@@ -16,6 +16,7 @@ package com.predic8.membrane.core.transport.http.client.protocol;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.transport.http.Connection;
 import com.predic8.membrane.core.transport.http.ConnectionFactory.OutgoingConnectionType;
 import com.predic8.membrane.core.transport.http.HostColonPort;
@@ -26,16 +27,20 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.*;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.util.List;
 
 import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.http.Response.continue100;
 import static com.predic8.membrane.core.transport.http.client.protocol.AbstractProtocolHandler.UPGRADED_PROTOCOL;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static java.lang.Boolean.TRUE;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static org.junit.jupiter.api.Assertions.*;
@@ -337,6 +342,74 @@ class Http1ProtocolHandlerTest {
             assertEquals(205, exc.getResponse().getStatusCode());
             return exc;
         }
+    }
+
+    /**
+     * A response that is rejected while it is read leaves the rest of it on the connection, where it would be read as
+     * the response to the next request. So the connection is closed, whether a retry or the next request on the same
+     * client connection would use it otherwise.
+     */
+    @Nested
+    class RejectedResponse {
+
+        @ParameterizedTest
+        @MethodSource("com.predic8.membrane.core.transport.http.client.protocol.Http1ProtocolHandlerTest#rejectedResponses")
+        void closesConnection(String response) throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(response), new CollectingOutputStream());
+            final var exc = get("/foo").buildExchange();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(Exception.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection(), "a closed connection must not be reused");
+        }
+
+        /**
+         * The backend may still send the response after the read timed out.
+         */
+        @Test
+        void readTimeoutClosesConnection() throws Exception {
+            final var ct = getConnectionType(new InputStream() {
+                @Override
+                public int read() throws IOException {
+                    throw new SocketTimeoutException("Read timed out");
+                }
+            }, new CollectingOutputStream());
+            final var exc = get("/foo").buildExchange();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(SocketTimeoutException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection());
+        }
+
+        /**
+         * The rejection is what the retry handler and the client interceptor act on, so a failing close must not
+         * replace it.
+         */
+        @Test
+        void failingCloseKeepsRejection() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(rejectedResponses().getFirst()), new CollectingOutputStream());
+            doThrow(new IOException("close failed")).when(ct.con()).close();
+            final var exc = get("/foo").buildExchange();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(TooManyHeaderFieldsException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            assertNull(exc.getTargetConnection());
+        }
+    }
+
+    static List<String> rejectedResponses() {
+        final var fields = new StringBuilder();
+        for (var i = 0; i <= MAX_HEADER_FIELDS; i++)
+            fields.append("X-%d: v\r\n".formatted(i));
+        return List.of(
+                "HTTP/1.1 200 OK\r\n%sContent-Length: 0\r\n\r\n".formatted(fields),
+                "HTTP/1.1 200 OK\r\nX-Long: %s\r\nContent-Length: 0\r\n\r\n".formatted("a".repeat(MAX_LINE_LENGTH)),
+                "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab");
     }
 
     @Nested
