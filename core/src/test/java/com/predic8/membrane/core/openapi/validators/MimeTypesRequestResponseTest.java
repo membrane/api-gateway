@@ -138,4 +138,47 @@ protected String getOpenAPIFileName() {
         assertEquals(0, validator.validate(
                 Request.post().path("/ndjson").mediaType("application/x-ndjson").body("{\"name\":\"a\"}\n{\"name\":\"b\"}\n")).size());
     }
+
+    /**
+     * A request body is optional unless the spec says required: true, also for a JSON media type with a schema.
+     */
+    @Test
+    void emptyOptionalPlusJsonRequestBodyIsAccepted() throws ParseException {
+        assertEquals(0, validator.validate(
+                Request.post().path("/plus-json").mediaType("application/merge-patch+json")).size());
+    }
+
+    @Test
+    void emptyOptionalJsonRequestBodyIsAccepted() throws ParseException {
+        assertEquals(0, validator.validate(
+                Request.post().path("/application-range").mediaType(APPLICATION_JSON)).size());
+    }
+
+    @Test
+    void missingOptionalRequestBodyWithoutContentTypeIsAccepted() {
+        assertEquals(0, validator.validate(Request.post().path("/plus-json")).size());
+    }
+
+    @Test
+    void emptyRequiredPlusJsonRequestBodyIsClientError() throws ParseException {
+        assertMissingRequiredBody(validator.validate(
+                Request.post().path("/plus-json-required").mediaType("application/merge-patch+json")));
+    }
+
+    @Test
+    void missingRequiredRequestBodyWithoutContentTypeIsClientError() {
+        assertMissingRequiredBody(validator.validate(Request.post().path("/plus-json-required")));
+    }
+
+    @Test
+    void emptyRequiredRequestBodyFromComponentsIsClientError() throws ParseException {
+        assertMissingRequiredBody(validator.validate(
+                Request.post().path("/plus-json-required-ref").mediaType("application/merge-patch+json")));
+    }
+
+    private static void assertMissingRequiredBody(ValidationErrors errors) {
+        assertEquals(1, errors.size());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+        assertTrue(errors.getFirst().getMessage().contains("requires a body"), errors.getFirst().getMessage());
+    }
 }

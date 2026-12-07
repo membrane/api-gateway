@@ -102,8 +102,33 @@ paths:
       responses:
         '200':
           description: OK
+  /plus-json-required:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/Person"
+      responses:
+        '200':
+          description: OK
+  /plus-json-required-ref:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/RequiredPerson"
+      responses:
+        '200':
+          description: OK
 
 components:
+  requestBodies:
+    RequiredPerson:
+      required: true
+      content:
+        application/merge-patch+json:
+          schema:
+            $ref: "#/components/schemas/Person"
   schemas:
     Person:
       type: object
