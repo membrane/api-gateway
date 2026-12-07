@@ -111,14 +111,22 @@ public class MimeType {
      *         type and subtype alone do not tell the content
      */
     private static jakarta.activation.MimeType parse(String mediaType) {
+        final var type = parseIgnoringConflictingParameters(mediaType);
+        return type == null || hasConflictingParameters(mediaType) ? null : type;
+    }
+
+    /**
+     * Like {@link #parse(String)}, but keeps the media type if parameters conflict. For checks the
+     * parameters cannot change, as whether the content is binary: <code>image/png; version=1; version=2</code>
+     * is an image to every parser.
+     */
+    private static jakarta.activation.MimeType parseIgnoringConflictingParameters(String mediaType) {
         if (mediaType == null)
             return null;
         try {
-            final var type = new jakarta.activation.MimeType(mediaType);
-            return hasConflictingParameters(mediaType) ? null : type;
+            return new jakarta.activation.MimeType(mediaType);
         } catch (MimeTypeParseException e) {
-            final var type = typeAndSubtype(mediaType);
-            return type == null || hasConflictingParameters(mediaType) ? null : type;
+            return typeAndSubtype(mediaType);
         }
     }
 
@@ -372,8 +380,13 @@ public class MimeType {
         return false;
     }
 
+    /**
+     * Whether the media type is binary content. Conflicting parameters do not make it unknown, as they
+     * do for {@link #parse(String)}: callers that find it not binary may decode the content as text and
+     * write it back.
+     */
     public static boolean isBinary(String mediaType) {
-        return isBinary(parse(mediaType));
+        return isBinary(parseIgnoringConflictingParameters(mediaType));
     }
 
     public static boolean isBinary(jakarta.activation.MimeType mediaType) {

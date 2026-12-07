@@ -70,4 +70,17 @@ class RegExReplaceInterceptorTest {
 		assertEquals( example,exc.getRequest().getBodyAsStringDecoded());
 	}
 
+	@Test
+	void binaryWithConflictingParametersIsLeftAlone() throws Exception {
+		final var png = new byte[] {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+		final var exc = new Request.Builder()
+				.header("Content-Type", "image/png; version=1; version=2")
+				.body(png)
+				.buildExchange();
+
+		interceptor.handleRequest(exc);
+
+		assertArrayEquals(png, exc.getRequest().getBodyAsStreamDecoded().readAllBytes());
+	}
+
 }

@@ -219,6 +219,13 @@ public class MimeTypeTest {
         assertFalse(MimeType.isParsable(mediaType));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png; version=1; version=2", "application/octet-stream; a=1; a=2",
+            "application/zip; charset=utf-8; charset=iso-8859-1"})
+    void conflictingParametersKeepBinary(String mediaType) {
+        assertTrue(isBinary(mediaType));
+    }
+
     /**
      * Jakarta Mail, which reads the boundary, the charset, and start and type of multipart/related,
      * decodes the RFC 2231 forms of a parameter and prefers them; most other parsers read only the plain
