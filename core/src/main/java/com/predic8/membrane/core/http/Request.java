@@ -379,7 +379,8 @@ public class Request extends Message {
         method = command;
         uri = "";
         version = STOMP_VERSION;
-        header = new Header(in);
+        // The header field limit is an HTTP/1 limit; a STOMP frame is already bounded by its WebSocket message.
+        header = new Header(in, false, 0);
     }
 
     public final void writeSTOMP(OutputStream out, boolean retainBody) throws IOException {
