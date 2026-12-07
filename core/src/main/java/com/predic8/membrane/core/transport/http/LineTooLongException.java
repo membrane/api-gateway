@@ -16,8 +16,26 @@ package com.predic8.membrane.core.transport.http;
 
 import java.io.IOException;
 
+/**
+ * A line of an HTTP message reached the length limit. The message leaves the line out: it can hold a secret, e.g. a
+ * cookie, and callers log the message of an exception from an HTTP call.
+ */
 public class LineTooLongException extends IOException {
+
+    private final String line;
+
+    /**
+     * @param line the line as far as it was read
+     */
     public LineTooLongException(String line) {
-        super(line);
+        super("A line has %d characters or more.".formatted(line.length()));
+        this.line = line;
+    }
+
+    /**
+     * @return the line as far as it was read. It is untrusted and can hold a secret, so log it at debug level only.
+     */
+    public String getLine() {
+        return line;
     }
 }

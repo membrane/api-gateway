@@ -201,7 +201,6 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (LineTooLongException e) {
-            // The message is the line itself: neither logged nor sent to the client.
             log.warn("Backend {} returned a response with a line of {} characters or more.", uriForLog(getDestination(exc)), MAX_LINE_LENGTH);
             gateway(router.getConfiguration().isProduction(), getDisplayName())
                     .title("Bad Gateway")

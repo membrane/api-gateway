@@ -109,7 +109,7 @@ public class Request extends Message {
                 throw new NoMoreRequestsException(); // happens regularly at the end of a keep-alive connection
             throw new EOFWhileReadingFirstLineException(e.getLineSoFar());
         } catch (LineTooLongException e) {
-            throw new RequestLineTooLongException(e.getMessage());
+            throw new RequestLineTooLongException(e.getLine());
         }
     }
 

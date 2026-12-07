@@ -217,14 +217,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             log.debug("Client connection terminated while reading header line: {}", getLineMaskedAndTruncated(e.getLineSoFar()));
         } catch (RequestLineTooLongException e) {
             // RFC 9112 §3
-            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getLine()));
             respondAndClose(414, "URI Too Long", "uri-too-long", lineTooLongDetail());
         } catch (TooManyHeaderFieldsException e) {
             // RFC 6585 §5, logged by Header
             respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", e.getMessage());
         } catch (LineTooLongException e) {
             // RFC 6585 §5
-            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getLine()));
             respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", lineTooLongDetail());
         } catch (UnsupportedTransferCodingException e) {
             // RFC 9112 §6.1: a transfer coding the server does not understand SHOULD be answered with 501.
