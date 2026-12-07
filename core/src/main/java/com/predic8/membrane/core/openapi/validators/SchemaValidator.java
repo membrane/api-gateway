@@ -104,10 +104,10 @@ public class SchemaValidator implements JsonSchemaValidator {
             return errors.add(new ValidationError(ctx.entityType(BODY), e.getMessage()));
         } catch (SAXException | XmlParseException e) {
             log.info("Cannot parse XML body. " + e);
-            return errors.add(new ValidationError(ctx.entityType(BODY), "Request body cannot be parsed as XML"));
+            return errors.add(new ValidationError(ctx.entityType(BODY), "Body cannot be parsed as XML"));
         } catch (IOException e) {
             log.info("Cannot parse body. " + e);
-            return errors.add(new ValidationError(ctx.statusCode(400).entityType(BODY).entity("REQUEST"), "Request body cannot be parsed as JSON"));
+            return errors.add(new ValidationError(ctx.entityType(BODY), "Body cannot be parsed as JSON"));
         }
 
         // The $ref has to be resolved before the composition keywords are read: a schema object that

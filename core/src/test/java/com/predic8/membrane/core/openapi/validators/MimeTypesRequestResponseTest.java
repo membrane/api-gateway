@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_XML;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class MimeTypesRequestResponseTest extends AbstractValidatorTest {
@@ -86,6 +88,37 @@ protected String getOpenAPIFileName() {
     void plusJsonResponseBodyIsValidated() throws ParseException {
         assertEquals(1, validator.validateResponse(Request.post().path("/plus-json"),
                 Response.statusCode(200).mediaType("application/problem+json").body("{\"name\":7}")).size());
+    }
+
+    /**
+     * A response the backend sent is the backend's fault: 500, not 400, and not reported as the request.
+     */
+    @Test
+    void unparsablePlusJsonResponseBodyIsServerError() throws ParseException {
+        final var errors = validator.validateResponse(Request.post().path("/plus-json"),
+                Response.statusCode(200).mediaType("application/problem+json").body("{ not-json"));
+        assertEquals(1, errors.size());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+        assertTrue(errors.getFirst().getMessage().contains("cannot be parsed as JSON"), errors.getFirst().getMessage());
+        assertNotEquals("REQUEST", errors.getFirst().getContext().getValidatedEntity());
+        assertFalse(errors.getFirst().getMessage().contains("Request"), errors.getFirst().getMessage());
+    }
+
+    @Test
+    void unparsablePlusJsonRequestBodyIsClientError() throws ParseException {
+        final var errors = validator.validate(
+                Request.post().path("/plus-json").mediaType("application/merge-patch+json").body("{ not-json"));
+        assertEquals(1, errors.size());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+        assertTrue(errors.getFirst().getMessage().contains("cannot be parsed as JSON"), errors.getFirst().getMessage());
+    }
+
+    @Test
+    void unparsableXmlResponseBodyIsNotReportedAsRequest() throws ParseException {
+        final var errors = validator.validateResponse(Request.get().path("/mimetypes"),
+                Response.statusCode(200).mediaType(APPLICATION_XML).body("{ not-xml }"));
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+        assertFalse(errors.getFirst().getMessage().contains("Request"), errors.getFirst().getMessage());
     }
 
     /**
