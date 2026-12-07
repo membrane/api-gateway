@@ -359,6 +359,33 @@ class RetryHandlerTest {
             assertEquals(1, mock.attempts);
         }
 
+        /**
+         * After a failover the warning names the node that sent the response, not the first node.
+         */
+        @ParameterizedTest
+        @MethodSource("oversizedResponses")
+        void oversizedResponseIsLoggedWithTheNodeThatSentIt(Exception oversized, String warning) throws Exception {
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/"));
+
+            final var log = captureLog(() -> assertThrows(oversized.getClass(), () -> rh.executeWithRetries(exc, (e, dest, attempt) -> {
+                if (attempt == 0)
+                    throw new ConnectException("Connection refused");
+                throw oversized;
+            })));
+
+            final var warnings = log.eventsContaining(warning);
+            assertEquals(1, warnings.size(), log.getMessages().toString());
+            assertEquals(Level.WARN, warnings.getFirst().getLevel());
+            assertTrue(warnings.getFirst().getMessage().getFormattedMessage().startsWith("Backend http://node2.example.com/ "), warnings.toString());
+        }
+
+        static Stream<Arguments> oversizedResponses() {
+            return Stream.of(
+                    arguments(new TooManyHeaderFieldsException("More than 100 header fields."), "returned a response with too many header fields"),
+                    arguments(new LineTooLongException("X-Long: aaa"), "returned a response with a line of"));
+        }
+
         @Test
         void malformedResponseIsNotRetriedForPost() throws Exception {
             final var exc = post("/foo").buildExchange();

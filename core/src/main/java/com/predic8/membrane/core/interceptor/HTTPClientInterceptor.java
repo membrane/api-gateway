@@ -191,7 +191,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (TooManyHeaderFieldsException e) {
-            log.warn("Backend {} returned a response with too many header fields: {}", uriForLog(getDestination(exc)), e.getMessage());
+            // RetryHandler logs it with the node that sent the response.
             gateway(router.getConfiguration().isProduction(), getDisplayName())
                     .title("Bad Gateway")
                     .status(502)
@@ -201,7 +201,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (LineTooLongException e) {
-            log.warn("Backend {} returned a response with a line of {} characters or more.", uriForLog(getDestination(exc)), MAX_LINE_LENGTH);
+            // RetryHandler logs it with the node that sent the response.
             gateway(router.getConfiguration().isProduction(), getDisplayName())
                     .title("Bad Gateway")
                     .status(502)

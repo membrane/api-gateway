@@ -39,6 +39,7 @@ import java.util.Set;
 
 import static com.predic8.membrane.core.transport.http.HttpClientStatusEventBus.reportException;
 import static com.predic8.membrane.core.transport.http.HttpClientStatusEventBus.reportStatusCode;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.HttpUtil.isIdempotent;
 import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
@@ -226,7 +227,13 @@ public class RetryHandler {
         // asked is worth a try. Nodes are taken round-robin, so after attempt #(nodes - 1) every node has been
         // asked. The request has been processed, so a retry is only safe for an idempotent method.
         if (e instanceof MalformedHeaderException || e instanceof TooManyHeaderFieldsException || e instanceof LineTooLongException) {
-            log.debug("{} sent a malformed response: {}", dest, e.getMessage());
+            // Logged here rather than by the caller, which does not know the node of the failed attempt.
+            if (e instanceof TooManyHeaderFieldsException)
+                log.warn("Backend {} returned a response with too many header fields: {}", uriForLog(dest), e.getMessage());
+            else if (e instanceof LineTooLongException)
+                log.warn("Backend {} returned a response with a line of {} characters or more.", uriForLog(dest), MAX_LINE_LENGTH);
+            else
+                log.debug("{} sent a malformed response: {}", dest, e.getMessage());
             return !isIdempotent(exc.getRequest().getMethod()) || attempt + 1 >= exc.getDestinations().size();
         }
         // switch with throwable is only possible in Java 21 with preview features
