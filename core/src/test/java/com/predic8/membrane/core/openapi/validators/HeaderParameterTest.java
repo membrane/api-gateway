@@ -86,5 +86,49 @@ class HeaderParameterTest extends AbstractValidatorTest {
         assertEquals(400, ve.getContext().getStatusCode());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "/header-arrays|X-Ids|1,2,3",
+            "/header-arrays|X-Ids|1, 2",
+            "/header-arrays|X-Names|123,abc",
+            "/header-objects|X-Color|R,100,G,200",
+            "/header-objects|X-Exploded-Color|R=100,G=200"
+    })
+    void structuredHeader(String path, String name, String value) throws Exception {
+        final var errors = validateHeader(path, name, value);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Ids|1,a",
+            "X-Ids|1,2,3,4",
+            "X-Names|abcd"
+    })
+    void invalidArrayHeader(String name, String value) throws Exception {
+        final var errors = validateHeader("/header-arrays", name, value);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Color|R,red",
+            "X-Color|G,1",
+            "X-Color|R,1,G",
+            "X-Exploded-Color|R=1,B=2",
+            "X-Exploded-Color|R=1,G"
+    })
+    void invalidObjectHeader(String name, String value) throws Exception {
+        final var errors = validateHeader("/header-objects", name, value);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    private ValidationErrors validateHeader(String path, String name, String value) throws Exception {
+        final var req = Request.get(path).header(name, value).build();
+        exc.setOriginalRequestUri(path);
+        exc.setRequest(req);
+        return validator.validate(getOpenapiValidatorRequest(exc));
+    }
 }

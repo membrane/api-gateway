@@ -17,12 +17,15 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.*;
+import com.predic8.membrane.core.openapi.validators.parameters.*;
 import io.swagger.v3.oas.models.*;
 import io.swagger.v3.oas.models.parameters.*;
 
 import java.util.*;
 
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.*;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
+import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.parse;
 import static java.lang.String.*;
 
 public class RequestHeaderParameterValidator extends AbstractParameterValidator{
@@ -46,11 +49,17 @@ public class RequestHeaderParameterValidator extends AbstractParameterValidator{
 
                     if (value != null) {
                         if (param.getSchema() != null) {
-                            return new SchemaValidator(api, param.getSchema()).validate(ctx
-                                            .statusCode(400)
-                                            .entity(param.getName())
-                                            .entityType(HEADER_PARAMETER)
-                                    , value);
+                            final var parameterCtx = ctx.statusCode(400)
+                                    .entity(param.getName())
+                                    .entityType(HEADER_PARAMETER);
+                            final var headerValue = value;
+                            final Object parsed;
+                            try {
+                                parsed = parse(api, param, headerValue);
+                            } catch (ParameterParsingException e) {
+                                return ValidationErrors.error(parameterCtx, mask -> "%s %s".formatted(v(headerValue, mask), e.getMessage()));
+                            }
+                            return new SchemaValidator(api, param.getSchema()).validate(parameterCtx, parsed);
                         }
                     } else if (param.getRequired()) {
                         return ValidationErrors.error(ctx.statusCode(400)

@@ -1,0 +1,81 @@
+/* Copyright 2026 predic8 GmbH, www.predic8.com
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License. */
+
+package com.predic8.membrane.core.openapi.validators.parameters;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.parameters.Parameter;
+
+import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
+import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasArrayType;
+import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasObjectType;
+import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.isExplode;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
+import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
+
+/**
+ * Parses a value of style simple, the style of path and header parameters.
+ * The items of an array are separated by commas, with or without explode.
+ * An object is a list of name,value pairs, or with explode of name=value pairs.
+ * The value is not decoded: a path parameter is already URL-decoded, so a percent-encoded comma or equals sign
+ * separates as well.
+ */
+public final class SimpleStyleParameterParser {
+
+    private SimpleStyleParameterParser() {
+    }
+
+    /**
+     * @return an ArrayNode or ObjectNode if the schema of the parameter is an array or object, otherwise the value as it is
+     * @throws ParameterParsingException if an object is not a list of name/value pairs
+     */
+    public static Object parse(OpenAPI api, Parameter parameter, String value) {
+        final var schema = resolveRef(api, parameter.getSchema());
+        if (hasArrayType(schema))
+            return parseArray(value);
+        if (hasObjectType(schema))
+            return isExplode(parameter) ? parseExplodedObject(value) : parseObject(value);
+        return value;
+    }
+
+    private static ArrayNode parseArray(String value) {
+        final var array = instance.arrayNode();
+        for (final var item : value.split(",", -1))
+            array.add(scalarAsJson(item));
+        return array;
+    }
+
+    private static ObjectNode parseObject(String value) {
+        final var tokens = value.split(",", -1);
+        if (tokens.length % 2 != 0)
+            throw new ParameterParsingException("is not a list of name,value pairs.");
+        final var object = instance.objectNode();
+        for (var i = 0; i < tokens.length; i += 2)
+            object.set(tokens[i].trim(), scalarAsJson(tokens[i + 1]));
+        return object;
+    }
+
+    private static ObjectNode parseExplodedObject(String value) {
+        final var object = instance.objectNode();
+        for (final var pair : value.split(",", -1)) {
+            final var separator = pair.indexOf('=');
+            if (separator < 0)
+                throw new ParameterParsingException("is not a list of name=value pairs.");
+            object.set(pair.substring(0, separator).trim(), scalarAsJson(pair.substring(separator + 1)));
+        }
+        return object;
+    }
+}
