@@ -5,6 +5,47 @@ info:
 servers:
   - url: https://api.predic8.de/v1
 paths:
+  /arrays/{ids}:
+    parameters:
+      - in: path
+        name: ids
+        required: true
+        style: simple
+        explode: false
+        schema:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+    delete:
+      responses:
+        '200':
+          description: OK
+  /exploded-arrays/{ids}:
+    parameters:
+      - in: path
+        name: ids
+        required: true
+        explode: true
+        schema:
+          type: array
+          items:
+            type: integer
+    delete:
+      responses:
+        '200':
+          description: OK
+  /referenced-arrays/{names}:
+    parameters:
+      - in: path
+        name: names
+        required: true
+        schema:
+          $ref: '#/components/schemas/Names'
+    delete:
+      responses:
+        '200':
+          description: OK
   /uuid-parameter/{id}:
     parameters:
       - name: id
@@ -141,3 +182,10 @@ components:
       schema:
         type: string
         format: uuid
+  schemas:
+    Names:
+      type: array
+      maxItems: 2
+      items:
+        type: string
+        maxLength: 3

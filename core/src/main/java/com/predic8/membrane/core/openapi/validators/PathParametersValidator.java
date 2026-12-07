@@ -18,6 +18,7 @@ package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.Request;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.PathParameter;
 import org.slf4j.Logger;
@@ -25,7 +26,11 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
+import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
+import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasArrayType;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
 import static com.predic8.membrane.core.openapi.util.Utils.getComponentLocalNameFromRef;
+import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.PATH_PARAMETER;
 
 public class PathParametersValidator {
@@ -54,9 +59,22 @@ public class PathParametersValidator {
             errors.add(new SchemaValidator(api, parameter.getSchema()).validate(ctx.entityType(PATH_PARAMETER)
                     .entity(parameter.getName())
                     .path(req.getPath())
-                    .statusCode(400), value));
+                    .statusCode(400), parseValue(parameter.getSchema(), value)));
         });
         return errors;
+    }
+
+    /**
+     * Path parameters have style simple: the items of an array are separated by commas, with or without explode.
+     * The value is already URL-decoded, so a percent-encoded comma inside an item separates items as well.
+     */
+    private Object parseValue(Schema<?> schema, String value) {
+        if (!hasArrayType(resolveRef(api, schema)))
+            return value;
+        final var array = instance.arrayNode();
+        for (final var item : value.split(",", -1))
+            array.add(scalarAsJson(item));
+        return array;
     }
 
     private Parameter resolveRefs(Parameter p) {

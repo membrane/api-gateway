@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
+import static com.predic8.membrane.core.openapi.model.Request.delete;
 import static com.predic8.membrane.core.openapi.model.Request.get;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.fromRequest;
 import static org.junit.jupiter.api.Assertions.*;
@@ -162,5 +163,35 @@ protected String getOpenAPIFileName() {
                 List.of(new PathParameter().name("ownerId").schema(new IntegerSchema())));
         assertNotNull(errors);
         assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    void arrays() {
+        final var errors = validator.validate(delete().path("/v1/arrays/1,2"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void arrayWithInvalidItem() {
+        final var errors = validator.validate(delete().path("/v1/arrays/1,a"));
+        assertEquals(1, errors.size());
+        assertEquals("/1", errors.getFirst().getContext().getJSONpointer());
+    }
+
+    @Test
+    void explodedArray() {
+        assertTrue(validator.validate(delete().path("/v1/exploded-arrays/1,2,3")).isEmpty());
+    }
+
+    @Test
+    void referencedArrayOfStrings() {
+        final var errors = validator.validate(delete().path("/v1/referenced-arrays/123,abc"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void referencedArrayOfStringsInvalid() {
+        final var errors = validator.validate(delete().path("/v1/referenced-arrays/a,b,abcd"));
+        assertEquals(2, errors.size(), errors.toString());
     }
 }
