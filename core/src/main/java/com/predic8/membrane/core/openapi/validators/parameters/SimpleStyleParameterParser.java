@@ -22,12 +22,18 @@ import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 
+import java.util.ArrayList;
+import java.util.Objects;
+
 import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.getProperty;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasArrayType;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.hasObjectType;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.isExplode;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.allowsType;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.compilePatternPropertyRegex;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.decodingSchema;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.getEffectiveType;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.itemSchema;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.STRING;
@@ -115,14 +121,35 @@ public final class SimpleStyleParameterParser {
     }
 
     private static void setProperty(OpenAPI api, Schema<?> schema, ObjectNode object, String name, String value) {
-        object.set(name, toJson(api, propertySchema(schema, name), value));
+        object.set(name, toJson(api, propertySchema(api, schema, name), value));
     }
 
-    private static Schema<?> propertySchema(Schema<?> schema, String name) {
+    /**
+     * The declared property and every matching <code>patternProperties</code> schema apply together;
+     * <code>additionalProperties</code> applies only if none of them does.
+     */
+    @SuppressWarnings("rawtypes")
+    private static Schema<?> propertySchema(OpenAPI api, Schema<?> schema, String name) {
+        final var schemas = new ArrayList<Schema>();
         final var property = getProperty(schema, name);
         if (property != null)
-            return property;
-        return schema.getAdditionalProperties() instanceof Schema<?> additional ? additional : null;
+            schemas.add(resolveRef(api, property));
+        if (schema.getPatternProperties() != null)
+            schema.getPatternProperties().forEach((regex, patternSchema) -> {
+                // As in ObjectValidator, a pattern may match anywhere in the name.
+                if (compilePatternPropertyRegex(regex).matcher(name).find())
+                    schemas.add(resolveRef(api, patternSchema));
+            });
+        if (schemas.isEmpty())
+            return schema.getAdditionalProperties() instanceof Schema<?> additional ? additional : null;
+        final var resolved = schemas.stream().filter(Objects::nonNull).toList();
+        if (resolved.size() <= 1)
+            return resolved.isEmpty() ? null : resolved.getFirst();
+        // Keep the token a string only if every typed schema allows strings, otherwise convert it to the shared type.
+        final var typed = resolved.stream().filter(s -> getEffectiveType(s) != null).toList();
+        if (!typed.isEmpty() && typed.stream().allMatch(s -> allowsType(s, STRING)))
+            return new Schema<>().type(STRING);
+        return new Schema<>().type(getEffectiveType(decodingSchema(resolved)));
     }
 
     /**

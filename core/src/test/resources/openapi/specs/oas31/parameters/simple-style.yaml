@@ -32,6 +32,23 @@ paths:
       responses:
         "200":
           description: OK
+  /pattern-object/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/PatternColor"
+    get:
+      parameters:
+        - name: X-Color
+          in: header
+          explode: true
+          schema:
+            $ref: "#/components/schemas/PatternColor"
+      responses:
+        "200":
+          description: OK
 
 components:
   schemas:
@@ -46,3 +63,13 @@ components:
       properties:
         R:
           type: integer
+    PatternColor:
+      type: object
+      properties:
+        G:
+          type: [integer, string]
+      patternProperties:
+        "^[RG]$":
+          type: integer
+      additionalProperties:
+        type: string

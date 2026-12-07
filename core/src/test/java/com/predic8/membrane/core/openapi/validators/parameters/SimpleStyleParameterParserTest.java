@@ -52,4 +52,29 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
     void notAnObjectNorAValidString(String path) {
         assertEquals(1, validator.validate(get().path(path)).size());
     }
+
+    /**
+     * A matching patternProperties schema applies instead of additionalProperties, and together with a declared property.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/pattern-object/R,1", "/pattern-object/G,1", "/pattern-object/R,1,G,2,other,1"})
+    void patternPropertyInPath(String path) {
+        final var errors = validator.validate(get().path(path));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R=1", "G=1", "R=1,G=2,other=1"})
+    void patternPropertyInHeader(String value) {
+        final var request = get().path("/pattern-object/R,1");
+        request.getHeaders().put("X-Color", value);
+        final var errors = validator.validate(request);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/pattern-object/R,a", "/pattern-object/G,a"})
+    void patternPropertyRejectsNonInteger(String path) {
+        assertEquals(1, validator.validate(get().path(path)).size());
+    }
 }
