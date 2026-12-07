@@ -18,6 +18,8 @@ package com.predic8.membrane.core.openapi.validators;
 
 
 import com.predic8.membrane.core.openapi.model.*;
+import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.json.*;
 import jakarta.mail.internet.*;
 import org.junit.jupiter.api.*;
 
@@ -111,5 +113,35 @@ protected String getOpenAPIFileName() {
         assertEquals(500,e.getContext().getStatusCode());
         assertTrue(e.getMessage().toLowerCase().contains("status"));
         assertTrue(e.getMessage().toLowerCase().contains("but allowed are only"));
+    }
+
+    @AfterEach
+    void resetJsonLimits() {
+        JsonReadLimits.reset();
+    }
+
+    @Test
+    void malformedJsonResponseIsServerError() {
+        final var errors = validator.validateResponse(Request.put().path("/customers"), Response.statusCode(200).json().body("{\"id\": "));
+        assertEquals(1, errors.size());
+        final var e = errors.getFirst();
+        assertEquals(500, e.getContext().getStatusCode());
+        assertEquals(BODY, e.getContext().getValidatedEntityType());
+        assertEquals("RESPONSE", e.getContext().getValidatedEntity());
+        assertTrue(e.getMessage().contains("cannot be parsed as JSON"));
+    }
+
+    @Test
+    void responseOverJsonLimitsIsServerError() {
+        final var limits = new JsonLimits();
+        limits.setMaxStringLength(5);
+        JsonReadLimits.apply(limits);
+
+        final var errors = validator.validateResponse(Request.put().path("/customers"), Response.statusCode(200).json().body(getResourceAsStream("/openapi/messages/customer.json")));
+        assertEquals(1, errors.size());
+        final var e = errors.getFirst();
+        assertEquals(500, e.getContext().getStatusCode());
+        assertEquals("RESPONSE", e.getContext().getValidatedEntity());
+        assertTrue(e.getMessage().contains("exceeds the JSON limits"), e.getMessage());
     }
 }

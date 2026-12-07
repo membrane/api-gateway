@@ -17,15 +17,10 @@
 package com.predic8.membrane.core.openapi.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 
-import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS;
-
 public interface Body {
-
-    ObjectMapper om = new ObjectMapper().enable(FAIL_ON_TRAILING_TOKENS);
 
     String asString() throws IOException;
 

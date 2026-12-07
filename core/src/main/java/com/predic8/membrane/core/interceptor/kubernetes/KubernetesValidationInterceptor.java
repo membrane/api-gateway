@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.kubernetes;
 
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.ImmutableList;
 import com.predic8.membrane.annot.MCAttribute;
@@ -180,7 +181,7 @@ public class KubernetesValidationInterceptor extends AbstractInterceptor {
             if (exc.getRequest().isBodyEmpty())
                 return CONTINUE;
 
-            ObjectMapper mapper = new ObjectMapper();
+            ObjectMapper mapper = new ObjectMapper(JsonReadLimits.jsonFactory());
             AdmissionReview review = mapper.readValue(exc.getRequest().getBodyAsStreamDecoded(), AdmissionReview.class);
 
             Map<String, Object> object = review.getRequest().getObject();
