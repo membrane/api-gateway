@@ -211,7 +211,10 @@ public class MimeTypeTest {
             "application/json; CHARSET=utf-8; charset=\"utf-16\"",
             "multipart/form-data; boundary=a; boundary=b",
             "multipart/related; boundary=abc; type=\"application/xop+xml\"; boundary=ABC",
-            "application/soap+xml; action=\"urn:a\"; action=\"urn:b\""})
+            "application/soap+xml; action=\"urn:a\"; action=\"urn:b\"",
+            "application/soap+xml; action=\"urn:a\"; action=\"urn:b\"; x=a/b",
+            "application/soap+xml; action=\"urn:a\"; action=http://x/y",
+            "application/soap+xml; action=http://x/y; action=http://x/z"})
     void conflictingParametersAreNotParsable(String mediaType) {
         assertFalse(MimeType.isParsable(mediaType));
     }
@@ -223,7 +226,8 @@ public class MimeTypeTest {
     @ParameterizedTest
     @ValueSource(strings = {"application/xml; charset=utf-8; charset=\"UTF-8\"",
             "multipart/form-data; boundary=abc; boundary=\"abc\"",
-            "application/soap+xml; action=\"urn:a;action=urn:b\""})
+            "application/soap+xml; action=\"urn:a;action=urn:b\"",
+            "application/soap+xml; action=http://x/y; action=http://x/y"})
     void repeatedParameterWithSameValueIsParsable(String mediaType) {
         assertTrue(MimeType.isParsable(mediaType));
     }

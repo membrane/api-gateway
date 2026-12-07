@@ -22,6 +22,8 @@ import org.springframework.http.MediaType;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.function.IntPredicate;
 
 import static com.predic8.membrane.core.util.HttpUtil.isOptionalWhitespace;
@@ -113,7 +115,8 @@ public class MimeType {
             final var type = new jakarta.activation.MimeType(mediaType);
             return hasConflictingParameters(mediaType) ? null : type;
         } catch (MimeTypeParseException e) {
-            return typeAndSubtype(mediaType);
+            final var type = typeAndSubtype(mediaType);
+            return type == null || hasConflictingParameters(mediaType) ? null : type;
         }
     }
 
@@ -149,8 +152,9 @@ public class MimeType {
 
     /**
      * Whether a parameter is repeated with another value, as in <code>boundary=a; boundary=b</code>. Names
-     * ignore case; values are compared after unquoting, charsets ignoring case. Expects a media type that
-     * parses as a whole.
+     * ignore case; values are compared after unquoting, charsets ignoring case. A parameter that does not
+     * parse, as in <code>action=http://x/y</code>, is compared by its raw value: lenient parsers still read
+     * it. One without '=' is skipped, as those parsers skip it, too.
      */
     private static boolean hasConflictingParameters(String mediaType) {
         final var semicolons = new ArrayList<Integer>();
@@ -164,20 +168,31 @@ public class MimeType {
         final var values = new HashMap<String, String>();
         for (var i = 0; i < semicolons.size() - 1; i++) {
             final var parameter = mediaType.substring(semicolons.get(i) + 1, semicolons.get(i + 1));
-            if (parameter.isBlank())
-                continue;
-            try {
-                // Lets Jakarta Activation lower-case the name and unquote the value of this parameter alone
-                final var parameters = new jakarta.activation.MimeType("a/b;" + parameter).getParameters();
-                final var name = parameters.getNames().nextElement();
-                final var previous = values.putIfAbsent(name, parameters.get(name));
-                if (previous != null && !sameValue(name, previous, parameters.get(name)))
-                    return true;
-            } catch (MimeTypeParseException e) {
-                return true; // does not happen for a media type that parses as a whole
-            }
+            if (parameter.indexOf('=') < 0)
+                continue; // blank, or a bare token like utf-8
+            final var nameAndValue = nameAndValue(parameter);
+            final var previous = values.putIfAbsent(nameAndValue.getKey(), nameAndValue.getValue());
+            if (previous != null && !sameValue(nameAndValue.getKey(), previous, nameAndValue.getValue()))
+                return true;
         }
         return false;
+    }
+
+    /**
+     * The lower-cased name and the unquoted value of a single parameter with '=', or its raw value if it
+     * does not parse.
+     */
+    private static Map.Entry<String, String> nameAndValue(String parameter) {
+        try {
+            // Lets Jakarta Activation lower-case the name and unquote the value of this parameter alone
+            final var parameters = new jakarta.activation.MimeType("a/b;" + parameter).getParameters();
+            final var name = parameters.getNames().nextElement();
+            return Map.entry(name, parameters.get(name));
+        } catch (MimeTypeParseException e) {
+            final var equals = parameter.indexOf('=');
+            return Map.entry(parameter.substring(0, equals).trim().toLowerCase(Locale.ROOT),
+                    parameter.substring(equals + 1).trim());
+        }
     }
 
     private static boolean sameValue(String name, String value, String other) {
