@@ -172,8 +172,20 @@ class DynamicAdminPageInterceptorTest {
         assertTrue(router.getRuleManager().getRules().containsAll(List.of(first, second)));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"/admin/service-proxy/delete", "/admin/service-proxy/start", "/admin/proxy/delete"})
+    void stateChangingActionsRejectNameAndPortOfSeveralProxiesWithoutId(String path) throws Exception {
+        final var first = addOrdersProxy("/v1", 3994, null);
+        final var second = addOrdersProxy("/v2", 3994, null);
+
+        final var exc = dispatch(Request.post(path + "?name=Orders%3A3994"));
+
+        assertEquals(409, exc.getResponse().getStatusCode());
+        assertTrue(router.getRuleManager().getRules().containsAll(List.of(first, second)));
+    }
+
     @Test
-    void showOfNameAndPortOfSeveralProxiesWithIdIsAllowed() throws Exception {
+    void showOfNameAndPortOfSeveralProxiesWithIdIsAllowed()throws Exception {
         addOrdersProxy("/v1", 3994, "orders-v1");
         addOrdersProxy("/v2", 3994, "orders-v2");
 

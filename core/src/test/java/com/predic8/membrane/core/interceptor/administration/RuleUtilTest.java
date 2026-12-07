@@ -76,6 +76,19 @@ class RuleUtilTest {
         assertSame(first, RuleUtil.findRuleByIdentifier(router, "Orders:2001"));
     }
 
+    @Test
+    void nameAndPortOfSeveralProxiesWithoutIdIsAmbiguous() {
+        final var router = new TestRouter();
+        final var first = new ServiceProxy(new ServiceProxyKey("*", "*", "/v1", 2001), null, 0);
+        first.setName("Orders");
+        router.getRuleManager().addProxy(first, SPRING);
+        final var second = new ServiceProxy(new ServiceProxyKey("*", "*", "/v2", 2001), null, 0);
+        second.setName("Orders");
+        router.getRuleManager().addProxy(second, SPRING);
+
+        assertEquals(new Ambiguous(List.of(first, second)), RuleUtil.resolveRuleIdentifier(router, "Orders:2001"));
+    }
+
     /**
      * Persistent exchange stores keep only the name and port of a proxy, see {@link FakeProxy}.
      */

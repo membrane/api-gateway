@@ -30,7 +30,7 @@ public class RuleUtil {
 		record Found(Proxy proxy) implements Resolution {}
 
 		/**
-		 * Several proxies with id have the name and port the identifier gives.
+		 * Several proxies have the name and port the identifier gives, either all without id or all with id.
 		 */
 		record Ambiguous(List<Proxy> proxies) implements Resolution {}
 
@@ -58,7 +58,7 @@ public class RuleUtil {
 	 * Resolves an identifier from {@link #getRuleIdentifier(Proxy)}: the id of a proxy or, for a proxy without id,
 	 * its name and port. Only if no proxy has the identifier, it is taken as the name and port of a proxy with id,
 	 * because exchanges from a persistent store know only name and port, see {@link FakeProxy}. As names are not
-	 * unique, several proxies with id can match.
+	 * unique, several proxies can match in either step.
 	 */
 	public static Resolution resolveRuleIdentifier(Router router, String identifier) {
 		if (identifier == null)
@@ -68,16 +68,20 @@ public class RuleUtil {
 		for (Proxy proxy : proxies) {
 			if (identifier.equals(proxy.getId())) return new Found(proxy);
 		}
-		for (Proxy proxy : proxies) {
-			if (proxy.getId() == null && identifier.equals(nameAndPort(proxy))) return new Found(proxy);
-		}
-		final var withId = proxies.stream()
-				.filter(proxy -> proxy.getId() != null && identifier.equals(nameAndPort(proxy)))
+		final var withoutId = proxiesWithNameAndPort(proxies, identifier, false);
+		if (!(withoutId instanceof NotFound))
+			return withoutId;
+		return proxiesWithNameAndPort(proxies, identifier, true);
+	}
+
+	private static Resolution proxiesWithNameAndPort(List<Proxy> proxies, String identifier, boolean withId) {
+		final var matches = proxies.stream()
+				.filter(proxy -> (proxy.getId() != null) == withId && identifier.equals(nameAndPort(proxy)))
 				.toList();
-		return switch (withId.size()) {
+		return switch (matches.size()) {
 			case 0 -> new NotFound();
-			case 1 -> new Found(withId.getFirst());
-			default -> new Ambiguous(withId);
+			case 1 -> new Found(matches.getFirst());
+			default -> new Ambiguous(matches);
 		};
 	}
 
