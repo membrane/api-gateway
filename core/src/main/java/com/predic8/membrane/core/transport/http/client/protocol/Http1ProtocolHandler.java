@@ -65,16 +65,16 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
     @Override
     public void handle(Exchange exchange, OutgoingConnectionType ct, HostColonPort target) throws Exception {
 
-        // 100 - Continue
-        if (answerConnectRequest(exchange, ct))
-            return;
-
-        // TODO only for HTTP1 ?
-        ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
-
-        trace(exchange.getRequest());
-
         try {
+            // 100 - Continue
+            if (answerConnectRequest(exchange, ct))
+                return;
+
+            // TODO only for HTTP1 ?
+            ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
+
+            trace(exchange.getRequest());
+
             exchange.getRequest().write(ct.con().out, retainBodyForRetry());
 
             // TODO only for HTTP1 ?
@@ -91,6 +91,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             // The request or the response is cut off, e.g. a response rejected while its header fields are read or a
             // read that timed out. What is left of it would be read as the response to the next request on the
             // connection: by a retry, or by the next request of a client connection the target connection is bound to.
+            // A failed CONNECT through a proxy sets up no tunnel, so nothing else would close the connection.
             detachAndClose(exchange, ct.con());
             throw e;
         }

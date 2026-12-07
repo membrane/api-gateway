@@ -33,6 +33,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.*;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
@@ -366,6 +367,25 @@ class Http1ProtocolHandlerTest {
         }
 
         /**
+         * A proxy response to CONNECT that is rejected while it is read sets up no tunnel, so nothing downstream owns
+         * the connection to the proxy. A 2xx answer to CONNECT has no content, so only the header limits apply.
+         */
+        @ParameterizedTest
+        @MethodSource("com.predic8.membrane.core.transport.http.client.protocol.Http1ProtocolHandlerTest#responsesOverHeaderLimits")
+        void connectThroughProxyClosesConnection(String response) throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(response), new CollectingOutputStream());
+            when(ct.con().getProxyConfiguration()).thenReturn(new ProxyConfiguration());
+            final var exc = connect("/foo").buildExchange();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(Exception.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection());
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL, String.class), "no tunnel was established");
+        }
+
+        /**
          * The backend may still send the response after the read timed out.
          */
         @Test
@@ -403,13 +423,18 @@ class Http1ProtocolHandlerTest {
     }
 
     static List<String> rejectedResponses() {
+        final var responses = new ArrayList<>(responsesOverHeaderLimits());
+        responses.add("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab");
+        return List.copyOf(responses);
+    }
+
+    static List<String> responsesOverHeaderLimits() {
         final var fields = new StringBuilder();
         for (var i = 0; i <= MAX_HEADER_FIELDS; i++)
             fields.append("X-%d: v\r\n".formatted(i));
         return List.of(
                 "HTTP/1.1 200 OK\r\n%sContent-Length: 0\r\n\r\n".formatted(fields),
-                "HTTP/1.1 200 OK\r\nX-Long: %s\r\nContent-Length: 0\r\n\r\n".formatted("a".repeat(MAX_LINE_LENGTH)),
-                "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab");
+                "HTTP/1.1 200 OK\r\nX-Long: %s\r\nContent-Length: 0\r\n\r\n".formatted("a".repeat(MAX_LINE_LENGTH)));
     }
 
     @Nested
