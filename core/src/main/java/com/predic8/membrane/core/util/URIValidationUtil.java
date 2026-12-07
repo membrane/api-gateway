@@ -128,16 +128,16 @@ public final class URIValidationUtil {
      * start a percent-encoded octet, also in the zone ID of an IP literal (RFC 6874). An IP literal has to be an IPv6
      * address or an IPvFuture, see {@link #isValidIpLiteral(String)}.
      */
-    public static boolean isValidHostFieldValue(String host) {
-        if (host.isEmpty())
+    public static boolean isValidHostFieldValue(String value) {
+        if (value.isEmpty())
             return true;
         // Brackets are only allowed around an IP literal
-        if (!isIP6Literal(host) && (host.indexOf('[') >= 0 || host.indexOf(']') >= 0))
+        if (!isIP6Literal(value) && (value.indexOf('[') >= 0 || value.indexOf(']') >= 0))
             return false;
         try {
-            validatePctEncoding(host, "Host");
-            final var hostPort = parseHostPort(host, true);
-            return !isIP6Literal(host) || isValidIpLiteral(hostPort.host());
+            validatePctEncoding(value, "Host");
+            final var hostPort = parseHostPort(value, true);
+            return !isIP6Literal(value) || isValidIpLiteral(hostPort.host());
         } catch (IllegalArgumentException e) {
             return false;
         }
