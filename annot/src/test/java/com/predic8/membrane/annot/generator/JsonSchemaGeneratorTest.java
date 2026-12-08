@@ -39,6 +39,50 @@ class JsonSchemaGeneratorTest {
 
     private static final String SCHEMA_RESOURCE = "com/predic8/membrane/demo/config/json/membrane.schema.json";
 
+    @Test
+    void excludedInheritedKeysAreLeftOut() throws Exception {
+        final var result = compile(splitSources(MC_MAIN_DEMO + """
+                package com.predic8.membrane.demo;
+                import com.predic8.membrane.annot.*;
+                import java.util.List;
+                public abstract class Base {
+                    @MCAttribute
+                    public void setPort(int port) {}
+                    @MCAttribute
+                    public void setLabel(String label) {}
+                    @MCChildElement(order = 1)
+                    public void setSslParser(SslElement ssl) {}
+                    @MCChildElement(order = 2)
+                    public void setItems(List<ItemElement> items) {}
+                }
+                ---
+                package com.predic8.membrane.demo;
+                import com.predic8.membrane.annot.*;
+                @MCElement(name="ssl", component=false)
+                public class SslElement {
+                }
+                ---
+                package com.predic8.membrane.demo;
+                import com.predic8.membrane.annot.*;
+                @MCElement(name="item", component=false)
+                public class ItemElement {
+                }
+                ---
+                package com.predic8.membrane.demo;
+                import com.predic8.membrane.annot.*;
+                @MCElement(name="demo", topLevel=true, component=false, excludeInherited = {"port", "ssl", "items"})
+                public class DemoElement extends Base {
+                }
+                """), false);
+        assertCompilerResult(true, result);
+
+        final var properties = schema(result).at("/$defs/com_predic8_membrane_demo_config_spring_DemoParser/properties");
+        assertTrue(properties.has("label"), properties::toString);
+        assertFalse(properties.has("port"), properties::toString);
+        assertFalse(properties.has("ssl"), properties::toString);
+        assertFalse(properties.has("items"), properties::toString);
+    }
+
     /**
      * Boxed attribute types have to yield the same schema type as their primitive counterparts,
      * instead of falling through to the bean reference branch and becoming strings.

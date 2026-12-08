@@ -22,6 +22,7 @@ import java.lang.reflect.Method;
 
 import static com.predic8.membrane.annot.yaml.McYamlIntrospector.getChildSetter;
 import static com.predic8.membrane.annot.yaml.McYamlIntrospector.getElementName;
+import static com.predic8.membrane.annot.yaml.McYamlIntrospector.isExcludedInherited;
 import static com.predic8.membrane.annot.yaml.NodeValidationUtils.ensureTextual;
 
 public final class ReferenceResolver {
@@ -38,6 +39,8 @@ public final class ReferenceResolver {
 
         try {
             var setter = getChildSetter(parentClass, referenced.getClass());
+            if (isExcludedInherited(parentClass, setter))
+                throw new IllegalArgumentException("'%s' excludes '%s'.".formatted(getElementName(parentClass), refKey));
             setter.invoke(obj, referenced);
             return setter;
         } catch (RuntimeException e) {

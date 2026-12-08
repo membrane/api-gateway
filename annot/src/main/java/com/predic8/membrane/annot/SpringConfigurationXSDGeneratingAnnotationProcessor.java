@@ -480,13 +480,15 @@ public class SpringConfigurationXSDGeneratingAnnotationProcessor extends Abstrac
     private static final String REQUIRED = "com.predic8.membrane.annot.Required";
 
     private void scan(MainInfo main, ElementInfo ii) {
-        scan(main, ii, ii.getElement());
+        final var exclusions = new InheritedExclusions(ii);
+        scan(main, ii, ii.getElement(), exclusions);
+        exclusions.checkAllInherited();
     }
 
-    private void scan(MainInfo main, ElementInfo ii, TypeElement te) {
+    private void scan(MainInfo main, ElementInfo ii, TypeElement te, InheritedExclusions exclusions) {
         TypeMirror superclass = te.getSuperclass();
         if (superclass instanceof DeclaredType)
-            scan(main, ii, (TypeElement) ((DeclaredType) superclass).asElement());
+            scan(main, ii, (TypeElement) ((DeclaredType) superclass).asElement(), exclusions);
 
         for (Element e2 : te.getEnclosedElements()) {
             validateMcSetterReturnType(e2);
@@ -495,11 +497,13 @@ public class SpringConfigurationXSDGeneratingAnnotationProcessor extends Abstrac
                 AttributeInfo ai = new AttributeInfo();
                 ai.setAnnotation(a);
                 ai.setE((ExecutableElement) e2);
-                ai.setRequired(isRequired(e2));
-                ii.getAis().add(ai);
-                ii.setHasIdField(ii.isHasIdField() || ai.getXMLName().equals("id"));
+                if (!exclusions.excludes(te, ai.getXMLName())) {
+                    ai.setRequired(isRequired(e2));
+                    ii.getAis().add(ai);
+                    ii.setHasIdField(ii.isHasIdField() || ai.getXMLName().equals("id"));
 
-                validateEnumAttribute(ai);
+                    validateEnumAttribute(ai);
+                }
             }
             MCOtherAttributes d = e2.getAnnotation(MCOtherAttributes.class);
             if (d != null) {
@@ -522,7 +526,6 @@ public class SpringConfigurationXSDGeneratingAnnotationProcessor extends Abstrac
                 cei.setTypeDeclaration((TypeElement) ((DeclaredType) setterArgType).asElement());
                 cei.setPropertyName(AnnotUtils.dejavaify(e2.getSimpleName().toString().substring(3)));
                 cei.setRequired(isRequired(e2));
-                ii.getChildElementSpecs().add(cei);
 
                 // unwrap "java.util.List<?>" and "java.util.Collection<?>"
                 if (cei.getTypeDeclaration().getQualifiedName().toString().startsWith("java.util.List") ||
@@ -531,18 +534,8 @@ public class SpringConfigurationXSDGeneratingAnnotationProcessor extends Abstrac
                     cei.setList(true);
                 }
 
-                ChildElementDeclarationInfo cedi;
-                if (!main.getChildElementDeclarations().containsKey(cei.getTypeDeclaration())) {
-                    cedi = new ChildElementDeclarationInfo();
-                    cedi.setTarget(cei.getTypeDeclaration());
-                    cedi.setRaiseErrorWhenNoSpecimen(!cei.getAnnotation().allowForeign());
-
-                    main.getChildElementDeclarations().put(cei.getTypeDeclaration(), cedi);
-                } else {
-                    cedi = main.getChildElementDeclarations().get(cei.getTypeDeclaration());
-                    cedi.setRaiseErrorWhenNoSpecimen(cedi.isRaiseErrorWhenNoSpecimen() || !cei.getAnnotation().allowForeign());
-                }
-                cedi.addUsedBy(cei);
+                if (!exclusions.excludes(te, childElementKey(cei)))
+                    addChildElement(main, ii, cei);
             }
             MCTextContent c = e2.getAnnotation(MCTextContent.class);
             if (c != null) {
@@ -557,6 +550,74 @@ public class SpringConfigurationXSDGeneratingAnnotationProcessor extends Abstrac
                 throw new ProcessingException("@MCChildElement(order=...) must be unique.", cei.getE());
         }
         Collections.sort(ii.getChildElementSpecs());
+    }
+
+    /**
+     * @return The key of the child element in the configuration: the property name of a list, else the element
+     * name of the setter's type. Null, if the type is not an element: the keys are those of its subclasses then.
+     */
+    private static String childElementKey(ChildElementInfo cei) {
+        if (cei.isList())
+            return cei.getPropertyName();
+        final var element = cei.getTypeDeclaration().getAnnotation(MCElement.class);
+        return element != null ? element.name() : null;
+    }
+
+    private static void addChildElement(MainInfo main, ElementInfo ii, ChildElementInfo cei) {
+        ii.getChildElementSpecs().add(cei);
+
+        ChildElementDeclarationInfo cedi;
+        if (!main.getChildElementDeclarations().containsKey(cei.getTypeDeclaration())) {
+            cedi = new ChildElementDeclarationInfo();
+            cedi.setTarget(cei.getTypeDeclaration());
+            cedi.setRaiseErrorWhenNoSpecimen(!cei.getAnnotation().allowForeign());
+
+            main.getChildElementDeclarations().put(cei.getTypeDeclaration(), cedi);
+        } else {
+            cedi = main.getChildElementDeclarations().get(cei.getTypeDeclaration());
+            cedi.setRaiseErrorWhenNoSpecimen(cedi.isRaiseErrorWhenNoSpecimen() || !cei.getAnnotation().allowForeign());
+        }
+        cedi.addUsedBy(cei);
+    }
+
+    /**
+     * The keys an element excludes from those it inherits, see {@link MCElement#excludeInherited()}.
+     */
+    private static final class InheritedExclusions {
+
+        private final ElementInfo element;
+        private final Set<String> keys;
+        private final Set<String> inherited = new HashSet<>();
+
+        InheritedExclusions(ElementInfo element) {
+            this.element = element;
+            this.keys = Set.copyOf(Arrays.asList(element.getAnnotation().excludeInherited()));
+        }
+
+        /**
+         * @param declaringType The type that declares the setter of the key
+         * @return Whether the element excludes the key
+         */
+        boolean excludes(TypeElement declaringType, String key) {
+            if (key == null || !keys.contains(key))
+                return false;
+            if (declaringType.equals(element.getElement()))
+                throw new ProcessingException("excludeInherited of %s names a key it declares itself: '%s'."
+                        .formatted(element.getAnnotation().name(), key), element.getElement());
+            inherited.add(key);
+            return true;
+        }
+
+        void checkAllInherited() {
+            final var notInherited = keys.stream()
+                    .filter(key -> !inherited.contains(key))
+                    .sorted()
+                    .map("'%s'"::formatted)
+                    .toList();
+            if (!notInherited.isEmpty())
+                throw new ProcessingException("excludeInherited of %s names keys it does not inherit: %s."
+                        .formatted(element.getAnnotation().name(), String.join(", ", notInherited)), element.getElement());
+        }
     }
 
     private void validateMcSetterReturnType(Element e2) {
