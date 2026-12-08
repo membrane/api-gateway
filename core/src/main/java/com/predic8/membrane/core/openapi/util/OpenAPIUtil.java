@@ -126,6 +126,11 @@ public class OpenAPIUtil {
         return (schema.getTypes() != null && (schema.getTypes().contains(OBJECT)) || OBJECT.equals(schema.getType()));
     }
 
+    public static boolean hasArrayType(Schema<?> schema) {
+        if (schema == null) return false;
+        return (schema.getTypes() != null && schema.getTypes().contains(ARRAY)) || ARRAY.equals(schema.getType());
+    }
+
     public static boolean isExplode(Parameter parameter) {
         if (parameter.getExplode() == null) {
             Parameter.StyleEnum style = getStyle(parameter);

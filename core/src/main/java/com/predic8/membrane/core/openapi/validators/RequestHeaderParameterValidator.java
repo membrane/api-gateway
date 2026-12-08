@@ -23,6 +23,7 @@ import io.swagger.v3.oas.models.parameters.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.*;
+import static com.predic8.membrane.core.openapi.validators.parameters.SimpleStyleParameterParser.validateHeader;
 import static java.lang.String.*;
 
 public class RequestHeaderParameterValidator extends AbstractParameterValidator{
@@ -46,11 +47,9 @@ public class RequestHeaderParameterValidator extends AbstractParameterValidator{
 
                     if (value != null) {
                         if (param.getSchema() != null) {
-                            return new SchemaValidator(api, param.getSchema()).validate(ctx
-                                            .statusCode(400)
-                                            .entity(param.getName())
-                                            .entityType(HEADER_PARAMETER)
-                                    , value);
+                            return validateHeader(api, param, value, ctx.statusCode(400)
+                                    .entity(param.getName())
+                                    .entityType(HEADER_PARAMETER));
                         }
                     } else if (param.getRequired()) {
                         return ValidationErrors.error(ctx.statusCode(400)

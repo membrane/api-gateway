@@ -20,6 +20,58 @@ paths:
       responses:
         '200':
           description: OK
+  /header-arrays:
+    get:
+      parameters:
+        - in: header
+          name: X-Ids
+          schema:
+            type: array
+            minItems: 2
+            maxItems: 3
+            items:
+              type: integer
+        - in: header
+          name: X-Names
+          schema:
+            $ref: '#/components/schemas/Names'
+      responses:
+        '200':
+          description: OK
+  /header-objects:
+    get:
+      parameters:
+        - in: header
+          name: X-Color
+          schema:
+            $ref: '#/components/schemas/Color'
+        - in: header
+          name: X-Exploded-Color
+          explode: true
+          schema:
+            $ref: '#/components/schemas/Color'
+      responses:
+        '200':
+          description: OK
+  /structured-headers-in-response:
+    get:
+      responses:
+        '200':
+          description: Ok
+          headers:
+            X-Ids:
+              schema:
+                type: array
+                minItems: 2
+                items:
+                  type: integer
+            X-Color:
+              schema:
+                $ref: '#/components/schemas/Color'
+            X-Exploded-Color:
+              explode: true
+              schema:
+                $ref: '#/components/schemas/Color'
   /header-in-response:
     get:
       responses:
@@ -76,7 +128,33 @@ paths:
               schema:
                 type: string
                 maxLength: 3
+  /set-cookie-in-response:
+    get:
+      responses:
+        '200':
+          description: Ok
+          headers:
+            "Set-Cookie":
+              required: true
+              schema:
+                type: string
+                maxLength: 50
 components:
+  schemas:
+    Names:
+      type: array
+      items:
+        type: string
+        maxLength: 3
+    Color:
+      type: object
+      additionalProperties: false
+      required: [R]
+      properties:
+        R:
+          type: integer
+        G:
+          type: integer
   headers:
     HeaderRef:
       required: false

@@ -17,10 +17,14 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.*;
+import com.predic8.membrane.core.openapi.validators.parameters.*;
 import io.swagger.v3.oas.models.*;
 import io.swagger.v3.oas.models.headers.*;
 import io.swagger.v3.oas.models.responses.*;
 
+import java.util.*;
+
+import static com.predic8.membrane.core.http.Header.SET_COOKIE;
 import static com.predic8.membrane.core.openapi.util.Utils.*;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.HEADER_PARAMETER;
 import static java.lang.String.format;
@@ -50,25 +54,32 @@ public class ResponseHeaderValidator {
     private void validateHeader(ValidationContext ctx, Message response, String s, Header headerSpecUnresolved, ValidationErrors errors) {
         Header headerSpec = resolveHeaderRef(headerSpecUnresolved);
 
-        var headers = response.getHeaders();
+        final var values = valuesToValidate(response.getHeaders(), s);
 
-        String value = null;
-
-        if (headers != null) {
-            value = response.getHeaders().get(s);
-        }
-
-        if (value != null) {
+        if (!values.isEmpty()) {
             if (headerSpec.getSchema() != null) {
-                errors.add(new SchemaValidator(api, headerSpec.getSchema()).validate(ctx
-                                .statusCode(500)
-                                .entity(s)
-                                .entityType(HEADER_PARAMETER)
-                        , value));
+                for (final var value : values) {
+                    errors.add(SimpleStyleParameterParser.validateHeader(api, headerSpec, value, ctx.statusCode(500)
+                            .entity(s)
+                            .entityType(HEADER_PARAMETER)));
+                }
             }
         } else if (headerSpec.getRequired() != null && headerSpec.getRequired()) {
             errors.add(ctx.entity(s).entityType(HEADER_PARAMETER), format("Missing required header %s.", s));
         }
+    }
+
+    /**
+     * Repeated field lines are combined into one value (RFC 9110 §5.3), except for Set-Cookie: its lines must not be
+     * combined, so each one is validated on its own.
+     */
+    private static List<String> valuesToValidate(Message.Headers headers, String name) {
+        if (headers == null)
+            return List.of();
+        if (SET_COOKIE.equalsIgnoreCase(name))
+            return headers.getLines(name);
+        final var value = headers.get(name);
+        return value == null ? List.of() : List.of(value);
     }
 
     private Header resolveHeaderRef(Header h) {

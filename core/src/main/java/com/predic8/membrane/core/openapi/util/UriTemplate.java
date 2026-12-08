@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -87,6 +88,21 @@ public final class UriTemplate {
      * @return URL-decoded parameter values by name, or empty if the path does not match the template
      */
     public Optional<Map<String, String>> match(String uri) {
+        return match(uri, UriTemplate::decodePathSegment);
+    }
+
+    /**
+     * Unlike {@link #match(String)}, a percent-encoded delimiter like <code>%2C</code> stays distinguishable from a
+     * literal one, as needed to split a value of style simple before decoding it (RFC 6570 §3.2.2).
+     *
+     * @param uri path, may contain a query string, which is ignored
+     * @return parameter values by name as they are in the path, or empty if the path does not match the template
+     */
+    public Optional<Map<String, String>> matchUndecoded(String uri) {
+        return match(uri, UnaryOperator.identity());
+    }
+
+    private Optional<Map<String, String>> match(String uri, UnaryOperator<String> decoder) {
         final var matcher = matcher(uri);
         if (matcher == null)
             return Optional.empty();
@@ -95,14 +111,14 @@ public final class UriTemplate {
                 .boxed()
                 .collect(toMap(
                         parameterNames::get,
-                        i -> decodePathSegment(matcher.group(groupName(i)))
+                        i -> decoder.apply(matcher.group(groupName(i)))
                 )));
     }
 
     /**
      * Unlike in a form, a <code>+</code> in a path is no space.
      */
-    private static String decodePathSegment(String segment) {
+    public static String decodePathSegment(String segment) {
         return URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8);
     }
 

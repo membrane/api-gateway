@@ -16,6 +16,8 @@ package com.predic8.membrane.core.openapi.validators;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.net.*;
 
@@ -89,6 +91,21 @@ class ResponseHeaderTest extends AbstractValidatorTest {
         assertEquals(HEADER_PARAMETER,e.getContext().getValidatedEntityType());
         assertEquals("X-REQUIRED-INTEGER", e.getContext().getValidatedEntity());
         assertTrue(e.getMessage().contains("not an integer"));
+    }
+
+    @Test
+    void repeatedHeaderFieldIsValidatedAsAWhole() throws Exception {
+        final var exc = getExchange("/header-in-response");
+        exc.setResponse(Response.ok()
+                .header("X-REQUIRED-INTEGER", "abc")
+                .header("X-REQUIRED-INTEGER", "8")
+                .header("X-REQUIRED-STRING", "dummy").build());
+
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+
+        assertEquals(1, errors.size());
+        assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
+        assertEquals("X-REQUIRED-INTEGER", errors.getFirst().getContext().getValidatedEntity());
     }
 
     @Test
@@ -204,5 +221,109 @@ class ResponseHeaderTest extends AbstractValidatorTest {
         exc.setRequest(Request.get(path).build());
         exc.setOriginalRequestUri(path);
         return exc;
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Ids|1,2,3",
+            "X-Color|R,100,G,200",
+            "X-Exploded-Color|R=100,G=200"
+    })
+    void structuredHeader(String name, String value) throws Exception {
+        assertTrue(validateStructuredHeader(name, value).isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Ids|1,a",
+            "X-Color|R,red",
+            "X-Color|R,1,G",
+            "X-Exploded-Color|R=1,B=2",
+            "X-Exploded-Color|R=1,G"
+    })
+    void invalidStructuredHeader(String name, String value) throws Exception {
+        final var errors = validateStructuredHeader(name, value);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
+        assertEquals(name, errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @Test
+    void repeatedArrayHeaderFieldsAreOneList() throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header("X-Ids", "1").header("X-Ids", "2").build()); // minItems: 2
+        assertTrue(validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc)).isEmpty());
+    }
+
+    @Test
+    void repeatedArrayHeaderFieldsWithInvalidItem() throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header("X-Ids", "a").header("X-Ids", "1").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("X-Ids", errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @Test
+    void duplicatePropertyInRepeatedObjectHeaderFields() throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header("X-Exploded-Color", "R=x").header("X-Exploded-Color", "R=1").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("X-Exploded-Color", errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @Test
+    void setCookieLinesAreValidatedOneByOne() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        // Each line is within maxLength: 50, both combined are not
+        exc.setResponse(Response.ok()
+                .header("Set-Cookie", "SESSION=abc123; Path=/; HttpOnly")
+                .header("Set-Cookie", "theme=dark; Path=/; Max-Age=60").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void setCookieWithCommaInExpires() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        exc.setResponse(Response.ok()
+                .header("Set-Cookie", "id=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT")
+                .header("Set-Cookie", "theme=dark").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void invalidSetCookieLine() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        exc.setResponse(Response.ok()
+                .header("Set-Cookie", "theme=dark")
+                .header("Set-Cookie", "SESSION=abc123; Path=/; Domain=example.com; HttpOnly; Secure").build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(HEADER_PARAMETER, errors.getFirst().getContext().getValidatedEntityType());
+        assertEquals("Set-Cookie", errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+        assertTrue(errors.getFirst().getMessage().contains("axLength"));
+    }
+
+    @Test
+    void setCookieRequiredButMissing() throws Exception {
+        final var exc = getExchange("/set-cookie-in-response");
+        exc.setResponse(Response.ok().build());
+        final var errors = validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("Set-Cookie", errors.getFirst().getContext().getValidatedEntity());
+        assertTrue(errors.getFirst().getMessage().contains("Missing"));
+    }
+
+    private ValidationErrors validateStructuredHeader(String name, String value) throws Exception {
+        final var exc = getExchange("/structured-headers-in-response");
+        exc.setResponse(Response.ok().header(name, value).build());
+        return validator.validateResponse(getOpenapiValidatorRequest(exc), getOpenapiValidatorResponse(exc));
     }
 }

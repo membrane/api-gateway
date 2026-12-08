@@ -99,7 +99,7 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `UriUtil` | Trim/ensure slashes, strip query, rewrite URL parts (not the same as `util/URIUtil`) |
 | `Utils` | Format validators (UUID, e-mail, date, IP, ISO codes, ...), stream/string conversion, exact decimal conversion and divisibility, validator request/response builders |
 | `UriTemplateMatcher` | Match request paths against OpenAPI URI templates |
-| `UriTemplate` | Precompiled URI template (OpenAPI path templating, optionally regex literal parts); non-throwing match for hot paths (routing, validation) |
+| `UriTemplate` | Precompiled URI template (OpenAPI path templating, optionally regex literal parts); non-throwing match for hot paths (routing, validation), decoded or undecoded parameter values |
 | `OpenAPI32Parser` | OpenAPI 3.2 parsing shim |
 | `ObjectHolder` | Mutable holder for lambdas |
 

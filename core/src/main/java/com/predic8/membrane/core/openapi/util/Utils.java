@@ -18,7 +18,6 @@ package com.predic8.membrane.core.openapi.util;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.HeaderField;
 import com.predic8.membrane.core.openapi.model.Body;
 import com.predic8.membrane.core.openapi.model.Request;
 import com.predic8.membrane.core.openapi.model.Response;
@@ -263,8 +262,9 @@ public class Utils {
     public static <T extends Body> Request<T> getOpenapiValidatorRequest(Exchange exc) throws ParseException {
         // Same path as routing: path parameters (";...") and duplicate slashes must not change the matched operation
         Request<T> request = new Request<>(exc.getRequest().getMethod(), exc.getRequest().getRoutingPath());
-        for (HeaderField header : exc.getRequest().getHeader().getAllHeaderFields()) {
-            request.getHeaders().put(header.getHeaderName().toString(), header.getValue());
+        // Every field line is kept, so that all of them are validated
+        for (final var field : exc.getRequest().getHeader().getAllHeaderFields()) {
+            request.getHeaders().add(field.getHeaderName().toString(), field.getValue());
         }
         if (exc.getRequest().getHeader().getContentType() != null) {
             request.mediaType(exc.getRequest().getHeader().getContentType());
@@ -282,8 +282,9 @@ public class Utils {
     public static <T extends Body> Response<T> getOpenapiValidatorResponse(Exchange exc) throws ParseException {
         Response<T> response = Response.statusCode(exc.getResponse().getStatusCode());
 
-        for (HeaderField header : exc.getResponse().getHeader().getAllHeaderFields()) {
-            response.getHeaders().put(header.getHeaderName().toString(), header.getValue());
+        // Every field line is kept, so that all of them are validated
+        for (final var field : exc.getResponse().getHeader().getAllHeaderFields()) {
+            response.getHeaders().add(field.getHeaderName().toString(), field.getValue());
         }
 
         if (exc.getResponse().getHeader().getContentType() != null) {
