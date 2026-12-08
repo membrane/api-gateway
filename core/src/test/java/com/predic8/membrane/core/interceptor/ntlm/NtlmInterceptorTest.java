@@ -17,6 +17,7 @@ import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.flow.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.transport.http.NoMoreRequestsException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
@@ -24,6 +25,7 @@ import org.junit.jupiter.params.provider.*;
 import java.io.*;
 import java.net.*;
 import java.nio.*;
+import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -31,6 +33,7 @@ import static com.predic8.membrane.core.util.NetworkTestUtil.*;
 import static io.restassured.RestAssured.*;
 import static java.nio.ByteOrder.*;
 import static java.nio.charset.StandardCharsets.*;
+import static java.util.concurrent.TimeUnit.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NtlmInterceptorTest {
@@ -122,6 +125,31 @@ class NtlmInterceptorTest {
         }
     }
 
+    /**
+     * The connection that carried the negotiate message is bound to the handshake. When the challenge cannot be
+     * answered, nothing else would close it.
+     */
+    @Test
+    void connectionOfAnUnusableChallengeIsClosed() throws Exception {
+        try (final var backend = new NtlmBackend("WWW-Authenticate: NTLM")) {
+            final var gatewayPort = startGateway(backend.getPort());
+
+            // @formatter:off
+            given()
+                .header("X-NTLM-User", "alice")
+                .header("X-NTLM-Pass", "secret")
+            .when()
+                .get("http://localhost:%d/".formatted(gatewayPort))
+            .then()
+                .statusCode(500);
+            // @formatter:on
+
+            final var received = backend.getReceived();
+            assertEquals(List.of(0, 1), received.stream().map(Received::ntlmMessageType).toList());
+            assertTrue(backend.awaitClosed(received.get(1).connection(), Duration.ofSeconds(5)));
+        }
+    }
+
     private int startGateway(final int backendPort) throws Exception {
         final var gatewayPort = freePort();
         final var gateway = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", gatewayPort), "localhost", backendPort);
@@ -155,6 +183,7 @@ class NtlmInterceptorTest {
      * A backend protected by NTLM. It challenges a request without credentials, answers a negotiate message (type 1)
      * with a challenge (type 2), and accepts an authenticate message (type 3) only on the connection it challenged.
      * Like IIS, it keeps its connections open and sends a body with the first challenge, except to a HEAD request.
+     * The field it answers a negotiate message with can be replaced, e.g. by one without a challenge.
      */
     private static final class NtlmBackend implements AutoCloseable {
 
@@ -170,8 +199,15 @@ class NtlmInterceptorTest {
         private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         private final List<Socket> connections = new CopyOnWriteArrayList<>();
         private final List<Received> received = new CopyOnWriteArrayList<>();
+        private final BlockingQueue<Integer> closedByClient = new LinkedBlockingQueue<>();
+        private final String challengeField;
 
         NtlmBackend() throws IOException {
+            this("WWW-Authenticate: NTLM " + CHALLENGE);
+        }
+
+        NtlmBackend(final String challengeField) throws IOException {
+            this.challengeField = challengeField;
             executor.submit(this::accept);
         }
 
@@ -181,6 +217,21 @@ class NtlmInterceptorTest {
 
         List<Received> getReceived() {
             return List.copyOf(received);
+        }
+
+        /**
+         * @param connection the number of the connection, counting from 1
+         * @return whether the client closed that connection within the timeout
+         */
+        boolean awaitClosed(final int connection, final Duration timeout) throws InterruptedException {
+            final var deadline = System.nanoTime() + timeout.toNanos();
+            while (true) {
+                final var closed = closedByClient.poll(deadline - System.nanoTime(), NANOSECONDS);
+                if (closed == null)
+                    return false;
+                if (closed == connection)
+                    return true;
+            }
         }
 
         private void accept() {
@@ -202,13 +253,18 @@ class NtlmInterceptorTest {
                 var challenged = false;
                 while (true) {
                     final var request = new Request();
-                    request.read(in, true);
+                    try {
+                        request.read(in, true);
+                    } catch (NoMoreRequestsException e) { // the client closed the connection
+                        closedByClient.add(number);
+                        return;
+                    }
                     final var type = ntlmMessageType(request.getHeader().getAuthorization());
                     received.add(new Received(number, request.getMethod(), type));
                     final var head = request.isHEADRequest();
                     final var response = switch (type) {
                         case 0 -> response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);
-                        case 1 -> response("401 Unauthorized", "WWW-Authenticate: NTLM " + CHALLENGE, "", head);
+                        case 1 -> response("401 Unauthorized", challengeField, "", head);
                         case 3 -> challenged
                                 ? response("200 OK", "Content-Type: text/plain", "authenticated", head)
                                 : response("401 Unauthorized", "Content-Type: text/plain", "Not challenged", head);

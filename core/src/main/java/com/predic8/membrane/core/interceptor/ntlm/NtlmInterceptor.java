@@ -133,9 +133,16 @@ public class NtlmInterceptor extends AbstractInterceptor {
     private Exchange authenticate(Exchange exc, String originalRequestUrl, String user, String pass, String domain, String workstation) throws Exception {
         var resT1 = createT1MessageRequest(exc, originalRequestUrl);
         httpClient.call(resT1);
-        prepareStreamByEmptyingIt(resT1);
 
-        var t3MessageRequest = createT3MessageRequest(exc, resT1.getTargetConnection(), originalRequestUrl, user, pass, domain, workstation, resT1);
+        final Exchange t3MessageRequest;
+        try {
+            prepareStreamByEmptyingIt(resT1);
+            t3MessageRequest = createT3MessageRequest(exc, resT1.getTargetConnection(), originalRequestUrl, user, pass, domain, workstation, resT1);
+        } catch (Exception e) {
+            // The negotiate message bound the connection to resT1, which is dropped now: nothing else would close it
+            resT1.closeTargetConnection();
+            throw e;
+        }
         httpClient.call(t3MessageRequest);
         return t3MessageRequest;
     }
