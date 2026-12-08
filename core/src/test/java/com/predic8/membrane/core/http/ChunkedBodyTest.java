@@ -620,11 +620,28 @@ public class ChunkedBodyTest {
     @Nested
     class RemoveFromTrailer {
 
-        private static ChunkedBody bodyRemovingHopFields() {
-            final var body = new ChunkedBody(new ByteArrayInputStream(("5" + CRLF + "hello" + CRLF + "0" + CRLF +
+        private static ChunkedBody bodyWithHopFields() {
+            return new ChunkedBody(new ByteArrayInputStream(("5" + CRLF + "hello" + CRLF + "0" + CRLF +
                     "X-Hop: 1" + CRLF + "Keep-Alive: timeout=5" + CRLF + "X-Kept: 2" + CRLF + CRLF).getBytes(US_ASCII)));
+        }
+
+        private static ChunkedBody bodyRemovingHopFields() {
+            final var body = bodyWithHopFields();
             body.removeFromTrailer(List.of("x-hop", "Keep-Alive"));
             return body;
+        }
+
+        /**
+         * E.g. the message tracer reads the body as soon as the message arrives.
+         */
+        @Test
+        void readBefore() {
+            final var body = bodyWithHopFields();
+            body.read();
+
+            body.removeFromTrailer(List.of("x-hop", "Keep-Alive"));
+
+            assertOnlyKeptField(body.getTrailer());
         }
 
         private static void assertOnlyKeptField(final Header trailer) {

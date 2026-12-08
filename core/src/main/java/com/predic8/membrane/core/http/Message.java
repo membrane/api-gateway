@@ -86,7 +86,7 @@ public abstract class Message {
 	 * Removes the fields the <code>Connection</code> header names, as RFC 9110, section 7.6.1 asks of an
 	 * intermediary: from the header now, see {@link Header#removeFieldsNamedInConnection()}, and from the trailer of a
 	 * chunked body when it is read, together with the fixed hop-by-hop fields (see {@link Header#HOP_BY_HOP_HEADERS}).
-	 * Call it when the message arrives, before its body is read.
+	 * Call it when the message arrives.
 	 */
 	public void removeFieldsNamedInConnection() {
 		body.removeFromTrailer(Stream.concat(header.getSingleValues(CONNECTION), HOP_BY_HOP_HEADERS.stream())

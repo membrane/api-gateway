@@ -585,7 +585,8 @@ public abstract class AbstractBody {
 	}
 
 	/**
-	 * Removes the given fields from the trailer when it is read: they apply to the connection the message arrived on.
+	 * Removes the given fields from the trailer, now if it has been read already, else when it is read: they apply to
+	 * the connection the message arrived on.
 	 * A body without a trailer ignores them, and a trailer set with {@link #setTrailer(Header)} keeps them.
 	 *
 	 * @param fieldNames names of the fields, ignoring case

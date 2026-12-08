@@ -291,6 +291,9 @@ public class ChunkedBody extends AbstractBody {
     @Override
     public void removeFromTrailer(List<String> fieldNames) {
         removedFromTrailer = List.copyOf(fieldNames);
+        // Read already, e.g. by the message tracer. A trailer set with setTrailer() keeps the fields.
+        if (trailer != null && trailer == decoder.getTrailer())
+            trailer = decodedTrailer();
     }
 
     /**
