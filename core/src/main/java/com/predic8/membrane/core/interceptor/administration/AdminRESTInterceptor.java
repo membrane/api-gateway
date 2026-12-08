@@ -44,10 +44,12 @@ import static com.predic8.membrane.core.http.MimeType.TEXT_HTML_UTF8;
 import static com.predic8.membrane.core.http.MimeType.TEXT_PLAIN_UTF8;
 import static com.predic8.membrane.core.http.Response.noContent;
 import static com.predic8.membrane.core.http.Response.ok;
+import static com.predic8.membrane.core.interceptor.administration.RuleUtil.getRuleIdentifier;
 import static com.predic8.membrane.core.transport.http2.Http2ServerHandler.HTTP2_SERVER;
 import static com.predic8.membrane.core.util.ComparatorFactory.getAbstractServiceProxyComparator;
 import static com.predic8.membrane.core.util.ComparatorFactory.getClientStatisticsComparator;
 import static com.predic8.membrane.core.util.xml.XMLTextUtil.formatXML;
+import static java.net.URLEncoder.encode;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 @SuppressWarnings("unused")
@@ -123,6 +125,7 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 				gen.writeStartObject();
 				gen.writeNumberField("order", i += params.getString("order", "asc").equals("desc") ? -1 : 1);
 				gen.writeStringField("name", p.toString());
+				gen.writeStringField("proxyId", getRuleIdentifier(router, p));
 				gen.writeBooleanField("active", p.isActive());
 				if (!p.isActive())
 					gen.writeStringField("error", p.getErrorState());
@@ -135,10 +138,10 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 				gen.writeNumberField("count", p.getStatisticCollector().getCount());
 				gen.writeObjectFieldStart("actions");
 				if (!isReadOnly()) {
-					gen.writeStringField("delete", "/admin/service-proxy/delete?name="+URLEncoder.encode(RuleUtil.getRuleIdentifier(p), UTF_8));
+					gen.writeStringField("delete", "/admin/service-proxy/delete?name="+ encode(getRuleIdentifier(router, p), UTF_8));
 				}
 				if (!p.isActive())
-					gen.writeStringField("start", "/admin/service-proxy/start?name="+URLEncoder.encode(RuleUtil.getRuleIdentifier(p), UTF_8));
+					gen.writeStringField("start", "/admin/service-proxy/start?name="+ encode(getRuleIdentifier(router, p), UTF_8));
 				gen.writeEndObject();
 				gen.writeEndObject();
 			}
@@ -289,9 +292,11 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 		gen.writeStringField("time", ExchangesUtil.getTime(exc));
 		if (exc.getProxy() != null) {
 			gen.writeStringField("proxy", exc.getProxy().toString());
+			gen.writeStringField("proxyId", getRuleIdentifier(router, exc.getProxy()));
 			gen.writeNumberField("listenPort", exc.getProxy().getKey().getPort());
 		} else {
 			gen.writeStringField("proxy", "UNKNOWN");
+			gen.writeNullField("proxyId");
 			gen.writeNullField("listenPort");
 		}
 

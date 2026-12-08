@@ -259,13 +259,13 @@ public class AdminPageBuilder extends Html {
         for (ProxyRule rule : getProxyRules()) {
             tr();
             td();
-            createLink(rule.toString(), "proxy", "show", createQueryString("name", RuleUtil.getRuleIdentifier(rule)));
+            createLink(rule.toString(), "proxy", "show", createQueryString("name", RuleUtil.getRuleIdentifier(router, rule)));
             end();
             createTds(rule.getKey().getPort() == -1 ? "" : "" + rule.getKey().getPort(),
                     "" + rule.getStatisticCollector().getCount());
             if (!readOnly) {
                 td();
-                createPostIcon("/admin/proxy/delete?name=" + URLEncoder.encode(RuleUtil.getRuleIdentifier(rule), UTF_8), "ui-icon-trash", "delete");
+                createPostIcon("/admin/proxy/delete?name=" + URLEncoder.encode(RuleUtil.getRuleIdentifier(router, rule), UTF_8), "ui-icon-trash", "delete");
                 end();
             }
             end();
