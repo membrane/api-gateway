@@ -151,6 +151,14 @@ components:
         maxLength: 1
     ShortValues:
       type: object
+      properties:
+        c:
+          type: [string, integer]
+          maxLength: 1
+      patternProperties:
+        "^c$":
+          type: [string, integer]
+          maxLength: 1
       additionalProperties:
         type: [string, integer]
         maxLength: 1

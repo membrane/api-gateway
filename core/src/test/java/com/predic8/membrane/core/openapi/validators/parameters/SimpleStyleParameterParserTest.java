@@ -206,4 +206,18 @@ class SimpleStyleParameterParserTest extends AbstractValidatorTest {
     void propertyValidAsNoDeclaredType() {
         assertEquals(1, validator.validate(get().path("/short-values/a,xy")).size());
     }
+
+    /**
+     * A property with a declared and a pattern schema is valid if it is valid as the same type under both.
+     */
+    @Test
+    void propertyWithSeveralSchemasValidAsAnyDeclaredType() {
+        final var errors = validator.validate(get().path("/short-values/c,12"));
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void propertyWithSeveralSchemasValidAsNoDeclaredType() {
+        assertFalse(validator.validate(get().path("/short-values/c,ab")).isEmpty());
+    }
 }

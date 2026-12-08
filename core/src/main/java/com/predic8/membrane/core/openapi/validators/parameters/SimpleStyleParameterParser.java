@@ -26,8 +26,10 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import static com.fasterxml.jackson.databind.node.JsonNodeFactory.instance;
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.getProperty;
@@ -232,12 +234,25 @@ public final class SimpleStyleParameterParser {
         final var resolved = schemas.stream().filter(Objects::nonNull).toList();
         if (resolved.size() <= 1)
             return resolved.isEmpty() ? null : resolved.getFirst();
-        // Keep the token a string only if every typed schema allows strings, otherwise convert it to the JSON value
-        // it looks like (no schema), whatever the order of the schemas.
+        // If every typed schema allows strings, the token is chosen as for a single schema, against all of them
+        // (allOf), next to every type one of them declares. Otherwise it is converted to the JSON value it looks like
+        // (no schema), whatever the order of the schemas.
         final var typed = resolved.stream().filter(s -> getEffectiveType(s) != null).toList();
         if (!typed.isEmpty() && typed.stream().allMatch(s -> allowsType(s, STRING)))
-            return new Schema<>().type(STRING);
+            return new Schema<>().types(declaredTypes(typed)).allOf(resolved);
         return null;
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static Set<String> declaredTypes(List<Schema> schemas) {
+        final var types = new HashSet<String>();
+        for (final var schema : schemas) {
+            if (schema.getType() != null)
+                types.add(schema.getType());
+            if (schema.getTypes() != null)
+                types.addAll(schema.getTypes());
+        }
+        return types;
     }
 
     /**
