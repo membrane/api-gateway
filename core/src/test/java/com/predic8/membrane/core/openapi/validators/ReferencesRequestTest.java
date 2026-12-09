@@ -47,4 +47,14 @@ protected String getOpenAPIFileName() {
         assertEquals(400,e.getContext().getStatusCode());
         assertEquals("REQUEST/BODY#/name", e.getContext().getLocationForRequest());
     }
+
+    @Test
+    void requiredBodyMissing() {
+        final var errors = validator.validate(Request.post().path("/ref-request").json());
+        assertEquals(1, errors.size());
+        final var e = errors.getFirst();
+        assertEquals(BODY, e.getContext().getValidatedEntityType());
+        assertEquals(400, e.getContext().getStatusCode());
+        assertEquals("Request body is required.", e.getMessage());
+    }
 }

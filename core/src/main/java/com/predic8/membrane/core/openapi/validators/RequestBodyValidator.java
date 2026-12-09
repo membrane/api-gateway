@@ -43,6 +43,11 @@ public class RequestBodyValidator extends AbstractBodyValidator {
         return 415;
     }
 
+    /**
+     * A missing body is an error only if the request body is declared {@code required: true}; {@code required}
+     * defaults to {@code false}. See the Request Body Object in the OpenAPI specification, the same in 3.0, 3.1 and 3.2:
+     * <a href="https://spec.openapis.org/oas/v3.2.0#request-body-object">OpenAPI 3.2.0, Request Body Object</a>
+     */
     ValidationErrors validate(ValidationContext ctx, Request<?> request, Operation operation) {
         ValidationErrors errors = new ValidationErrors();
         if (operation.getRequestBody() == null) {
@@ -52,18 +57,22 @@ public class RequestBodyValidator extends AbstractBodyValidator {
                 return errors.add(ctx.statusCode(400),"Request has a body although it shouldn't.");
         }
 
-        if (operation.getRequestBody().getContent() != null) {
-            errors.add(validateBodyInternal(ctx, request, operation.getRequestBody().getContent()));
-        } else {
-            String ref = operation.getRequestBody().get$ref();
-            if (ref != null) {
-                errors.add(validateBodyInternal(ctx, request, getRequestBodyFromSchema(ref).getContent()));
-            } else {
-                throw new RuntimeException("Should not happen!");
-            }
+        final var requestBody = resolveRequestBody(operation.getRequestBody());
+        if (!request.hasBody()) {
+            if (Boolean.TRUE.equals(requestBody.getRequired()))
+                return errors.add(ctx.statusCode(400), "Request body is required.");
+            return errors;
         }
 
-        return errors;
+        return errors.add(validateBodyInternal(ctx, request, requestBody.getContent()));
+    }
+
+    private RequestBody resolveRequestBody(RequestBody requestBody) {
+        if (requestBody.getContent() != null)
+            return requestBody;
+        if (requestBody.get$ref() != null)
+            return getRequestBodyFromSchema(requestBody.get$ref());
+        throw new RuntimeException("Should not happen!");
     }
 
     private RequestBody getRequestBodyFromSchema(String ref) {

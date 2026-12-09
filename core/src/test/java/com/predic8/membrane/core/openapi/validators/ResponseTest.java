@@ -112,4 +112,14 @@ protected String getOpenAPIFileName() {
         assertTrue(e.getMessage().toLowerCase().contains("status"));
         assertTrue(e.getMessage().toLowerCase().contains("but allowed are only"));
     }
+
+    @Test
+    void declaredBodyMissingWithContentType() {
+        assertTrue(validator.validateResponse(Request.put().path("/customers"), Response.statusCode(200).json()).isEmpty());
+    }
+
+    @Test
+    void declaredBodyMissingWithoutContentType() {
+        assertTrue(validator.validateResponse(Request.put().path("/customers"), Response.statusCode(200)).isEmpty());
+    }
 }
