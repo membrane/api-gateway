@@ -48,6 +48,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
+import static com.predic8.membrane.core.util.URIUtil.decodePath;
 import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
 import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
@@ -178,11 +179,12 @@ public class WebServerInterceptor extends AbstractInterceptor {
         if (requestUri == null)
             return null;
 
-        String path = requestUri.getPath();
-        if (path == null) {
+        final var rawPath = requestUri.getRawPath();
+        if (rawPath == null) {
             rejectPath(exc, exc.getDestinations().getFirst());
             return null;
         }
+        final var path = decodePath(rawPath);
         log.debug("request: {}", path);
 
         String encodedPath = path.replace(" ", "%20");
@@ -195,12 +197,32 @@ public class WebServerInterceptor extends AbstractInterceptor {
             rejectPath(exc, path);
             return null;
         }
-        final var uri = encodedPath.startsWith("/") ? encodedPath.substring(1) : encodedPath;
+        final var uri = toLocation(path.startsWith("/") ? path.substring(1) : path);
         if (resolveInDocBase(uri) == null) {
             rejectPath(exc, path);
             return null;
         }
         return uri;
+    }
+
+    /**
+     * The decoded request path in the form the resolver of the document base expects. The file resolver decodes a
+     * location once more when it opens it, and decodes {@code +} as a space, so for a local document base
+     * {@code %} and {@code +} are escaped again. Other resolvers, like the classpath resolver, take the location
+     * as it is.
+     */
+    private String toLocation(String path) {
+        final var location = isLocalDocBase() ? path.replace("%", "%25").replace("+", "%2B") : path;
+        return location.replace(" ", "%20");
+    }
+
+    private boolean isLocalDocBase() {
+        try {
+            return toAbsoluteLocalPath(combine(getBeanBaseLocation(), docBase, "")) != null;
+        } catch (RuntimeException e) {
+            log.debug("Cannot resolve docBase {}", docBase, e);
+            return false;
+        }
     }
 
     /**

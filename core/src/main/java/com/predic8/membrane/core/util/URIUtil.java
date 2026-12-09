@@ -65,6 +65,14 @@ public class URIUtil {
         return new URI(addFilePrefix(encodePathCharactersForUri(path)));
     }
 
+    /**
+     * Decodes the percent-encoded characters of a URI path. Unlike {@link java.net.URLDecoder}, which decodes
+     * form data, it keeps {@code +} as a plus.
+     */
+    public static String decodePath(String path) {
+        return decode(path.replace("+", "%2B"), UTF_8);
+    }
+
     public static String encodePathCharactersForUri(String s) {
         return s.replaceAll(" ", "%20").replace("\\", "/");
     }

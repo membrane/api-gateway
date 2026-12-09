@@ -34,7 +34,9 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -233,6 +235,96 @@ class WebServerInterceptorTest {
                 assertFalse(response.startsWith("HTTP/1.1 200 "), dot + ": " + response);
                 assertFalse(response.contains("outside-of-docbase"), dot + ": " + response);
             }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * Request paths mapped to the content of the file each one must serve. A {@code +} in a path is a plus, and an
+     * escaped {@code %} names a file with a {@code %} in its name.
+     */
+    private static final Map<String, String> ENCODED_NAMES = Map.of(
+            "/a%2Bb.txt", "plus",
+            "/a+b.txt", "plus",
+            "/a%20b.txt", "space",
+            "/a%2541.txt", "percent-41",
+            "/a%41.txt", "letter-a");
+
+    private static void writeEncodedNameFiles(Path dir) throws Exception {
+        Files.createDirectory(dir);
+        Files.writeString(dir.resolve("a+b.txt"), "plus");
+        Files.writeString(dir.resolve("a b.txt"), "space");
+        Files.writeString(dir.resolve("a%41.txt"), "percent-41");
+        Files.writeString(dir.resolve("aA.txt"), "letter-a");
+    }
+
+    /**
+     * The file resolver decodes a location when it opens it, so a request path is decoded only once in all.
+     */
+    @Test
+    void encodedFileNamesDecodedOnceInRelativeDocBase(@TempDir Path dir) throws Exception {
+        writeEncodedNameFiles(dir.resolve("www"));
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(dir.toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("www");
+
+        assertServesEncodedNames(ENCODED_NAMES);
+    }
+
+    @Test
+    void encodedFileNamesDecodedOnceInFileDocBase(@TempDir Path dir) throws Exception {
+        writeEncodedNameFiles(dir.resolve("www"));
+        ws.setDocBase(dir.resolve("www").toUri().toString());
+
+        assertServesEncodedNames(ENCODED_NAMES);
+    }
+
+    /**
+     * The classpath resolver does not decode a location, so the request path is not escaped for it. A file with a
+     * space in its name cannot be served from the classpath, so {@code a b.txt} is only there to be missed.
+     */
+    @Test
+    void encodedFileNamesDecodedOnceInClasspathDocBase() {
+        ws.setDocBase("classpath:/webserver-encoded-names/");
+
+        final var names = new HashMap<>(ENCODED_NAMES);
+        names.remove("/a%20b.txt");
+        assertServesEncodedNames(names);
+    }
+
+    private void assertServesEncodedNames(Map<String, String> names) {
+        assertAll(names.entrySet().stream().map(entry -> () -> {
+            final var response = request(entry.getKey()).getResponse();
+            assertEquals(200, response.getStatusCode(), entry.getKey());
+            assertEquals(entry.getValue(), response.getBodyAsStringDecoded(), entry.getKey());
+        }));
+    }
+
+    @Test
+    void encodedFileNamesDecodedOnceOverHttp(@TempDir Path dir) throws Exception {
+        writeEncodedNameFiles(dir.resolve("www"));
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - webServer:
+                        docBase: www
+                """);
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            router.start();
+
+            // The body is chunked, so its content stands on a line of its own
+            assertAll(ENCODED_NAMES.entrySet().stream().map(entry -> () -> {
+                final var response = get(entry.getKey());
+                assertTrue(response.startsWith("HTTP/1.1 200 "), entry.getKey() + ": " + response);
+                assertTrue(response.contains("\r\n" + entry.getValue() + "\r\n"), entry.getKey() + ": " + response);
+            }));
         } finally {
             router.stop();
         }

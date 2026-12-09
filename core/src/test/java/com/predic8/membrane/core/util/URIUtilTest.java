@@ -511,4 +511,10 @@ public class URIUtilTest {
             assertEquals("//example.com/schema.xsd?version=1", getNormalizedAbsolutePathOrUri("//example.com/schema.xsd?version=1"));
         }
     }
+
+    @Test
+    void decodePathKeepsPlus() {
+        assertEquals("a+b c%41", decodePath("a+b%20c%2541"));
+        assertEquals("a+b", decodePath("a%2Bb"));
+    }
 }
