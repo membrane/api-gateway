@@ -51,7 +51,7 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 ## [Message Transformation](../tutorials/transformation)
 
 * Create dynamic API responses using [templates](../tutorials/getting-started/110-Template.yaml)
-* Generic JSON to XML and XML to JSON
+* Generic [JSON to XML](../tutorials/xml/10-JSON-to-XML.yaml) and [XML to JSON](../tutorials/xml/20-XML-to-JSON.yaml)
 * Transformation with [JavaScript](../tutorials/transformation/50-JavaScript-JSON-to-JSON-Transformation.yaml)
 
 ## [Legacy Integration for XML and Web Services](web-services-soap#web-services-soap)
