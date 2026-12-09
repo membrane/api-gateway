@@ -49,6 +49,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
 import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
+import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
@@ -76,11 +77,6 @@ public class WebServerInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(WebServerInterceptor.class.getName());
 
     private static final String[] EMPTY = new String[0];
-
-    /**
-     * A URI scheme of at least two characters, so that a Windows drive letter does not count as one.
-     */
-    private static final Pattern URI_SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]+:");
 
     private String docBase = "docBase";
     private boolean docBaseIsNormalized = false;
@@ -255,7 +251,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
      * {@code null} if the location is not a local file. A Windows drive letter is not a scheme.
      */
     private static @Nullable Path toAbsoluteLocalPath(String location) {
-        if (URI_SCHEME.matcher(location).find() && !location.startsWith("file:"))
+        if (startsWithUriScheme(location) && !location.startsWith("file:"))
             return null;
         try {
             final var path = Path.of(pathFromFileURI(location));

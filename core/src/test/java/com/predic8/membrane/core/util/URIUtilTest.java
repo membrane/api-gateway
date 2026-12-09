@@ -62,6 +62,17 @@ public class URIUtilTest {
     }
 
     @Test
+    void uriSchemeButNotDriveLetter() {
+        assertTrue(startsWithUriScheme("catalog:animal"));
+        assertTrue(startsWithUriScheme("classpath:/schemas/a.json"));
+        assertTrue(startsWithUriScheme("http://example.com/a.json"));
+        assertFalse(startsWithUriScheme("C:\\schemas\\a.json"));
+        assertFalse(startsWithUriScheme("C:/schemas/a.json"));
+        assertFalse(startsWithUriScheme("schemas/a.json"));
+        assertFalse(startsWithUriScheme("/schemas/a.json"));
+    }
+
+    @Test
     void plain() {
         assertEquals("foo", converter.apply("foo"));
     }

@@ -23,16 +23,20 @@ import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.schemavalidation.json.SchemaMappings;
 import com.predic8.membrane.core.resolver.ResolverMap;
+import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.predic8.membrane.core.http.Request.post;
@@ -40,6 +44,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -278,6 +283,60 @@ public class ValidatorInterceptorTest {
                     [{"name": "Lion"}]"""));
             assertEquals(ABORT, validateJson(interceptor, """
                     [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
+     * A mapped location with a scheme, like {@code catalog:animal} for a custom resolver, is passed to the
+     * resolver as it is, not resolved against the configuration file.
+     */
+    @Test
+    void schemaMappingLocationWithSchemeIsKept(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - id: urn:zoo:animal
+                              location: catalog:animal
+                """);
+        final var resolved = new ArrayList<String>();
+        final var catalog = new ResolverMap() {
+            @Override
+            public InputStream resolve(String uri) throws ResourceRetrievalException {
+                if (!uri.startsWith("catalog:"))
+                    return super.resolve(uri);
+                resolved.add(uri);
+                return new ByteArrayInputStream("""
+                        {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""".getBytes(UTF_8));
+            }
+        };
+
+        final var configRouter = new DefaultRouter() {
+            @Override
+            public ResolverMap getResolverMap() {
+                return catalog;
+            }
+        };
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+            assertEquals(List.of("catalog:animal"), resolved);
         } finally {
             configRouter.stop();
         }

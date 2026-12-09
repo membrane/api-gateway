@@ -39,6 +39,11 @@ public class URIUtil {
     private static final Pattern MULTIPLE_SLASHES = Pattern.compile("/{2,}");
 
     /**
+     * A URI scheme of at least two characters, so that a Windows drive letter does not count as one.
+     */
+    private static final Pattern URI_SCHEME_NOT_DRIVE_LETTER = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]+:");
+
+    /**
      * One slash of a routing path as it may appear in a request target: further slashes and empty segments with
      * path parameters may follow it, like in "/;x//".
      * <p>
@@ -94,6 +99,14 @@ public class URIUtil {
      */
     public static String pathFromFileURI(String uri) {
         return decode(processDecodedPart(stripFilePrefix(uri)), UTF_8);
+    }
+
+    /**
+     * Whether the location starts with a URI scheme, like {@code http:}, {@code classpath:} or
+     * {@code catalog:animal}. A Windows drive letter like {@code C:} is not a scheme.
+     */
+    public static boolean startsWithUriScheme(String location) {
+        return URI_SCHEME_NOT_DRIVE_LETTER.matcher(location).find();
     }
 
     /**
