@@ -284,6 +284,55 @@ public class ValidatorInterceptorTest {
     }
 
     /**
+     * A single {@code schemaMappings} entry referenced from a component in an included file is
+     * resolved against the directory of that file, not against the validator's file.
+     */
+    @Test
+    void referencedSchemaMappingEntryIsResolvedAgainstDeclaringFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var shared = Files.createDirectory(dir.resolve("shared"));
+        Files.writeString(shared.resolve("animal.schema.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        Files.writeString(shared.resolve("animal.yaml"), """
+                components:
+                  animal:
+                    schema:
+                      id: urn:zoo:animal
+                      location: animal.schema.json
+                """);
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                include:
+                  - shared/animal.yaml
+                ---
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - $ref: '#/components/animal'
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
      * An absolute filesystem path in {@code schemaMappings} stays a local file, even when the
      * configuration was loaded from the classpath.
      */

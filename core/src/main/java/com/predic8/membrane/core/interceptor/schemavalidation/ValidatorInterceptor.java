@@ -174,15 +174,14 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     /**
      * Resolves each relative mapped location against the configuration file that declares the
-     * mappings, like {@code jsonSchema}. For mappings referenced from a component in another file,
-     * that is the component's file. Absolute filesystem paths stay local files, even when the
-     * configuration comes from the classpath or a URL. URLs are kept.
+     * mapping entry, like {@code jsonSchema}. For mappings or entries referenced from a component in
+     * another file, that is the component's file. Absolute filesystem paths stay local files, even
+     * when the configuration comes from the classpath or a URL. URLs are kept.
      */
     private Map<String, String> resolveSchemaMappingLocations() {
-        final var baseLocation = resolveBaseLocation(schemaMappings, router);
         final var resolved = new HashMap<String, String>();
-        schemaMappings.getSchemaMap().forEach((id, location) ->
-                resolved.put(id, resolveSchemaMappingLocation(baseLocation, location)));
+        schemaMappings.getSchemas().forEach(schema ->
+                resolved.put(schema.getId(), resolveSchemaMappingLocation(resolveBaseLocation(schema, router), schema.getLocation())));
         return resolved;
     }
 
