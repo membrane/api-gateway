@@ -98,6 +98,15 @@ class OAuth2ClientInterceptorTest {
     }
 
     @Test
+    void clientSecretPostWithScope() throws Exception {
+        final var interceptor = interceptor(CLIENT_SECRET_POST, "gw", SECRET);
+        interceptor.setScope("read write");
+        call(interceptor);
+        assertNull(authorization);
+        assertEquals("grant_type=client_credentials&scope=read+write&client_id=gw&client_secret=a%24b%2Bc%2Fd", body);
+    }
+
+    @Test
     void clientSecretBasicUnencodedRejectsColonInClientId() {
         final var interceptor = interceptor(CLIENT_SECRET_BASIC_UNENCODED, "team:gw", SECRET);
         final var e = assertThrows(ConfigurationException.class, () -> interceptor.init(router));
@@ -121,7 +130,10 @@ class OAuth2ClientInterceptorTest {
     }
 
     private void callWith(ClientAuthentication clientAuthentication, String clientId, String clientSecret) throws Exception {
-        final var interceptor = interceptor(clientAuthentication, clientId, clientSecret);
+        call(interceptor(clientAuthentication, clientId, clientSecret));
+    }
+
+    private void call(OAuth2ClientInterceptor interceptor) throws Exception {
         interceptor.init(router);
 
         final var exc = get("/foo").buildExchange();

@@ -43,7 +43,6 @@ import static java.lang.Math.max;
 import static java.lang.System.currentTimeMillis;
 import static java.net.URLEncoder.encode;
 import static java.nio.charset.StandardCharsets.UTF_8;
-import static java.util.function.UnaryOperator.identity;
 
 /**
  * @description Obtains an OAuth2 access token using the client credentials flow and forwards the request with a Bearer token.
@@ -110,8 +109,9 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
         setAppliedFlow(REQUEST_FLOW);
 
         // Basic authentication splits at the first colon, so an unencoded client id must not contain one.
-        if (clientAuthentication == ClientAuthentication.CLIENT_SECRET_BASIC_UNENCODED && clientId.contains(":"))
+        if (clientAuthentication == ClientAuthentication.CLIENT_SECRET_BASIC_UNENCODED && clientId.contains(":")) {
             throw new ConfigurationException("clientId must not contain ':' with clientAuthentication client_secret_basic_unencoded. Use client_secret_basic or client_secret_post.");
+        }
 
         httpClient = router.getHttpClientFactory().createClient(router.getHttpClientConfig());
     }
@@ -155,7 +155,7 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
         if (clientAuthentication != ClientAuthentication.CLIENT_SECRET_POST) {
             builder.header(AUTHORIZATION, buildBasicAuthorization());
         }
-        Exchange tokenExchange = builder
+        final var tokenExchange = builder
                 .body(buildTokenRequestBody())
                 .buildExchange();
 
@@ -209,7 +209,7 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
 
     private String buildBasicAuthorization() {
         if (clientAuthentication == ClientAuthentication.CLIENT_SECRET_BASIC_UNENCODED) {
-            return createAuthorizationHeader(clientId, clientSecret, identity());
+            return createAuthorizationHeader(clientId, clientSecret);
         }
         return createAuthorizationHeader(clientId, clientSecret, this::encodeClientCredential);
     }
