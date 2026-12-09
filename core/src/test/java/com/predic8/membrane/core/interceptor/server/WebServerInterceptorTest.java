@@ -116,6 +116,7 @@ class WebServerInterceptorTest {
     /**
      * {@code /classpath:} itself stays inside the document base, but the directory fallback appends
      * {@code /} and the index file, which turns it into the absolute location {@code classpath:/index.html}.
+     * On Windows, {@code classpath:} cannot be a file name, so the path is rejected before any lookup.
      */
     @Test
     void indexCandidateOutsideDocBaseNotResolved() {
@@ -126,7 +127,7 @@ class WebServerInterceptorTest {
         final var response = request("/classpath:");
 
         assertTrue(resolved.isEmpty(), "resolved outside the document base: " + resolved);
-        assertEquals(404, response.getResponse().getStatusCode());
+        assertEquals(WINDOWS.isCurrentOs() ? 400 : 404, response.getResponse().getStatusCode());
     }
 
     @Test
