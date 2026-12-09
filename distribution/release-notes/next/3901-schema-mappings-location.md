@@ -2,5 +2,5 @@
 type: fix
 area: Plugins
 ---
-- `validator`: a relative `location` in `schemaMappings` is resolved against the configuration file, like `jsonSchema`. Before, it was resolved against the working directory, so Membrane stopped at startup when it was not started from the folder of its configuration. Absolute paths and URLs are not affected.
+- `validator`: a relative `location` in `schemaMappings` is resolved against the configuration file that declares it, like `jsonSchema`. Mappings shared as a component in an included file resolve against that file. Before, it was resolved against the working directory, so Membrane stopped at startup when it was not started from the folder of its configuration. Absolute paths and URLs are not affected.
 - A relative path with a space, or a `kubernetes:` location, no longer stops Membrane at startup when it is resolved against the configuration file. This affects `schemaMappings`, `jsonSchema`, `schema`, `wsdl` and other locations in a configuration.
