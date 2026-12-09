@@ -31,6 +31,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -39,6 +40,7 @@ import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.zip.GZIPOutputStream;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
@@ -303,6 +305,23 @@ class UtilsTest {
         exc.getRequest().setBody(new ChunkedBody(new ByteArrayInputStream("0\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
 
         assertFalse(Utils.getOpenapiValidatorRequest(exc).hasBody());
+    }
+
+    /**
+     * Content-Length is not 0, so only decoding shows that the body is empty.
+     */
+    @Test
+    void getOpenapiValidatorResponseGzipEncodedEmptyBody() throws Exception {
+        final var gzipped = new ByteArrayOutputStream();
+        new GZIPOutputStream(gzipped).close();
+        final var response = Response.ok().contentType(APPLICATION_JSON).build();
+        response.setBodyContent(gzipped.toByteArray());
+        response.getHeader().add(CONTENT_ENCODING, "gzip");
+        final var exc = new Exchange(null);
+        exc.setResponse(response);
+
+        assertFalse(exc.getResponse().isBodyEmpty());
+        assertFalse(Utils.getOpenapiValidatorResponse(exc).hasBody());
     }
 
     /**

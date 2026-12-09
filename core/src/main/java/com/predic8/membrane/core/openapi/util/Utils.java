@@ -19,6 +19,7 @@ package com.predic8.membrane.core.openapi.util;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.HeaderField;
+import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.openapi.model.Body;
 import com.predic8.membrane.core.openapi.model.Request;
@@ -300,33 +301,42 @@ public class Utils {
     }
 
     /**
-     * A body without Content-Length (e.g. chunked) can be empty, which {@link com.predic8.membrane.core.http.Message#isBodyEmpty()}
-     * only knows after reading it. Peeks at the first decoded byte instead.
+     * A body without Content-Length (e.g. chunked) or with a Content-Encoding can be empty, which
+     * {@link Message#isBodyEmpty()} only knows after reading and decoding it. Peeks at the first decoded byte instead.
      *
      * @return the decoded body, or null if it has no bytes
      */
-    private static InputStream getBodyAsStreamDecodedIfNotEmpty(com.predic8.membrane.core.http.Message message) {
+    private static InputStream getBodyAsStreamDecodedIfNotEmpty(Message message) {
         if (message.isBodyEmpty())
             return null;
         final var in = new PushbackInputStream(message.getBodyAsStreamDecoded());
         try {
             final var first = in.read();
-            if (first == -1) {
-                in.close();
-                return null;
+            if (first != -1) {
+                in.unread(first);
+                return in;
             }
-            in.unread(first);
-            return in;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException e) {
+            closeAfterFailure(in, e);
+            throw new ReadingBodyException(e, message);
+        } catch (RuntimeException e) {
             // A decoding failure arrives unchecked, see MessageUtil.associateDecodingFailures
-            try {
-                in.close();
-            } catch (IOException suppressed) {
-                e.addSuppressed(suppressed);
-            }
-            if (e instanceof IOException ioe)
-                throw new ReadingBodyException(ioe, message);
-            throw (RuntimeException) e;
+            closeAfterFailure(in, e);
+            throw e;
+        }
+        try {
+            in.close();
+        } catch (IOException e) {
+            LOG.debug("Could not close empty body stream.", e);
+        }
+        return null;
+    }
+
+    private static void closeAfterFailure(InputStream in, Exception failure) {
+        try {
+            in.close();
+        } catch (IOException suppressed) {
+            failure.addSuppressed(suppressed);
         }
     }
 
