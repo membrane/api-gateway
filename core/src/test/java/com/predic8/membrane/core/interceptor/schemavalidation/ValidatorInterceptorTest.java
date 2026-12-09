@@ -21,6 +21,7 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.schemavalidation.json.SchemaMappings;
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -32,6 +33,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -230,6 +232,44 @@ public class ValidatorInterceptorTest {
                     [{"legs": 4}]"""));
         } finally {
             configRouter.stop();
+        }
+    }
+
+    /**
+     * An absolute filesystem path in {@code schemaMappings} stays a local file, even when the
+     * configuration was loaded from the classpath.
+     */
+    @Test
+    void absoluteSchemaMappingLocationIsKeptForClasspathConfiguration(@TempDir Path dir) throws Exception {
+        final var schema = dir.resolve("animals.schema.json");
+        Files.writeString(schema, """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var mapped = dir.resolve("animal.schema.json");
+        Files.writeString(mapped, """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+
+        final var classpathRouter = new DefaultRouter();
+        classpathRouter.getConfiguration().setBaseLocation("classpath:/validation/apis.yaml");
+
+        final var schemaMapping = new SchemaMappings.Schema();
+        schemaMapping.setId("urn:zoo:animal");
+        schemaMapping.setLocation(mapped.toAbsolutePath().toString());
+        final var schemaMappings = new SchemaMappings();
+        schemaMappings.setSchemas(List.of(schemaMapping));
+
+        final var interceptor = new ValidatorInterceptor();
+        interceptor.setResourceResolver(new ResolverMap());
+        interceptor.setJsonSchema(schema.toUri().toString());
+        interceptor.setReferenceSchemas(schemaMappings);
+        try {
+            interceptor.init(classpathRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            classpathRouter.stop();
         }
     }
 

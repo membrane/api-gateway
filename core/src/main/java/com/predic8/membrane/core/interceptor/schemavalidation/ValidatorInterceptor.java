@@ -45,6 +45,8 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.BeanDefinitionBasePathUtil.resolveBaseLocation;
+import static com.predic8.membrane.core.util.FileUtil.startsWithSlash;
+import static com.predic8.membrane.core.util.OSUtil.isWindowsAbsolutePath;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 
 /**
@@ -171,14 +173,21 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     }
 
     /**
-     * Resolves each mapped location against the configuration file, like {@code jsonSchema}.
-     * Absolute paths and URLs are kept.
+     * Resolves each relative mapped location against the configuration file, like {@code jsonSchema}.
+     * Absolute filesystem paths stay local files, even when the configuration comes from the
+     * classpath or a URL. URLs are kept.
      */
     private Map<String, String> resolveSchemaMappingLocations() {
         final var resolved = new HashMap<String, String>();
         schemaMappings.getSchemaMap().forEach((id, location) ->
-                resolved.put(id, combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), location)));
+                resolved.put(id, resolveSchemaMappingLocation(location)));
         return resolved;
+    }
+
+    private String resolveSchemaMappingLocation(String location) {
+        if (startsWithSlash(location) || isWindowsAbsolutePath(location))
+            return location;
+        return combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), location);
     }
 
     private @Nullable WSDLValidator getWsdlValidatorFromSOAPProxy() {
