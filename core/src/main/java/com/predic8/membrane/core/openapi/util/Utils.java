@@ -311,8 +311,10 @@ public class Utils {
         final var in = new PushbackInputStream(message.getBodyAsStreamDecoded());
         try {
             final var first = in.read();
-            if (first == -1)
+            if (first == -1) {
+                in.close();
                 return null;
+            }
             in.unread(first);
             return in;
         } catch (IOException e) {
