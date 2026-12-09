@@ -46,8 +46,6 @@ api:
         status: 200
 
 # Troubleshooting:
-#   Always send the header: Content-Type: application/json
-#
 #   A location in schemaMappings is resolved against the directory Membrane is
 #   started from, not against this file. Start Membrane from this folder, or it
 #   stops with: Failed to load json schema from urn:zoo:animal

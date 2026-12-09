@@ -278,7 +278,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     /**
      * @description JSON Schema (URL or file) to validate JSON or YAML message bodies against.
-     * @example schema2000.json
+     * @example order.schema.json
      */
     @MCAttribute
     public void setJsonSchema(String jsonSchema) {

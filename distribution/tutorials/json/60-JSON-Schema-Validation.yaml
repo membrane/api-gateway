@@ -37,11 +37,8 @@ api:
     - return:
         status: 200
 
-# Troubleshooting:
-#   Always send the header: Content-Type: application/json
-#
-# NOTE: format keywords such as "format": "date" are annotations only and are
-#       not checked. A schema can also be written in YAML: jsonSchema: order.schema.yaml
+# NOTE: With draft 2019-09 and later, format keywords such as "format": "date"
+#       are annotations only and are not checked. A schema can also be written in YAML: jsonSchema: order.schema.yaml
 #       For rules that combine several values, see 50-Groovy-Check-JSON.yaml.
 #
 # See also:
