@@ -34,6 +34,9 @@ import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import static com.predic8.membrane.core.exceptions.BodyFailureProblems.bodyFailure;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -148,7 +151,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         }
         if (jsonSchema != null) {
             return new JSONYAMLSchemaValidator(resourceResolver, combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), jsonSchema), createFailureHandler(), schemaVersion, errorDetailsPolicy()) {{
-                if(schemaMappings != null) setSchemaMappings(schemaMappings.getSchemaMap());
+                if(schemaMappings != null) setSchemaMappings(resolveSchemaMappingLocations());
             }};
         }
         if (schematron != null) {
@@ -165,6 +168,17 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     private static void logIgnoringRefSchemas() {
         log.warn("Ignoring 'referenceSchemas': schema references are only supported for JSON/YAML validators");
+    }
+
+    /**
+     * Resolves each mapped location against the configuration file, like {@code jsonSchema}.
+     * Absolute paths and URLs are kept.
+     */
+    private Map<String, String> resolveSchemaMappingLocations() {
+        final var resolved = new HashMap<String, String>();
+        schemaMappings.getSchemaMap().forEach((id, location) ->
+                resolved.put(id, combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), location)));
+        return resolved;
     }
 
     private @Nullable WSDLValidator getWsdlValidatorFromSOAPProxy() {

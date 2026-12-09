@@ -26,6 +26,7 @@ import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -35,8 +36,10 @@ import java.nio.file.Path;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -189,6 +192,50 @@ public class ValidatorInterceptorTest {
 
     private byte[] getContent(String fileName) throws IOException {
         return Files.readAllBytes(Path.of(fileName));
+    }
+
+    /**
+     * A relative {@code location} in {@code schemaMappings} is resolved against the directory of the
+     * configuration file, like {@code jsonSchema}, and not against the working directory.
+     */
+    @Test
+    void schemaMappingLocationIsResolvedAgainstConfigurationFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        Files.writeString(dir.resolve("animal.schema.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - id: urn:zoo:animal
+                              location: animal.schema.json
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    private Outcome validateJson(ValidatorInterceptor interceptor, String json) throws Exception {
+        final var exchange = post("/").json(json).buildExchange();
+        return interceptor.handleRequest(exchange);
     }
 
     @Test
