@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.9.0.json
+#
+# Tutorial: JSON Schema Validation
+#
+# Validate JSON messages against a JSON Schema and reject invalid requests
+# before they reach your backend.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 60-JSON-Schema-Validation.yaml
+#       Windows:
+#         run-docker.cmd -c 60-JSON-Schema-Validation.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 60-JSON-Schema-Validation.yaml
+#       Windows:
+#         membrane.cmd -c 60-JSON-Schema-Validation.yaml
+#
+# 2.) Have a look at order.schema.json and order.json, then send the order:
+#     curl -i -d @order.json -H "Content-Type: application/json" localhost:2000
+#
+#     HTTP/1.1 200 OK
+#
+# 3.) Have a look at order-invalid.json, then send it:
+#     curl -i -d @order-invalid.json -H "Content-Type: application/json" localhost:2000
+#
+#     HTTP/1.1 400 Bad Request
+
+api:
+  port: 2000
+  flow:
+    - request:
+        - validator:
+            jsonSchema: order.schema.json
+    - return:
+        status: 200
+
+# Troubleshooting:
+#   Always send the header: Content-Type: application/json
+#
+# NOTE: format keywords such as "format": "date" are annotations only and are
+#       not checked. A schema can also be written in YAML: jsonSchema: order.schema.yaml
+#       For rules that combine several values, see 50-Groovy-Check-JSON.yaml.
+#
+# See also:
+#  - https://www.membrane-api.io/docs/current/validator.html for all validator options
+#  - ../openapi folder for validation against an OpenAPI document
+#  - ../xml/50-XSD-Schema-validation.yaml for XML Schema validation
