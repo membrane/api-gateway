@@ -235,6 +235,15 @@
   - Idea: one engine abstraction (compile, find, matches, replace with groups) used by all of them, selected globally in the configuration (e.g. `re2` default, `java` opt-in), maybe overridable per element.
   - **Breaking**: RE2 has no lookarounds, backreferences or possessive quantifiers. Configurations using them fail at startup with RE2 and need the `java` engine. Replacement syntax (`$1`) and flags (`(?i)`, Unicode case folding) differ in details.
   - To decide: whether an invalid pattern under RE2 fails at startup or falls back to `java` with a warning; how OpenAPI/JSON Schema `pattern` (ECMA-262) maps onto the engines; the performance of RE2/J for short inputs compared with `java.util.regex`.
+- To discuss: remove `authentication` from the global `httpClientConfig`
+  - Story: `authentication` under `configuration: httpClientConfig:` sets HTTP Basic credentials on every outgoing request of the clients that fall back to the global configuration: the target of every API, and `call`, `shadowing` and `oauth2Client` without a local `httpClientConfig` (`HttpClient.setAuthorizationHeader`, called on every attempt). It is only reasonable when every outgoing call uses the same identity, e.g. a gateway in front of a single backend.
+  - Why it is a poor fit:
+    - **The credentials go to every host.** Besides the target of every API, `call` and `shadowing` without a local `httpClientConfig` and the token requests of `oauth2Client` use the global configuration. Adding a third-party API, a shadow target or an OAuth2 token endpoint later sends them the backend password without any warning.
+    - **It overwrites every other `Authorization` header.** `Header.setAuthorization` replaces the field. A client's own credentials, a `Bearer` token set by `oauth2Client`, or a header set in the flow never reach the backend. `oauth2Client` cannot be used together with it at all: the token request gets the global credentials instead of the client's (with `clientAuthentication: client_secret_post` from PR #3905, it sends both methods), and the backend request loses its token.
+    - **There are scoped alternatives.** Setting the `Authorization` header in the API's request flow (e.g. with `setHeader`) sends the credentials to that API's backend, and to any later `call` or `shadowing` step that has no `authentication` of its own. Set it after those steps. `call` and `shadowing` accept a local `httpClientConfig` with `authentication`.
+  - Idea: reject `authentication` in the global `httpClientConfig` (and in the transport's `httpClient`, which also applies to every API) with a `ConfigurationException` that names the alternatives. Keep it in the local `httpClientConfig` of `call` and `shadowing`.
+  - To decide: whether targets need a way to set Basic credentials without writing the header by hand.
+  - **Breaking**: configurations that rely on global Basic credentials have to set them per API.
 - To discuss:
   - validator/ValidatorInterceptor is for WSDL, XSD, Schematron, JSON Schema?
   - Maybe we should split that to wsdlValidator, xmlSchemaValidator, jsonSchemaValidator?
