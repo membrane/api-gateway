@@ -16,13 +16,21 @@ package com.predic8.membrane.core.interceptor.server;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.resolver.SchemaResolver;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingConsumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,6 +86,101 @@ class WebServerInterceptorTest {
         String body = exc.getResponse().getBodyAsStringDecoded();
         assertTrue(body.contains("<a href=\"./index.html\">index.html</a>"));
         assertTrue(body.contains("<a href=\"./page.html\">page.html</a>"));
+    }
+
+    @Test
+    void schemeLikePathOutsideDocBaseRejected() {
+        final var resolved = new CopyOnWriteArrayList<String>();
+        r.getResolverMap().addSchemaResolver(new RecordingResolver("kubernetes", resolved));
+
+        final var response = request("/kubernetes:secret:default/credentials/password");
+
+        assertTrue(resolved.isEmpty(), "resolved outside the document base: " + resolved);
+        assertEquals(400, response.getResponse().getStatusCode());
+        assertInvalidPathProblemWithoutPath(response, "kubernetes");
+    }
+
+    @Test
+    void dotSegmentPathRejected() {
+        final var response = request("/../secret.txt");
+
+        assertEquals(400, response.getResponse().getStatusCode());
+        assertInvalidPathProblemWithoutPath(response, "secret.txt");
+    }
+
+    private static void assertInvalidPathProblemWithoutPath(Exchange exchange, String pathPart) {
+        final var body = exchange.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("Invalid path"), body);
+        assertFalse(body.contains(pathPart), body);
+    }
+
+    @Test
+    void fileServedFromFileDocBase() {
+        final var response = request("/page.html");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+        assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    @Test
+    void fileServedFromClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+
+        final var response = request("/page.html");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+        assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    @Test
+    void indexFileServedForClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+        ws.setIndex("index.html");
+
+        final var response = request("/");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+    }
+
+    private Exchange request(String path) {
+        final var exchange = new Exchange(null);
+        exchange.setOriginalRequestUri(path);
+        exchange.setDestinations(new ArrayList<>(List.of(path)));
+        ws.handleRequest(exchange);
+        return exchange;
+    }
+
+    /**
+     * Records every location it is asked to resolve.
+     */
+    private record RecordingResolver(String schema, List<String> resolved) implements SchemaResolver {
+
+        @Override
+        public List<String> getSchemas() {
+            return List.of(schema);
+        }
+
+        @Override
+        public InputStream resolve(String url) {
+            resolved.add(url);
+            return new ByteArrayInputStream("resolved".getBytes(UTF_8));
+        }
+
+        @Override
+        public void observeChange(String url, ExceptionThrowingConsumer<InputStream> consumer) {
+            resolved.add(url);
+        }
+
+        @Override
+        public List<String> getChildren(String url) {
+            resolved.add(url);
+            return null;
+        }
+
+        @Override
+        public long getTimestamp(String url) {
+            return 0;
+        }
     }
 
     @Test

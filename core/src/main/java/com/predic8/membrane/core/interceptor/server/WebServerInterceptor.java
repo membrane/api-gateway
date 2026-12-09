@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
+import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.http.MimeType.TEXT_HTML;
 import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -48,6 +49,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static java.lang.System.currentTimeMillis;
 
@@ -176,7 +178,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
 
         String path = requestUri.getPath();
         if (path == null) {
-            exc.setResponse(Response.badRequest().body("").build());
+            rejectPath(exc, exc.getDestinations().getFirst());
             return null;
         }
         log.debug("request: {}", path);
@@ -184,14 +186,47 @@ public class WebServerInterceptor extends AbstractInterceptor {
         String encodedPath = path.replace(" ", "%20");
         try {
             if (escapesPath(encodedPath) || escapesPath(router.getConfiguration().getUriFactory().create(encodedPath).getPath())) {
-                exc.setResponse(Response.badRequest().body("").build());
+                rejectPath(exc, path);
                 return null;
             }
         } catch (URISyntaxException e) {
-            exc.setResponse(Response.badRequest().body("").build());
+            rejectPath(exc, path);
             return null;
         }
-        return encodedPath.startsWith("/") ? encodedPath.substring(1) : encodedPath;
+        final var uri = encodedPath.startsWith("/") ? encodedPath.substring(1) : encodedPath;
+        if (!isInDocBase(uri)) {
+            rejectPath(exc, path);
+            return null;
+        }
+        return uri;
+    }
+
+    /**
+     * Answers with 400. The rejected path is not echoed, because it comes from the client.
+     */
+    private void rejectPath(Exchange exc, String path) {
+        log.info("Rejected request path outside the document base: {}", escapeControlCharsForLog(path));
+        user(router.getConfiguration().isProduction(), getDisplayName())
+                .title("Invalid path")
+                .addSubSee("invalid-path")
+                .detail("The request path does not point to a file inside the document base.")
+                .buildAndSetResponse(exc);
+    }
+
+    /**
+     * Whether {@code uri} resolves to a location inside {@link #docBase}. A request path whose first segment
+     * looks like a scheme is not resolved against the document base by {@link ResolverMap#combine}. The
+     * root is resolved through the same call as the request, so both come out in the same form.
+     */
+    private boolean isInDocBase(String uri) {
+        try {
+            final var root = combine(getBeanBaseLocation(), docBase, "");
+            final var location = combine(getBeanBaseLocation(), docBase, uri);
+            return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
+        } catch (RuntimeException e) {
+            log.debug("Cannot resolve {} against docBase {}", uri, docBase, e);
+            return false;
+        }
     }
 
 
