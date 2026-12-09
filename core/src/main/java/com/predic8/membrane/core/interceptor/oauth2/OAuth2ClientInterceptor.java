@@ -42,6 +42,7 @@ import static java.lang.Math.max;
 import static java.lang.System.currentTimeMillis;
 import static java.net.URLEncoder.encode;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.function.UnaryOperator.identity;
 
 /**
  * @description Obtains an OAuth2 access token using the client credentials flow and forwards the request with a Bearer token.
@@ -65,6 +66,24 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(OAuth2ClientInterceptor.class);
 
+    /**
+     * How the client authenticates at the token endpoint.
+     */
+    public enum ClientAuthentication {
+        /**
+         * Basic header with URL-encoded client id and secret (RFC 6749 section 2.3.1).
+         */
+        CLIENT_SECRET_BASIC,
+        /**
+         * Basic header with the client id and secret as they are, for servers that do not URL-decode them.
+         */
+        CLIENT_SECRET_BASIC_UNENCODED,
+        /**
+         * Client id and secret as form parameters in the request body.
+         */
+        CLIENT_SECRET_POST
+    }
+
     private String tokenUrl;
 
     private String clientId;
@@ -72,6 +91,8 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
     private String clientSecret;
 
     private String scope;
+
+    private ClientAuthentication clientAuthentication = ClientAuthentication.CLIENT_SECRET_BASIC;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -123,10 +144,13 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
     }
 
     private String fetchAccessToken() throws Exception {
-        Exchange tokenExchange = post(tokenUrl)
+        final var builder = post(tokenUrl)
                 .contentType(APPLICATION_X_WWW_FORM_URLENCODED)
-                .header(ACCEPT, APPLICATION_JSON)
-                .header(AUTHORIZATION, buildBasicAuthorization())
+                .header(ACCEPT, APPLICATION_JSON);
+        if (clientAuthentication != ClientAuthentication.CLIENT_SECRET_POST) {
+            builder.header(AUTHORIZATION, buildBasicAuthorization());
+        }
+        Exchange tokenExchange = builder
                 .body(buildTokenRequestBody())
                 .buildExchange();
 
@@ -169,13 +193,19 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
     }
 
     private String buildTokenRequestBody() {
+        final var post = clientAuthentication == ClientAuthentication.CLIENT_SECRET_POST;
         return createQueryStringOmitNullValues(
                 "grant_type", "client_credentials",
-                "scope", scope == null || scope.isBlank() ? null : scope
+                "scope", scope == null || scope.isBlank() ? null : scope,
+                "client_id", post ? clientId : null,
+                "client_secret", post ? clientSecret : null
         );
     }
 
     private String buildBasicAuthorization() {
+        if (clientAuthentication == ClientAuthentication.CLIENT_SECRET_BASIC_UNENCODED) {
+            return createAuthorizationHeader(clientId, clientSecret, identity());
+        }
         return createAuthorizationHeader(clientId, clientSecret, this::encodeClientCredential);
     }
 
@@ -239,5 +269,24 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
 
     public String getScope() {
         return scope;
+    }
+
+    /**
+     * @description How the client id and secret are sent to the token endpoint.
+     * <code>client_secret_basic</code> sends them URL-encoded in a Basic Authorization header, as RFC 6749 requires.
+     * <code>client_secret_basic_unencoded</code> sends them unencoded in the Basic header, for authorization servers
+     * that do not URL-decode the credentials, e.g. SAP. Use it when the secret contains characters like <code>$</code>
+     * or <code>+</code> and the server rejects it.
+     * <code>client_secret_post</code> sends them as form parameters in the request body.
+     * @default client_secret_basic
+     * @example client_secret_post
+     */
+    @MCAttribute
+    public void setClientAuthentication(ClientAuthentication clientAuthentication) {
+        this.clientAuthentication = clientAuthentication;
+    }
+
+    public ClientAuthentication getClientAuthentication() {
+        return clientAuthentication;
     }
 }
