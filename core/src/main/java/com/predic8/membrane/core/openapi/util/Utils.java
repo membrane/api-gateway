@@ -19,6 +19,7 @@ package com.predic8.membrane.core.openapi.util;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.HeaderField;
+import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.openapi.model.Body;
 import com.predic8.membrane.core.openapi.model.Request;
 import com.predic8.membrane.core.openapi.model.Response;
@@ -269,8 +270,9 @@ public class Utils {
         if (exc.getRequest().getHeader().getContentType() != null) {
             request.mediaType(exc.getRequest().getHeader().getContentType());
         }
-        if (!exc.getRequest().isBodyEmpty()) {
-            request.body(exc.getRequest().getBodyAsStreamDecoded());
+        final var requestBody = getBodyAsStreamDecodedIfNotEmpty(exc.getRequest());
+        if (requestBody != null) {
+            request.body(requestBody);
         }
         if (exc.getProperty(SECURITY_SCHEMES) != null) {
             //noinspection unchecked
@@ -290,10 +292,32 @@ public class Utils {
             response.mediaType(exc.getResponse().getHeader().getContentType());
         }
 
-        if (!exc.getResponse().isBodyEmpty()) {
-            response.body(exc.getResponse().getBodyAsStreamDecoded());
+        final var responseBody = getBodyAsStreamDecodedIfNotEmpty(exc.getResponse());
+        if (responseBody != null) {
+            response.body(responseBody);
         }
         return response;
+    }
+
+    /**
+     * A body without Content-Length (e.g. chunked) can be empty, which {@link com.predic8.membrane.core.http.Message#isBodyEmpty()}
+     * only knows after reading it. Peeks at the first decoded byte instead.
+     *
+     * @return the decoded body, or null if it has no bytes
+     */
+    private static InputStream getBodyAsStreamDecodedIfNotEmpty(com.predic8.membrane.core.http.Message message) {
+        if (message.isBodyEmpty())
+            return null;
+        final var in = new PushbackInputStream(message.getBodyAsStreamDecoded());
+        try {
+            final var first = in.read();
+            if (first == -1)
+                return null;
+            in.unread(first);
+            return in;
+        } catch (IOException e) {
+            throw new ReadingBodyException(e, message);
+        }
     }
 
     /**

@@ -18,6 +18,7 @@ package com.predic8.membrane.core.openapi.util;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.util.URIFactory;
 import jakarta.mail.internet.ContentType;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -34,7 +36,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 
-import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
+import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
@@ -259,6 +261,52 @@ class UtilsTest {
         exc.setResponse(noContent().build());
 
         assertDoesNotThrow(() -> assertNull(Utils.getOpenapiValidatorResponse(exc).getMediaType()));
+    }
+
+    @Test
+    void getOpenapiValidatorResponseEmptyChunkedBody() throws ParseException {
+        final var exc = new Exchange(null);
+        exc.setResponse(chunkedResponse("0\r\n\r\n"));
+
+        assertFalse(Utils.getOpenapiValidatorResponse(exc).hasBody());
+    }
+
+    @Test
+    void getOpenapiValidatorResponseEmptyChunkedBodyWithContentType() throws ParseException {
+        final var exc = new Exchange(null);
+        final var response = chunkedResponse("0\r\n\r\n");
+        response.getHeader().setContentType(APPLICATION_JSON);
+        exc.setResponse(response);
+
+        assertFalse(Utils.getOpenapiValidatorResponse(exc).hasBody());
+    }
+
+    @Test
+    void getOpenapiValidatorResponseChunkedBody() throws Exception {
+        final var exc = new Exchange(null);
+        exc.setResponse(chunkedResponse("2\r\n{}\r\n0\r\n\r\n"));
+
+        final var response = Utils.getOpenapiValidatorResponse(exc);
+        assertTrue(response.hasBody());
+        assertEquals("{}", response.getBody().asString());
+    }
+
+    @Test
+    void getOpenapiValidatorRequestEmptyChunkedBody() throws Exception {
+        final var exc = post("/foo").contentType(APPLICATION_JSON).buildExchange();
+        exc.getRequest().getHeader().removeFields(CONTENT_LENGTH);
+        exc.getRequest().getHeader().add(TRANSFER_ENCODING, CHUNKED);
+        exc.getRequest().setBody(new ChunkedBody(new ByteArrayInputStream("0\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
+
+        assertFalse(Utils.getOpenapiValidatorRequest(exc).hasBody());
+    }
+
+    private static Response chunkedResponse(String chunkedBody) {
+        final var response = Response.ok().build();
+        response.getHeader().removeFields(CONTENT_LENGTH);
+        response.getHeader().add(TRANSFER_ENCODING, CHUNKED);
+        response.setBody(new ChunkedBody(new ByteArrayInputStream(chunkedBody.getBytes(StandardCharsets.UTF_8))));
+        return response;
     }
 
     @Test
