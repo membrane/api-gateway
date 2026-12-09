@@ -21,6 +21,7 @@ import com.predic8.membrane.core.interceptor.oauth2.OAuth2ClientInterceptor.Clie
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -96,18 +97,46 @@ class OAuth2ClientInterceptorTest {
         assertEquals("grant_type=client_credentials&client_id=gw&client_secret=a%24b%2Bc%2Fd", body);
     }
 
+    @Test
+    void clientSecretBasicUnencodedRejectsColonInClientId() {
+        final var interceptor = interceptor(CLIENT_SECRET_BASIC_UNENCODED, "team:gw", SECRET);
+        final var e = assertThrows(ConfigurationException.class, () -> interceptor.init(router));
+        assertTrue(e.getMessage().contains("clientId"));
+    }
+
+    @Test
+    void clientSecretBasicUnencodedAllowsColonInSecret() throws Exception {
+        callWith(CLIENT_SECRET_BASIC_UNENCODED, "gw", "a:b");
+        assertEquals("gw:a:b", basicCredentials());
+    }
+
+    @Test
+    void clientSecretBasicEncodesColonInClientId() throws Exception {
+        callWith(CLIENT_SECRET_BASIC, "team:gw", SECRET);
+        assertEquals("team%3Agw:a%24b%2Bc%2Fd", basicCredentials());
+    }
+
     private void callWith(ClientAuthentication clientAuthentication) throws Exception {
-        final var interceptor = new OAuth2ClientInterceptor();
-        interceptor.setTokenUrl("http://localhost:%d/token".formatted(tokenPort));
-        interceptor.setClientId("gw");
-        interceptor.setClientSecret(SECRET);
-        if (clientAuthentication != null)
-            interceptor.setClientAuthentication(clientAuthentication);
+        callWith(clientAuthentication, "gw", SECRET);
+    }
+
+    private void callWith(ClientAuthentication clientAuthentication, String clientId, String clientSecret) throws Exception {
+        final var interceptor = interceptor(clientAuthentication, clientId, clientSecret);
         interceptor.init(router);
 
         final var exc = get("/foo").buildExchange();
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
         assertEquals("Bearer token123", exc.getRequest().getHeader().getFirstValue(AUTHORIZATION));
+    }
+
+    private OAuth2ClientInterceptor interceptor(ClientAuthentication clientAuthentication, String clientId, String clientSecret) {
+        final var interceptor = new OAuth2ClientInterceptor();
+        interceptor.setTokenUrl("http://localhost:%d/token".formatted(tokenPort));
+        interceptor.setClientId(clientId);
+        interceptor.setClientSecret(clientSecret);
+        if (clientAuthentication != null)
+            interceptor.setClientAuthentication(clientAuthentication);
+        return interceptor;
     }
 
     private String basicCredentials() {

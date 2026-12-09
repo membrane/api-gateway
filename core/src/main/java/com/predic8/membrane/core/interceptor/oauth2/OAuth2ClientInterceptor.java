@@ -23,6 +23,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.transport.http.HttpClient;
+import com.predic8.membrane.core.util.ConfigurationException;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,6 +108,10 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
         super.init();
         name = "OAuth2 Client";
         setAppliedFlow(REQUEST_FLOW);
+
+        // Basic authentication splits at the first colon, so an unencoded client id must not contain one.
+        if (clientAuthentication == ClientAuthentication.CLIENT_SECRET_BASIC_UNENCODED && clientId.contains(":"))
+            throw new ConfigurationException("clientId must not contain ':' with clientAuthentication client_secret_basic_unencoded. Use client_secret_basic or client_secret_post.");
 
         httpClient = router.getHttpClientFactory().createClient(router.getHttpClientConfig());
     }
@@ -276,7 +281,7 @@ public class OAuth2ClientInterceptor extends AbstractInterceptor {
      * <code>client_secret_basic</code> sends them URL-encoded in a Basic Authorization header, as RFC 6749 requires.
      * <code>client_secret_basic_unencoded</code> sends them unencoded in the Basic header, for authorization servers
      * that do not URL-decode the credentials, e.g. SAP. Use it when the secret contains characters like <code>$</code>
-     * or <code>+</code> and the server rejects it.
+     * or <code>+</code> and the server rejects it. The client id must not contain <code>:</code> then.
      * <code>client_secret_post</code> sends them as form parameters in the request body.
      * @default client_secret_basic
      * @example client_secret_post
