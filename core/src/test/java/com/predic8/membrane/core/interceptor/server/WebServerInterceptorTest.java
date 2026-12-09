@@ -21,6 +21,7 @@ import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.util.URIFactory;
 import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingConsumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -136,6 +137,28 @@ class WebServerInterceptorTest {
 
         assertEquals(400, response.getResponse().getStatusCode());
         assertInvalidPathProblemWithoutPath(response, "secret.txt");
+    }
+
+    @Test
+    void malformedEscapeRejected() {
+        assertMalformedEscapesRejected();
+    }
+
+    @Test
+    void malformedEscapeRejectedWithLenientUriFactory() {
+        r.getConfiguration().setUriFactory(new URIFactory(true));
+        assertMalformedEscapesRejected();
+    }
+
+    /**
+     * {@code /a%25zz.txt} is decoded once to {@code /a%zz.txt}, which cannot be decoded a second time.
+     */
+    private void assertMalformedEscapesRejected() {
+        for (final var path : List.of("/a%zz.txt", "/a%", "/a%25zz.txt")) {
+            final var response = request(path);
+            assertEquals(400, response.getResponse().getStatusCode(), path);
+            assertInvalidPathProblemWithoutPath(response, "zz");
+        }
     }
 
     private static void assertInvalidPathProblemWithoutPath(Exchange exchange, String pathPart) {

@@ -81,6 +81,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
 
     private String docBase = "docBase";
     private boolean docBaseIsNormalized = false;
+    private volatile @Nullable Root root;
     private String[] index = EMPTY;
     private boolean generateIndex;
 
@@ -184,7 +185,13 @@ public class WebServerInterceptor extends AbstractInterceptor {
             rejectPath(exc, exc.getDestinations().getFirst());
             return null;
         }
-        final var path = decodePath(rawPath);
+        final String path;
+        try {
+            path = decodePath(rawPath);
+        } catch (IllegalArgumentException e) {
+            rejectPath(exc, rawPath);
+            return null;
+        }
         log.debug("request: {}", path);
 
         String encodedPath = path.replace(" ", "%20");
@@ -193,7 +200,8 @@ public class WebServerInterceptor extends AbstractInterceptor {
                 rejectPath(exc, path);
                 return null;
             }
-        } catch (URISyntaxException e) {
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            // IllegalArgumentException: the decoded path contains a malformed escape, like "%zz"
             rejectPath(exc, path);
             return null;
         }
@@ -218,7 +226,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
 
     private boolean isLocalDocBase() {
         try {
-            return toAbsoluteLocalPath(combine(getBeanBaseLocation(), docBase, "")) != null;
+            return root().localPath() != null;
         } catch (RuntimeException e) {
             log.debug("Cannot resolve docBase {}", docBase, e);
             return false;
@@ -229,7 +237,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
      * Answers with 400. The rejected path is not echoed, because it comes from the client.
      */
     private void rejectPath(Exchange exc, String path) {
-        log.info("Rejected request path outside the document base: {}", escapeControlCharsForLog(path));
+        log.info("Rejected invalid request path: {}", escapeControlCharsForLog(path));
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .title("Invalid path")
                 .addSubSee("invalid-path")
@@ -245,9 +253,9 @@ public class WebServerInterceptor extends AbstractInterceptor {
      */
     private @Nullable String resolveInDocBase(String uri) {
         try {
-            final var root = combine(getBeanBaseLocation(), docBase, "");
+            final var root = root();
             final var location = combine(getBeanBaseLocation(), docBase, uri);
-            return isWithin(root, location) ? location : null;
+            return isWithin(root.location(), root.localPath(), location) ? location : null;
         } catch (RuntimeException e) {
             log.debug("Cannot resolve {} against docBase {}", uri, docBase, e);
             return null;
@@ -261,11 +269,33 @@ public class WebServerInterceptor extends AbstractInterceptor {
      * Other document bases are compared as strings.
      */
     static boolean isWithin(String root, String location) {
-        final var rootPath = toAbsoluteLocalPath(root);
+        return isWithin(root, toAbsoluteLocalPath(root), location);
+    }
+
+    private static boolean isWithin(String root, @Nullable Path rootPath, String location) {
         if (rootPath == null)
             return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
         final var locationPath = toAbsoluteLocalPath(location);
         return locationPath != null && locationPath.startsWith(rootPath);
+    }
+
+    /**
+     * The document base as {@link ResolverMap#combine} resolves it, with its local path if it is a local
+     * directory. It depends only on the configuration, so it is computed once for each {@link #docBase}
+     * instead of on every request.
+     */
+    private Root root() {
+        final var current = root;
+        final var currentDocBase = docBase;
+        if (current != null && current.docBase().equals(currentDocBase))
+            return current;
+        final var location = combine(getBeanBaseLocation(), currentDocBase, "");
+        final var computed = new Root(currentDocBase, location, toAbsoluteLocalPath(location));
+        root = computed;
+        return computed;
+    }
+
+    private record Root(String docBase, String location, @Nullable Path localPath) {
     }
 
     /**
@@ -292,6 +322,10 @@ public class WebServerInterceptor extends AbstractInterceptor {
                     .detail("Could not create uri")
                     .exception(e)
                     .buildAndSetResponse(exc);
+            return null;
+        } catch (IllegalArgumentException e) {
+            // A malformed escape, like "%zz", rejected by a strict URIFactory
+            rejectPath(exc, exc.getDestinations().getFirst());
             return null;
         }
     }
