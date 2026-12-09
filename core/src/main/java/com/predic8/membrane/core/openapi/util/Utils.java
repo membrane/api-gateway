@@ -317,8 +317,16 @@ public class Utils {
             }
             in.unread(first);
             return in;
-        } catch (IOException e) {
-            throw new ReadingBodyException(e, message);
+        } catch (IOException | RuntimeException e) {
+            // A decoding failure arrives unchecked, see MessageUtil.associateDecodingFailures
+            try {
+                in.close();
+            } catch (IOException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            if (e instanceof IOException ioe)
+                throw new ReadingBodyException(ioe, message);
+            throw (RuntimeException) e;
         }
     }
 

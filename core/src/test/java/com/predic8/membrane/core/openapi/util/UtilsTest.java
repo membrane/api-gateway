@@ -18,7 +18,9 @@ package com.predic8.membrane.core.openapi.util;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ChunkedBody;
+import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.util.URIFactory;
 import jakarta.mail.internet.ContentType;
@@ -30,7 +32,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
@@ -299,6 +303,67 @@ class UtilsTest {
         exc.getRequest().setBody(new ChunkedBody(new ByteArrayInputStream("0\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
 
         assertFalse(Utils.getOpenapiValidatorRequest(exc).hasBody());
+    }
+
+    /**
+     * A deflate body with only the zlib header fails on the first decoded read, inside
+     * {@link com.predic8.membrane.core.util.MessageUtil}'s decoding wrapper.
+     */
+    @Test
+    void getOpenapiValidatorResponseClosesStreamWhenDecodingFails() {
+        final var body = new CloseTrackingBody(new ByteArrayInputStream(new byte[]{0x78, (byte) 0x9c}));
+        final var exc = new Exchange(null);
+        exc.setResponse(responseWith(body));
+        exc.getResponse().getHeader().add(CONTENT_ENCODING, "deflate");
+
+        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc));
+        assertTrue(body.closed);
+    }
+
+    @Test
+    void getOpenapiValidatorResponseClosesStreamWhenReadFails() {
+        final var body = new CloseTrackingBody(new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+        });
+        final var exc = new Exchange(null);
+        exc.setResponse(responseWith(body));
+
+        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc));
+        assertTrue(body.closed);
+    }
+
+    private static Response responseWith(Body body) {
+        final var response = Response.ok().build();
+        response.setBody(body);
+        response.getHeader().setContentLength(2);
+        return response;
+    }
+
+    /**
+     * Hands out a stream that records being closed.
+     */
+    private static final class CloseTrackingBody extends Body {
+        private final InputStream in;
+        private boolean closed;
+
+        CloseTrackingBody(InputStream in) {
+            super(new byte[0]);
+            this.in = in;
+        }
+
+        @Override
+        public InputStream getContentAsStream() {
+            return new FilterInputStream(in) {
+                @Override
+                public void close() throws IOException {
+                    closed = true;
+                    super.close();
+                }
+            };
+        }
     }
 
     private static Response chunkedResponse(String chunkedBody) {
