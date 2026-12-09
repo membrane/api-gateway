@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:example:defs",
+  "$defs": {
+    "Item": {
+      "type": "object",
+      "required": ["quantity"],
+      "properties": {
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

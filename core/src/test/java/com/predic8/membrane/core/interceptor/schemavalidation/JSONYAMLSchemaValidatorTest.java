@@ -26,6 +26,7 @@ import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.concurrent.Callable;
 
 import static com.predic8.membrane.core.http.Request.get;
@@ -235,6 +236,42 @@ class JSONYAMLSchemaValidatorTest {
         final var response = new ObjectMapper().readTree(exc.getResponse().getBodyAsStreamDecoded());
         assertEquals(10, response.get("errors").size());
         assertTrue(response.get("errorsTruncated").asBoolean());
+    }
+
+    @Test
+    void mappedRefWithFragmentValid() throws Exception {
+        final var exc = get("/foo").body("""
+                {
+                    "items": [ { "quantity": 2 } ]
+                }
+                """).buildExchange();
+        assertEquals(CONTINUE, mappedOrderValidator().validateMessage(exc, REQUEST));
+    }
+
+    /**
+     * A $ref to a mapped id with a JSON Pointer fragment must apply only the referenced
+     * subschema. If the fragment were ignored, the whole mapped document, which has no
+     * constraints at its root, would accept the item.
+     */
+    @Test
+    void mappedRefWithFragmentInvalid() throws Exception {
+        final var exc = get("/foo").body("""
+                {
+                    "items": [ { "quantity": 0 } ]
+                }
+                """).buildExchange();
+        assertEquals(ABORT, mappedOrderValidator().validateMessage(exc, REQUEST));
+        final var errors = new ObjectMapper().readTree(exc.getResponse().getBodyAsStreamDecoded()).get("errors");
+        assertEquals(1, errors.size());
+        assertEquals("/properties/items/items/$ref/properties/quantity/minimum", errors.get(0).get("pointer").asText());
+    }
+
+    private static JSONYAMLSchemaValidator mappedOrderValidator() {
+        final var v = new JSONYAMLSchemaValidator(new ClasspathSchemaResolver(),
+                "classpath:/validation/json-schema/mappings/order.schema.json", (a, b) -> {});
+        v.setSchemaMappings(Map.of("urn:example:defs", "classpath:/validation/json-schema/mappings/defs.schema.json"));
+        v.init();
+        return v;
     }
 
     @Test

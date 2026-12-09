@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.9.0.json
+#
+# Tutorial: JSON Schema Mappings
+#
+# Split a JSON Schema into reusable parts and reference them by id.
+# schemaMappings tells the validator where to find each part.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 61-JSON-Schema-Mappings.yaml
+#       Windows:
+#         run-docker.cmd -c 61-JSON-Schema-Mappings.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 61-JSON-Schema-Mappings.yaml
+#       Windows:
+#         membrane.cmd -c 61-JSON-Schema-Mappings.yaml
+#
+# 2.) Have a look at animals.schema.json, animal.schema.json and species.schema.json,
+#     then send animals.json:
+#     curl -i -d @animals.json -H "Content-Type: application/json" localhost:2000
+#
+#     HTTP/1.1 200 OK
+#
+# 3.) Have a look at animals-invalid.json, then send it:
+#     curl -i -d @animals-invalid.json -H "Content-Type: application/json" localhost:2000
+#
+#     HTTP/1.1 400 Bad Request
+
+api:
+  port: 2000
+  flow:
+    - request:
+        - validator:
+            jsonSchema: animals.schema.json
+            validationDetails: true # false hides the errors list from the client
+            schemaMappings:
+              schemas:
+                - id: urn:zoo:animal
+                  location: animal.schema.json
+                - id: urn:zoo:species
+                  location: species.schema.json
+    - return:
+        status: 200
+
+# Troubleshooting:
+#   A location in schemaMappings is resolved against the directory Membrane is
+#   started from, not against this file. Start Membrane from this folder, or it
+#   stops with: Failed to load json schema from urn:zoo:animal
+#
+# NOTE: A mapping is only needed when a $ref uses an id that is not a location
+#       the validator can load, such as a URN or an https:// id you don't want
+#       fetched at runtime. A relative $ref like "animal.schema.json" needs none,
+#       unless the referencing schema has a URN $id (as here): a relative $ref
+#       is resolved against the $id, not against the file.
+#
+# See also:
+#  - https://www.membrane-api.io/docs/current/validator.html for all validator options
+#  - 60-JSON-Schema-Validation.yaml for a single-file schema
