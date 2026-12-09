@@ -19,18 +19,23 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.resolver.SchemaResolver;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.router.TestRouter;
 import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingConsumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -146,6 +151,47 @@ class WebServerInterceptorTest {
 
         assertEquals(200, response.getResponse().getStatusCode());
         assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    /**
+     * With a plain path as base location, as for a local YAML configuration, the locations come back as
+     * plain paths, on Windows with backslashes. {@link TestRouter} has a bean registry, which the base
+     * location lookup needs.
+     */
+    @Test
+    void fileServedFromRelativeDocBase() throws Exception {
+        final var html = Path.of(Objects.requireNonNull(getClass().getResource("/html/")).toURI());
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(html.getParent().toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("html");
+
+        final var response = request("/page.html");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+        assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    @Test
+    void localPathWithinRoot() {
+        final var root = Path.of("conf", "www").toAbsolutePath().toString();
+        assertTrue(WebServerInterceptor.isWithin(root, root + File.separator + "page.html"));
+        assertTrue(WebServerInterceptor.isWithin(root, root));
+        assertFalse(WebServerInterceptor.isWithin(root, root + "2" + File.separator + "page.html"));
+    }
+
+    @Test
+    @EnabledOnOs(WINDOWS)
+    void windowsPathWithinRoot() {
+        assertTrue(WebServerInterceptor.isWithin("C:\\conf\\www", "C:\\conf\\www\\page.html"));
+        assertFalse(WebServerInterceptor.isWithin("C:\\conf\\www", "D:\\conf\\www\\page.html"));
+        assertFalse(WebServerInterceptor.isWithin("C:\\conf\\www", "C:\\conf\\www2\\page.html"));
+    }
+
+    @Test
+    void locationWithSchemeNotWithinLocalRoot() {
+        final var root = Path.of("conf", "www").toAbsolutePath().toString();
+        assertFalse(WebServerInterceptor.isWithin(root, "classpath:/index.html"));
     }
 
     @Test

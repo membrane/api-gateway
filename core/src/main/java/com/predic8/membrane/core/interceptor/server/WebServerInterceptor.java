@@ -34,6 +34,7 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
@@ -75,6 +76,11 @@ public class WebServerInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(WebServerInterceptor.class.getName());
 
     private static final String[] EMPTY = new String[0];
+
+    /**
+     * A URI scheme of at least two characters, so that a Windows drive letter does not count as one.
+     */
+    private static final Pattern URI_SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]+:");
 
     private String docBase = "docBase";
     private boolean docBaseIsNormalized = false;
@@ -223,11 +229,36 @@ public class WebServerInterceptor extends AbstractInterceptor {
         try {
             final var root = combine(getBeanBaseLocation(), docBase, "");
             final var location = combine(getBeanBaseLocation(), docBase, uri);
-            if (location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/"))
-                return location;
-            return null;
+            return isWithin(root, location) ? location : null;
         } catch (RuntimeException e) {
             log.debug("Cannot resolve {} against docBase {}", uri, docBase, e);
+            return null;
+        }
+    }
+
+    /**
+     * {@link ResolverMap#combine} returns a local file either as a URI or as a plain path, which uses
+     * backslashes on Windows. Plain paths are therefore compared as {@link Path}s, everything else as strings.
+     */
+    static boolean isWithin(String root, String location) {
+        final var rootPath = toAbsoluteLocalPath(root);
+        final var locationPath = toAbsoluteLocalPath(location);
+        if (rootPath != null && locationPath != null)
+            return locationPath.startsWith(rootPath);
+        return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
+    }
+
+    /**
+     * The location as a normalized absolute path, or {@code null} if it has a scheme (a Windows drive letter
+     * is not one) or is not an absolute path.
+     */
+    private static @Nullable Path toAbsoluteLocalPath(String location) {
+        if (URI_SCHEME.matcher(location).find())
+            return null;
+        try {
+            final var path = Path.of(location);
+            return path.isAbsolute() ? path.normalize() : null;
+        } catch (InvalidPathException e) {
             return null;
         }
     }
