@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.resolver.SchemaResolver;
+import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.router.TestRouter;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -36,6 +38,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
@@ -194,6 +198,55 @@ class WebServerInterceptorTest {
             final var response = request("/%s%s/secret.txt".formatted(dot, dot));
             assertNotEquals(200, response.getResponse().getStatusCode(), dot);
             assertFalse(response.getResponse().getBodyAsStringDecoded().contains("secret"), dot);
+        }
+    }
+
+    /**
+     * Like {@link #encodedDotSegmentsStayInRelativeDocBase}, but over HTTP with a configuration loaded from a
+     * file, so the request line goes through the same parsing as in production.
+     */
+    @Test
+    void encodedDotSegmentsStayInRelativeDocBaseOverHttp(@TempDir Path dir) throws Exception {
+        Files.createDirectory(dir.resolve("www"));
+        Files.writeString(dir.resolve("www").resolve("page.html"), "<html></html>");
+        Files.writeString(dir.resolve("outside.txt"), "outside-of-docbase");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - webServer:
+                        docBase: www
+                """);
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            router.start();
+
+            assertTrue(get("/page.html").startsWith("HTTP/1.1 200 "));
+
+            var dot = ".";
+            for (var i = 0; i < 6; i++) {
+                dot = i == 0 ? "%2e" : dot.replace("%", "%25");
+                final var response = get("/%s%s/outside.txt".formatted(dot, dot));
+                assertFalse(response.startsWith("HTTP/1.1 200 "), dot + ": " + response);
+                assertFalse(response.contains("outside-of-docbase"), dot + ": " + response);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * Sends the request line as it is, so no client normalizes the path.
+     */
+    private static String get(String path) throws Exception {
+        try (var socket = new Socket("localhost", 2000)) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write("GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".formatted(path).getBytes(ISO_8859_1));
+            socket.getOutputStream().flush();
+            return new String(socket.getInputStream().readAllBytes(), ISO_8859_1);
         }
     }
 
