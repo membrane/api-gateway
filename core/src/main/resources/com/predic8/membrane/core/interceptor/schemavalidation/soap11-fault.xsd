@@ -37,7 +37,7 @@
     <xs:complexType name="FaultString">
         <xs:simpleContent>
             <xs:extension base="xs:string">
-                <xs:attribute ref="xml:lang" use="optional"/>
+                <xs:attribute ref="xml:lang"/>
             </xs:extension>
         </xs:simpleContent>
     </xs:complexType>

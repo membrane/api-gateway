@@ -442,6 +442,22 @@ public class WSDLValidatorTest {
         dumpResonseBody(exc);
     }
 
+    /**
+     * XML 1.0, 2.12: an empty xml:lang is allowed and means no language is specified.
+     */
+    @Test
+    void fault12ReasonTextWithEmptyLanguage() throws Exception {
+        final var exc = getResponseExchange(soap12("""
+                <s12:Fault xmlns:s12="http://www.w3.org/2003/05/soap-envelope">
+                    <s12:Code><s12:Value>s12:Receiver</s12:Value></s12:Code>
+                    <s12:Reason><s12:Text xml:lang="">Something went wrong</s12:Text></s12:Reason>
+                </s12:Fault>
+                """));
+
+        assertEquals(CONTINUE, createValidator(HELLO_SOAP12_WSDL, null, false).validateMessage(exc, RESPONSE));
+        dumpResonseBody(exc);
+    }
+
     @Test
     void fault12ReasonTextWithoutLanguage() throws Exception {
         Exchange exc = getResponseExchange(soap12("""
@@ -499,6 +515,26 @@ public class WSDLValidatorTest {
         dumpResonseBody(exc);
     }
 
+    /**
+     * XML 1.0, 2.12: an empty xml:lang is allowed and means no language is specified.
+     */
+    @Test
+    void fault11FaultStringWithEmptyLanguage() throws Exception {
+        final var exc = getResponseExchange(soap11("""
+                <s11:Fault>
+                    <faultcode>Server</faultcode>
+                    <faultstring xml:lang="">City not found</faultstring>
+                </s11:Fault>
+                """));
+
+        assertEquals(CONTINUE, createValidator(CITIES_WSDL, null, false).validateMessage(exc, RESPONSE));
+        dumpResonseBody(exc);
+    }
+
+    /**
+     * Only faultstring may carry xml:lang; the other fault children stay as strict as the
+     * WS-I corrected schema.
+     */
     @Test
     void fault11FaultCodeWithLanguage() throws Exception {
         final var exc = getResponseExchange(soap11("""
