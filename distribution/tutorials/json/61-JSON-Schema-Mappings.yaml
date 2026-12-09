@@ -54,7 +54,9 @@ api:
 #
 # NOTE: A mapping is only needed when a $ref uses an id that is not a location
 #       the validator can load, such as a URN or an https:// id you don't want
-#       fetched at runtime. A relative $ref like "animal.schema.json" needs none.
+#       fetched at runtime. A relative $ref like "animal.schema.json" needs none,
+#       unless the referencing schema has a URN $id (as here): a relative $ref
+#       is resolved against the $id, not against the file.
 #
 # See also:
 #  - https://www.membrane-api.io/docs/current/validator.html for all validator options
