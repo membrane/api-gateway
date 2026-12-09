@@ -238,7 +238,7 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
     private static Schema compileFaultStructureSchema(String resourceName) {
         try {
             var sf = HardenedSchemaFactory.newInstance(XSD_NS);
-            // soap12-fault.xsd imports the XML namespace for xml:lang; serve it from the bundled
+            // Both fault schemas import the XML namespace for xml:lang; serve it from the bundled
             // xml.xsd instead of letting the (hardened, network-blocked) factory fetch it.
             sf.setResourceResolver((type, namespaceURI, publicId, systemId, baseURI) -> {
                 if (!XMLConstants.XML_NS_URI.equals(namespaceURI)) {

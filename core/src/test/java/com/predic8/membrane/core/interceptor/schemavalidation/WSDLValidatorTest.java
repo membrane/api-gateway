@@ -483,6 +483,36 @@ public class WSDLValidatorTest {
         dumpResonseBody(exc);
     }
 
+    /**
+     * WS-I Basic Profile 1.1, R1016: a receiver must accept xml:lang on faultstring.
+     */
+    @Test
+    void fault11FaultStringWithLanguage() throws Exception {
+        final var exc = getResponseExchange(soap11("""
+                <s11:Fault>
+                    <faultcode>Server</faultcode>
+                    <faultstring xml:lang="de">Stadt nicht gefunden</faultstring>
+                </s11:Fault>
+                """));
+
+        assertEquals(CONTINUE, createValidator(CITIES_WSDL, null, false).validateMessage(exc, RESPONSE));
+        dumpResonseBody(exc);
+    }
+
+    @Test
+    void fault11FaultCodeWithLanguage() throws Exception {
+        final var exc = getResponseExchange(soap11("""
+                <s11:Fault>
+                    <faultcode xml:lang="de">Server</faultcode>
+                    <faultstring>City not found</faultstring>
+                </s11:Fault>
+                """));
+
+        assertEquals(ABORT, createValidator(CITIES_WSDL, null, false).validateMessage(exc, RESPONSE));
+        dumpResonseBody(exc);
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("xml:lang"));
+    }
+
     @Test
     void faultDetailNotDeclaredAsWsdlFault() throws Exception {
         Exchange exc = getResponseExchange(soap11("""
