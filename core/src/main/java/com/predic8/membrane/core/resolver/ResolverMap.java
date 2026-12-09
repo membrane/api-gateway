@@ -173,7 +173,7 @@ public class ResolverMap implements Cloneable, Resolver {
         // parent is absolute path
         if (parent.startsWith("/")) {
             try {
-                return pathFromFileURI(convertPath2FileURI(parent).resolve(encodePathCharactersForUri(relativeChild)));
+                return escapedPathFromFileURI(convertPath2FileURI(parent).resolve(encodePathCharactersForUri(relativeChild)));
             } catch (Exception e) {
                 throw new ConfigurationException("""
                         Error resolving paths to resources. Check proxies.xml, OpenAPI, JSON/XSD Schema and WSDL documents for references.

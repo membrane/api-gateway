@@ -96,6 +96,15 @@ public class URIUtil {
         return decode(processDecodedPart(stripFilePrefix(uri)), UTF_8);
     }
 
+    /**
+     * The path of a file URI with its escapes kept, except {@code %20}, which becomes a space. Readers like
+     * {@code FileSchemaResolver} decode a location with {@link #pathFromFileURI(String)} when they open it,
+     * so decoding here as well would decode it twice.
+     */
+    public static String escapedPathFromFileURI(URI uri) {
+        return processDecodedPart(uri.getRawPath()).replace("%20", " ");
+    }
+
     private static String processDecodedPart(String path) {
         if (path.charAt(0) != '/')
             return path;

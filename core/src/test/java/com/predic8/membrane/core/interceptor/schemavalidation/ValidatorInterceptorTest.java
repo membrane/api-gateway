@@ -284,6 +284,44 @@ public class ValidatorInterceptorTest {
     }
 
     /**
+     * An escaped character in a mapped location is decoded once, when the file is opened.
+     */
+    @Test
+    void schemaMappingLocationKeepsEscapedCharacters(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        Files.writeString(dir.resolve("animal+type.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - id: urn:zoo:animal
+                              location: animal%2Btype.json
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
      * A single {@code schemaMappings} entry referenced from a component in an included file is
      * resolved against the directory of that file, not against the validator's file.
      */

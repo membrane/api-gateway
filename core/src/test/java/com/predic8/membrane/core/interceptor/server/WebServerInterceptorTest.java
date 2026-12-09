@@ -24,10 +24,12 @@ import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingCons
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -170,6 +172,29 @@ class WebServerInterceptorTest {
 
         assertEquals(200, response.getResponse().getStatusCode());
         assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    /**
+     * The file resolver decodes the location once more when it opens it, so an encoded dot segment must
+     * not reach a file next to the document base, however often it is encoded.
+     */
+    @Test
+    void encodedDotSegmentsStayInRelativeDocBase(@TempDir Path dir) throws Exception {
+        Files.createDirectory(dir.resolve("www"));
+        Files.writeString(dir.resolve("www").resolve("page.html"), "<html></html>");
+        Files.writeString(dir.resolve("secret.txt"), "secret");
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(dir.toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("www");
+
+        var dot = ".";
+        for (var i = 0; i < 6; i++) {
+            dot = i == 0 ? "%2e" : dot.replace("%", "%25");
+            final var response = request("/%s%s/secret.txt".formatted(dot, dot));
+            assertNotEquals(200, response.getResponse().getStatusCode(), dot);
+            assertFalse(response.getResponse().getBodyAsStringDecoded().contains("secret"), dot);
+        }
     }
 
     @Test

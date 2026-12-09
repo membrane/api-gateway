@@ -34,7 +34,6 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.net.URISyntaxException;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collections;
@@ -49,6 +48,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
+import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
@@ -237,32 +237,33 @@ public class WebServerInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * {@link ResolverMap#combine} returns a local file either as a URI or as a plain path, which uses
-     * backslashes on Windows. Plain paths are therefore compared as {@link Path}s, everything else as strings.
+     * {@link ResolverMap#combine} returns a local file either as a {@code file:} URI or as a plain path, which
+     * uses backslashes on Windows. The file resolver decodes both before it opens the file, so a local document
+     * base is compared with the decoded, normalized path, and a location that is not local is outside of it.
+     * Other document bases are compared as strings.
      */
     static boolean isWithin(String root, String location) {
         final var rootPath = toAbsoluteLocalPath(root);
+        if (rootPath == null)
+            return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
         final var locationPath = toAbsoluteLocalPath(location);
-        if (rootPath != null && locationPath != null)
-            return locationPath.startsWith(rootPath);
-        return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
+        return locationPath != null && locationPath.startsWith(rootPath);
     }
 
     /**
-     * The location as a normalized absolute path, or {@code null} if it has a scheme (a Windows drive letter
-     * is not one) or is not an absolute path.
+     * The local file that the file resolver opens for the location, as a normalized absolute path, or
+     * {@code null} if the location is not a local file. A Windows drive letter is not a scheme.
      */
     private static @Nullable Path toAbsoluteLocalPath(String location) {
-        if (URI_SCHEME.matcher(location).find())
+        if (URI_SCHEME.matcher(location).find() && !location.startsWith("file:"))
             return null;
         try {
-            final var path = Path.of(location);
+            final var path = Path.of(pathFromFileURI(location));
             return path.isAbsolute() ? path.normalize() : null;
-        } catch (InvalidPathException e) {
+        } catch (IllegalArgumentException e) {
             return null;
         }
     }
-
 
     private @Nullable URI getRequestUri(Exchange exc) {
         try {
