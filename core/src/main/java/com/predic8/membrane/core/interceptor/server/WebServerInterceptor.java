@@ -194,7 +194,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
             return null;
         }
         final var uri = encodedPath.startsWith("/") ? encodedPath.substring(1) : encodedPath;
-        if (!isInDocBase(uri)) {
+        if (resolveInDocBase(uri) == null) {
             rejectPath(exc, path);
             return null;
         }
@@ -214,18 +214,21 @@ public class WebServerInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * Whether {@code uri} resolves to a location inside {@link #docBase}. A request path whose first segment
-     * looks like a scheme is not resolved against the document base by {@link ResolverMap#combine}. The
-     * root is resolved through the same call as the request, so both come out in the same form.
+     * Resolves {@code uri} against {@link #docBase}, or returns {@code null} if the result lies outside it.
+     * A path whose first segment looks like a scheme is not resolved against the document base by
+     * {@link ResolverMap#combine}. The root is resolved through the same call as the path, so both come
+     * out in the same form.
      */
-    private boolean isInDocBase(String uri) {
+    private @Nullable String resolveInDocBase(String uri) {
         try {
             final var root = combine(getBeanBaseLocation(), docBase, "");
             final var location = combine(getBeanBaseLocation(), docBase, uri);
-            return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
+            if (location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/"))
+                return location;
+            return null;
         } catch (RuntimeException e) {
             log.debug("Cannot resolve {} against docBase {}", uri, docBase, e);
-            return false;
+            return null;
         }
     }
 
@@ -245,8 +248,15 @@ public class WebServerInterceptor extends AbstractInterceptor {
 
     private boolean tryToReceiveResource(Exchange exc, String uri) {
         for (String i : index) {
+            // Appending the index can turn a path that is inside the document base into one that is not,
+            // e.g. "classpath:" + "/" + "index.html"
+            final var location = resolveInDocBase(uri + i);
+            if (location == null) {
+                log.debug("Index candidate {} is outside docBase {}", uri + i, docBase);
+                continue;
+            }
             try {
-                Response response = createResponseInternal(router.getResolverMap(), ResolverMap.combine(getBeanBaseLocation(), docBase, uri + i));
+                Response response = createResponseInternal(router.getResolverMap(), location);
                 if (!response.isOk())
                     continue;
                 exc.setResponse(response);

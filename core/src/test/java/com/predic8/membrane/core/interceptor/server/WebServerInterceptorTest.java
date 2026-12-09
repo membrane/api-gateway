@@ -100,6 +100,22 @@ class WebServerInterceptorTest {
         assertInvalidPathProblemWithoutPath(response, "kubernetes");
     }
 
+    /**
+     * {@code /classpath:} itself stays inside the document base, but the directory fallback appends
+     * {@code /} and the index file, which turns it into the absolute location {@code classpath:/index.html}.
+     */
+    @Test
+    void indexCandidateOutsideDocBaseNotResolved() {
+        final var resolved = new CopyOnWriteArrayList<String>();
+        r.getResolverMap().addSchemaResolver(new RecordingResolver("classpath", resolved));
+        ws.setIndex("index.html");
+
+        final var response = request("/classpath:");
+
+        assertTrue(resolved.isEmpty(), "resolved outside the document base: " + resolved);
+        assertEquals(404, response.getResponse().getStatusCode());
+    }
+
     @Test
     void dotSegmentPathRejected() {
         final var response = request("/../secret.txt");
