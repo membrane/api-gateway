@@ -48,11 +48,10 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 
 
 
-## [Message Transformation](message-transformation#message-transformation)
+## [Message Transformation](../tutorials/transformation)
 
 * Create dynamic API responses using [templates](../tutorials/getting-started/110-Template.yaml)
 * Generic JSON to XML and XML to JSON
-* Replacing with Regex
 * Transformation with [JavaScript](../tutorials/transformation/50-JavaScript-JSON-to-JSON-Transformation.yaml)
 
 ## [Legacy Integration for XML and Web Services](web-services-soap#web-services-soap)
