@@ -135,9 +135,16 @@ public class ResolverMap implements Cloneable, Resolver {
         return SCHEME.matcher(location).find();
     }
 
+    /**
+     * A {@code kubernetes:} location has no slash after its scheme, so {@link #hasScheme} does not see it.
+     */
+    private static boolean isKubernetesLocation(String location) {
+        return location.startsWith("kubernetes:");
+    }
+
     private static String combineInternal2(URIFactory uriFactory, String[] locations, String relativeChild, String parent) {
 
-        if (hasScheme(relativeChild) || parent == null || parent.isEmpty())
+        if (hasScheme(relativeChild) || isKubernetesLocation(relativeChild) || parent == null || parent.isEmpty())
             return relativeChild;
 
         // parent is file
@@ -166,7 +173,7 @@ public class ResolverMap implements Cloneable, Resolver {
         // parent is absolute path
         if (parent.startsWith("/")) {
             try {
-                return pathFromFileURI(convertPath2FileURI(parent).resolve(relativeChild));
+                return pathFromFileURI(convertPath2FileURI(parent).resolve(encodePathCharactersForUri(relativeChild)));
             } catch (Exception e) {
                 throw new ConfigurationException("""
                         Error resolving paths to resources. Check proxies.xml, OpenAPI, JSON/XSD Schema and WSDL documents for references.

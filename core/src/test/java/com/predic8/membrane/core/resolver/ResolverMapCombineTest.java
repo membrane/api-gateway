@@ -61,6 +61,17 @@ public class ResolverMapCombineTest {
         assertEquals(current + wl("\\a b\\e","/a b/e"), combine("a b/c d","e"));
     }
 
+    @Test
+    void absolutePlusFileWithSpace() {
+        assertEquals("/foo/b c/d.json", combine("/foo/", "b c/d.json"));
+    }
+
+    @Test
+    void kubernetesLocationIsKept() {
+        assertEquals("kubernetes:secret:ns/name/key", combine("/foo/", "kubernetes:secret:ns/name/key"));
+        assertEquals("kubernetes:secret:ns/name/key", combine("file:/a/b", "kubernetes:secret:ns/name/key"));
+    }
+
     // File paths
 
     @Test
