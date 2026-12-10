@@ -476,6 +476,7 @@ $(function() {
                 },
                 "error": function(xhr, textStatus) {
                 	if (textStatus !== 'abort') { // a newer request replaced this one and schedules the next update itself
+                		oSettings.oInstance.oApi._fnProcessingDisplay(oSettings, false); // nothing is loading until the retry
                 		window.setTimeout(updateCallsTablePeriodically, 5000);
                 	}
                 }
@@ -500,7 +501,7 @@ $(function() {
 	});
 
 	$('#reload-data-checkbox').on('change', function() {
-		if ($('#reload-data-checkbox').attr('checked')) {
+		if ($('#reload-data-checkbox').prop('checked')) {
 			updateCallsTablePeriodically();
 		}
 	});
@@ -545,7 +546,7 @@ $(function() {
 	}
 
 	function updateCallsTablePeriodically() {
-		if ($('#reload-data-checkbox').attr('checked')) {
+		if ($('#reload-data-checkbox').prop('checked')) {
 			updateCallsTable();
 		}
 	}
