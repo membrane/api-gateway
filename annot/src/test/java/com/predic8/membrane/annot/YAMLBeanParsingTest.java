@@ -68,6 +68,54 @@ public class YAMLBeanParsingTest {
     }
 
     @Test
+    void spelIsEvaluatedInBeanPropertiesAndConstructorArgs() {
+        final var r = parse("""
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: "#{env.MEMBRANE_SPEL_TEST ?: '8080'}" }
+                    - { ref: "#/components/dep" }
+                  properties:
+                    - { name: "name", value: "prefix-#{env.MEMBRANE_SPEL_TEST ?: 'X'}-suffix" }
+                    - { name: "l", value: "#{env.MEMBRANE_SPEL_TEST ?: '7'}" }
+            """);
+
+        final var myBean = r.resolve("#/components/myBean");
+        assertEquals(8080, ((Number) call(myBean, "getPort")).intValue());
+        assertEquals("prefix-X-suffix", call(myBean, "getName"));
+        assertEquals(7L, ((Number) call(myBean, "getL")).longValue());
+    }
+
+    @Test
+    void unquotedScalarsAreAcceptedInBeanPropertiesAndConstructorArgs() {
+        final var r = parse("""
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: 8080 }
+                    - { ref: "#/components/dep" }
+                  properties:
+                    - { name: "l", value: 7 }
+                    - { name: "d", value: 1.5 }
+            """);
+
+        final var myBean = r.resolve("#/components/myBean");
+        assertEquals(8080, ((Number) call(myBean, "getPort")).intValue());
+        assertEquals(7L, ((Number) call(myBean, "getL")).longValue());
+        assertEquals(1.5d, ((Number) call(myBean, "getD")).doubleValue());
+    }
+
+    @Test
     void singletonResolveReference() {
         BeanRegistry r = parse("""
             components:

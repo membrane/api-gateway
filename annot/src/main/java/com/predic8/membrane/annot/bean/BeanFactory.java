@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.*;
 import com.predic8.membrane.annot.beanregistry.*;
 import com.predic8.membrane.annot.util.*;
 import com.predic8.membrane.annot.yaml.*;
+import com.predic8.membrane.annot.yaml.parsing.support.*;
 import org.jetbrains.annotations.*;
 
 import java.lang.reflect.*;
@@ -32,6 +33,7 @@ import static com.predic8.membrane.annot.util.ReflectionUtil.*;
 public final class BeanFactory {
 
     private final BeanRegistry registry;
+    private final SpelEvaluator spelEvaluator = new SpelEvaluator();
 
     public BeanFactory(BeanRegistry registry) {
         this.registry = registry;
@@ -136,7 +138,7 @@ public final class BeanFactory {
 
     private String getTextOrNull(JsonNode n, String key) {
         JsonNode v = n.get(key);
-        return v != null && v.isTextual() ? v.asText() : null;
+        return v != null && v.isValueNode() && !v.isNull() ? v.asText() : null;
     }
 
     private Object instantiate(Class<?> type, List<ConstructorArg> args) throws Exception {
@@ -248,6 +250,6 @@ public final class BeanFactory {
             }
             return o;
         }
-        return ReflectionUtil.convert(value, targetType);
+        return ReflectionUtil.convert(value == null ? null : (String) spelEvaluator.resolve(value, String.class), targetType);
     }
 }
