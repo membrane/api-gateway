@@ -445,7 +445,8 @@ $(function() {
         	      membrane.lastMod = 0; // if the queryKey changed, we need to reload the page immediately
         	  }
         	  membrane.lastQuery = queryKey;
-        	  if (membrane.lastMod !== 0) {
+        	  var waitsForModification = membrane.lastMod !== 0;
+        	  if (waitsForModification) {
         	      // this request waits for the next change on the server; nothing is being loaded yet
         	      this.oApi._fnProcessingDisplay(oSettings, false);
         	  }
@@ -481,6 +482,7 @@ $(function() {
                 	}
                 }
               } );
+			  runningDataLoadCall.waitsForModification = waitsForModification;
             }		              
 	});
 			
@@ -503,6 +505,9 @@ $(function() {
 	$('#reload-data-checkbox').on('change', function() {
 		if ($('#reload-data-checkbox').prop('checked')) {
 			updateCallsTablePeriodically();
+		} else if (runningDataLoadCall != null && runningDataLoadCall.waitsForModification) {
+			// a request waiting for the next change would redraw the table; a load that is running finishes
+			runningDataLoadCall.abort();
 		}
 	});
 
