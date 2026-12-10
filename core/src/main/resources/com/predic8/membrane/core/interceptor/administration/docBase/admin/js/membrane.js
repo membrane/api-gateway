@@ -436,7 +436,9 @@ $(function() {
         	  addFilterProps('server');
         	  addFilterProps('reqcontenttype');
         	  addFilterProps('respcontenttype');
-			  addFilterProps('search');
+			  if ($("#message-filter-search").val() !== '') {
+			      addFilterProps('search');
+			  }
 
         	  var queryKey = JSON.stringify(queryData)
         	  if (membrane.lastQuery && queryKey !== membrane.lastQuery) {
@@ -460,6 +462,11 @@ $(function() {
                 	membrane.lastMod = data.lastModified;
                 	fnCallback(data);
                 	window.setTimeout(updateCallsTablePeriodically, 1000);
+                },
+                "error": function(xhr, textStatus) {
+                	if (textStatus !== 'abort') { // a newer request replaced this one and schedules the next update itself
+                		window.setTimeout(updateCallsTablePeriodically, 5000);
+                	}
                 }
               } );
             }		              

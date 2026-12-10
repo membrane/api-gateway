@@ -17,7 +17,11 @@ package com.predic8.membrane.core.exchangestore;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.Interceptor.*;
+import com.predic8.membrane.core.interceptor.rest.*;
 import org.junit.jupiter.api.*;
+
+import java.util.*;
+import java.util.regex.*;
 
 import static com.predic8.membrane.core.http.Response.ok;
 import static org.junit.jupiter.api.Assertions.*;
@@ -52,6 +56,36 @@ public class LimitedMemoryExchangeStoreTest {
 		assertStore(0, "1");
 		assertStore(1, "2");
 
+	}
+
+	/**
+	 * The store listed a new call before its request was attached. A search of the admin console running at that
+	 * moment failed, and the console stopped refreshing.
+	 */
+	@Test
+	void callIsListedOnlyWithItsRequest() throws Exception {
+		final var freshStore = new LimitedMemoryExchangeStore();
+		final var failures = new ArrayList<Exception>();
+		final var request = new Request() {
+			@Override
+			public <T extends Message> T createSnapshot(Runnable bodyUpdatedCallback, BodyCollectingMessageObserver.Strategy strategy, long limit) {
+				try {
+					freshStore.getFilteredSortedPaged(new QueryParameter(Map.of("search", ""), Pattern.compile("").matcher("")), false);
+				} catch (Exception e) {
+					failures.add(e);
+				}
+				return super.createSnapshot(bodyUpdatedCallback, strategy, limit);
+			}
+		};
+		request.setMethod("GET");
+		request.setUri("/test");
+		final var exc = new Exchange(null);
+		exc.setRequest(request);
+
+		freshStore.snap(exc, Flow.REQUEST);
+
+		assertEquals(List.of(), failures);
+		assertEquals("/test", freshStore.getAllExchangesAsList().getFirst().getRequest().getUri());
 	}
 
 	private void assertStore(int pos, String value) {
