@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.cli;
 
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import com.predic8.membrane.core.config.spring.TrackingFileSystemXmlApplicationContext;
 import com.predic8.membrane.core.exceptions.SpringConfigurationErrorHandler;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
@@ -59,6 +60,7 @@ import static com.predic8.membrane.core.util.text.TerminalColors.*;
 import static java.lang.Integer.MAX_VALUE;
 import static java.lang.Integer.MIN_VALUE;
 import static org.apache.commons.lang3.exception.ExceptionUtils.getMessage;
+import static org.apache.commons.lang3.exception.ExceptionUtils.getRootCause;
 import static org.apache.commons.lang3.exception.ExceptionUtils.getRootCauseMessage;
 
 public class RouterCLI {
@@ -209,8 +211,9 @@ public class RouterCLI {
     }
 
     /**
-     * The message followed by the highlighted YAML. The YAML is rendered on a best-effort basis: a
-     * failure there must never mask the actual error message (see #3041).
+     * The message, the root cause if it adds something, and the highlighted YAML. The YAML is
+     * rendered on a best-effort basis: a failure there must never mask the actual error message
+     * (see #3041).
      */
     static String describeConfigurationParsingError(ConfigurationParsingException e) {
         var report = "";
@@ -219,7 +222,20 @@ public class RouterCLI {
         } catch (Exception ex) {
             log.debug("Could not render YAML error report.", ex);
         }
-        return "%s%s%s\n%s".formatted(RED(), e.getMessage(), RESET(), report);
+        return "%s%s%s\n%s%s".formatted(RED(), e.getMessage(), RESET(), describeRootCause(e), report);
+    }
+
+    /**
+     * Some messages leave the reason to the cause, e.g. "Could not read included file" for a file
+     * that is not UTF-8. A syntax error's cause only repeats the parser's message in its own form.
+     */
+    private static String describeRootCause(ConfigurationParsingException e) {
+        if (e instanceof YamlSyntaxException)
+            return "";
+        final var root = getRootCause(e);
+        if (root == null || root == e || root.getMessage() == null || String.valueOf(e.getMessage()).contains(root.getMessage()))
+            return "";
+        return "Root cause: %s\n".formatted(getMessage(root));
     }
 
     private static @NotNull Router getRouter(MembraneCommandLine commandLine) {

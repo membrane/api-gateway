@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.cli;
 
+import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.test.TestAppender;
@@ -32,6 +33,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RouterCLITest {
@@ -62,6 +64,27 @@ class RouterCLITest {
         final var description = RouterCLI.describeConfigurationParsingError(e);
         assertTrue(description.contains("> 3 | -"), description);
         assertFalse(description.contains("in 'reader'"), description);
+    }
+
+    /**
+     * "Could not read included file" alone does not say why: the reason is only in the cause.
+     */
+    @Test
+    void configurationErrorShowsReasonFromCause(@TempDir Path dir) throws Exception {
+        Files.write(dir.resolve("latin1.apis.yaml"), "api:\n  description: café\n".getBytes(ISO_8859_1));
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                include:
+                  - latin1.apis.yaml
+                """);
+        final var e = assertThrows(ConfigurationParsingException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
+        final var description = RouterCLI.describeConfigurationParsingError(e);
+        assertTrue(description.contains("Root cause: MalformedInputException"), description);
+    }
+
+    @Test
+    void configurationErrorOmitsCauseThatRepeatsTheMessage() {
+        final var e = new ConfigurationParsingException("Invalid value: boom", new IllegalArgumentException("boom"), null);
+        assertFalse(RouterCLI.describeConfigurationParsingError(e).contains("Root cause"));
     }
 
     /**
