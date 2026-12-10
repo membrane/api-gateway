@@ -175,6 +175,10 @@ public class RouterCLI {
     private static void dryRun(MembraneCommandLine commandLine) {
         try {
             verifyConfiguration(getRulesFile(commandLine));
+        } catch (ConfigurationParsingException e) {
+            // Like on startup: the root cause would repeat the parser's own message
+            System.err.println(describeConfigurationParsingError(e));
+            System.exit(1);
         } catch (Throwable e) {
             System.err.println(getExceptionMessageWithCauses(e));
             System.exit(1);
@@ -204,6 +208,20 @@ public class RouterCLI {
         return result.toString();
     }
 
+    /**
+     * The message followed by the highlighted YAML. The YAML is rendered on a best-effort basis: a
+     * failure there must never mask the actual error message (see #3041).
+     */
+    static String describeConfigurationParsingError(ConfigurationParsingException e) {
+        var report = "";
+        try {
+            report = e.getFormattedReport();
+        } catch (Exception ex) {
+            log.debug("Could not render YAML error report.", ex);
+        }
+        return "%s%s%s\n%s".formatted(RED(), e.getMessage(), RESET(), report);
+    }
+
     private static @NotNull Router getRouter(MembraneCommandLine commandLine) {
         try {
             return switch (commandLine.getCommand().getName()) {
@@ -219,16 +237,8 @@ public class RouterCLI {
                 log.error("Fatal error: {}", errorMsg);
             }
         } catch (ConfigurationParsingException e) {
-            // Render the highlighted YAML on a best-effort basis: a failure here must never
-            // mask the actual error message (see #3041).
-            String report = "";
-            try {
-                report = e.getFormattedReport();
-            } catch (Exception ex) {
-                log.debug("Could not render YAML error report.", ex);
-            }
             // Keep with one param to log otherwise first color code will be ignored!
-            log.error("{}", "%s%s%s\n%s".formatted(RED(), e.getMessage(), RESET(), report));
+            log.error("{}", describeConfigurationParsingError(e));
         } catch (ExitException ignored) {
             // do nothing
         } catch (InvalidOptionValueException e) {

@@ -14,17 +14,21 @@
 
 package com.predic8.membrane.core.cli;
 
+import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.test.TestAppender;
 import org.apache.commons.cli.ParseException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
@@ -45,6 +49,19 @@ class RouterCLITest {
     void verifyYamlConfiguration() {
         assertDoesNotThrow(() ->
                 RouterCLI.verifyConfiguration("src/test/resources/configuration/dry-run.apis.yaml"));
+    }
+
+    @Test
+    void yamlSyntaxErrorIsDescribedOnceWithTheOffendingLines(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                -
+                """);
+        final var e = assertThrows(YamlSyntaxException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
+        final var description = RouterCLI.describeConfigurationParsingError(e);
+        assertTrue(description.contains("> 3 | -"), description);
+        assertFalse(description.contains("in 'reader'"), description);
     }
 
     /**
