@@ -410,7 +410,7 @@ $(function() {
 		                { "mDataProp": "respContentLength" },
 		                { "mDataProp": "duration" }
 		              ],
-          "fnServerData": function ( sSource, aoData, fnCallback ) {
+          "fnServerData": function ( sSource, aoData, fnCallback, oSettings ) {
         	  var queryData = [{name:'offset', value:getParam('iDisplayStart')}, 
                           {name:'max', value:getParam('iDisplayLength')},
                           {name:'sort', value:getParam('mDataProp_'+getParam('iSortCol_0'))},
@@ -445,6 +445,10 @@ $(function() {
         	      membrane.lastMod = 0; // if the queryKey changed, we need to reload the page immediately
         	  }
         	  membrane.lastQuery = queryKey;
+        	  if (membrane.lastMod !== 0) {
+        	      // this request waits for the next change on the server; nothing is being loaded yet
+        	      this.oApi._fnProcessingDisplay(oSettings, false);
+        	  }
         	  queryData.push({name:'waitForModification', value:membrane.lastMod});
 
         	  if (runningDataLoadCall != null) {
@@ -484,6 +488,7 @@ $(function() {
     $('.mb-button').button();
 
 	$('#reload-data-button').on('click', function() {
+		membrane.lastMod = 0; // load now instead of waiting for the next change
 		updateCallsTable();
 	});
 
