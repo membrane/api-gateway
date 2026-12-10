@@ -670,7 +670,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 
 				router.getExchangeStore().collect(propertyValues);
 				h3().text("Filter").end();
-				form();
+				form().onsubmit("membrane.onFilterUpdate(); return false;");
 				div();
 				span().text("Method").end()
 				.select().id("message-filter-method")
@@ -731,7 +731,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 				}
 				end(2);
 				span().text("Text Search").end()
-				.input().type("text").id("message-filter-search").name("message-filter-search").onkeydown("membrane.onFilterUpdate();").onchange("membrane.onFilterUpdate();").end(2);
+				.input().type("search").id("message-filter-search").name("message-filter-search").attr("oninput", "membrane.onFilterUpdate();").end(2);
 				end();
 				br();
 				createButton("Reset Filter", null);
