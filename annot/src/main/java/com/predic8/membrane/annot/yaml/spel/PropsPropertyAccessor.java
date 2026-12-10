@@ -20,47 +20,90 @@ import org.springframework.expression.PropertyAccessor;
 import org.springframework.expression.TypedValue;
 
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Exposes properties loaded via {@code configuration.propertyPlaceholder} as {@code props} in SpEL.
+ * Exposes properties loaded via {@code configuration.propertyPlaceholder} as the map {@code props} in SpEL.
  * <p>
- * SpEL reads {@code props.db.url} as a chain of property accesses, so each step returns a
- * {@link PropertyPath} for the key collected so far. A path whose key neither exists nor
- * prefixes an existing key reads as {@code null}, and so does every step after it, so
- * {@code #{props.db.url ?: 'default'}} works even if no key starts with {@code db.}.
- * Keys that are not valid identifiers can be read with brackets: {@code #{props['db-url']}}.
+ * SpEL would read {@code props.db.url} as a chain of property accesses, where no step knows whether it is the
+ * last one. So {@link #toBracketAccess(String)} first rewrites it to {@code props['db.url']}, which looks up the
+ * whole key at once and yields the value or {@code null}. Operators like {@code ==} and {@code ?:} then see plain
+ * values. Keys that are not valid identifiers can be read with brackets directly: {@code #{props['db-url']}}.
  */
 public final class PropsPropertyAccessor implements PropertyAccessor {
 
-    private final PropertyPath root;
+    private static final Pattern PROPS_PATH = Pattern.compile("props((?:\\.[A-Za-z_$][\\w$]*)+)");
+
+    private final Map<String, String> properties;
 
     public PropsPropertyAccessor(Map<String, String> properties) {
-        this.root = new PropertyPath(Map.copyOf(properties), "");
+        this.properties = Map.copyOf(properties);
     }
 
     /**
-     * {@code null}: SpEL only offers a {@code null} target to accessors without specific target classes,
-     * and reading through {@code null} is what keeps a missing path {@code null} until {@code ?:}.
+     * Rewrites {@code props.a.b} inside {@code #{...}} to {@code props['a.b']}. Text outside of expressions,
+     * string literals and paths like {@code env.props.a} are left as they are.
      */
+    public static String toBracketAccess(String template) {
+        if (!template.contains("props."))
+            return template;
+
+        final var out = new StringBuilder(template.length());
+        final var matcher = PROPS_PATH.matcher(template);
+        var depth = 0; // > 0 inside #{...}, counts nested braces
+        var quote = (char) 0;
+        for (var i = 0; i < template.length(); i++) {
+            final var c = template.charAt(i);
+            if (depth == 0) {
+                if (template.startsWith("#{", i)) {
+                    out.append("#{");
+                    depth = 1;
+                    i++;
+                    continue;
+                }
+            } else if (quote != 0) {
+                if (c == quote)
+                    quote = 0; // a doubled quote escapes itself by closing and reopening
+            } else if (c == '\'' || c == '"') {
+                quote = c;
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}') {
+                depth--;
+            } else if (startsPropsPath(template, i, matcher)) {
+                out.append("props['").append(matcher.group(1).substring(1)).append("']");
+                i = matcher.end() - 1;
+                continue;
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static boolean startsPropsPath(String template, int i, Matcher matcher) {
+        if (i > 0) {
+            final var before = template.charAt(i - 1);
+            if (Character.isJavaIdentifierPart(before) || before == '.' || before == '#')
+                return false;
+        }
+        return matcher.region(i, template.length()).lookingAt();
+    }
+
     @Override
     public Class<?>[] getSpecificTargetClasses() {
-        return null;
+        return new Class<?>[]{SpELContext.class};
     }
 
     @Override
     public boolean canRead(@NotNull EvaluationContext context, Object target, @NotNull String name) {
-        if (target instanceof SpELContext) return "props".equals(name);
-        return target == null || target instanceof PropertyPath;
+        return target instanceof SpELContext && "props".equals(name);
     }
 
     @Override
     public @NotNull TypedValue read(@NotNull EvaluationContext context, Object target, @NotNull String name) throws AccessException {
-        if (target == null)
-            return TypedValue.NULL;
         if (target instanceof SpELContext)
-            return new TypedValue(root);
-        if (target instanceof PropertyPath path)
-            return new TypedValue(path.child(name));
+            return new TypedValue(properties);
         throw new AccessException("Unsupported target: " + target);
     }
 
@@ -72,31 +115,5 @@ public final class PropsPropertyAccessor implements PropertyAccessor {
     @Override
     public void write(@NotNull EvaluationContext context, Object target, @NotNull String name, Object newValue) throws AccessException {
         throw new AccessException("Writing is not supported.");
-    }
-
-    /**
-     * The property key collected so far while SpEL walks {@code props.a.b.c}.
-     */
-    public record PropertyPath(Map<String, String> properties, String key) {
-
-        PropertyPath child(String name) {
-            final var childKey = key.isEmpty() ? name : key + "." + name;
-            if (properties.containsKey(childKey) || hasKeyWithPrefix(childKey + "."))
-                return new PropertyPath(properties, childKey);
-            return null;
-        }
-
-        private boolean hasKeyWithPrefix(String prefix) {
-            return properties.keySet().stream().anyMatch(k -> k.startsWith(prefix));
-        }
-
-        public String value() {
-            return properties.get(key);
-        }
-
-        @Override
-        public @NotNull String toString() {
-            return String.valueOf(value());
-        }
     }
 }

@@ -23,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadSnapshotIntoRouter;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -113,6 +114,42 @@ class YamlRouterBootstrapTest {
     }
 
     @Test
+    void propertyPlaceholderValueCanBeCompared() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "mode=prod\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.mode == 'prod' ? 'production' : 'development'}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("production", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderDefaultForKeyThatIsOnlyAPrefix() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "db.url.extra=x\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.db.url ?: 'fallback'}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("fallback", proxy.getName());
+    }
+
+    @Test
     void propertyPlaceholderBracketAccessForNonIdentifierKeys() throws Exception {
         Files.writeString(tempDir.resolve("app.properties"), "api-name=orders\n");
 
@@ -152,6 +189,51 @@ class YamlRouterBootstrapTest {
                 """);
 
         assertEquals("none", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderSnapshotKeepsLoadedValues() throws Exception {
+        final var properties = tempDir.resolve("app.properties");
+        Files.writeString(properties, "api.name=orders\n");
+        final var config = tempDir.resolve("apis.yaml");
+        Files.writeString(config, """
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.api.name}"
+                  target:
+                    url: https://example.com
+                """);
+        final var source = loadIntoRouter(new DefaultRouter(), config.toString());
+
+        Files.writeString(properties, "api.renamed=changed\n");
+        final var router = new DefaultRouter();
+        loadSnapshotIntoRouter(router, source);
+
+        assertEquals("orders", router.getRuleManager().getRules().getFirst().getName());
+    }
+
+    @Test
+    void propertyPlaceholderFilesAreTracked() throws Exception {
+        final var properties = tempDir.resolve("app.properties");
+        Files.writeString(properties, "api.name=orders\n");
+        final var config = tempDir.resolve("apis.yaml");
+        Files.writeString(config, """
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.api.name}"
+                  target:
+                    url: https://example.com
+                """);
+
+        final var source = loadIntoRouter(new DefaultRouter(), config.toString());
+
+        assertTrue(source.trackedFiles().contains(properties.toAbsolutePath().normalize()), () -> "Tracked: " + source.trackedFiles());
     }
 
     private AbstractServiceProxy loadSingleProxy(String yaml) throws Exception {

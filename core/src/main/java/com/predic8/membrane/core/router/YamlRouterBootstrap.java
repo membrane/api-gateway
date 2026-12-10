@@ -58,7 +58,7 @@ public final class YamlRouterBootstrap {
                 getRootSourceFile(location)
         );
 
-        return loadDefinitionsIntoRouter(router, location, registry, definitions);
+        return loadDefinitionsIntoRouter(router, location, registry, definitions, null);
     }
 
     public static YamlConfigurationSource loadSnapshotIntoRouter(DefaultRouter router, YamlConfigurationSource source) {
@@ -72,22 +72,28 @@ public final class YamlRouterBootstrap {
             registry.handle(new BeanDefinitionChanged(ADDED, definition), false);
         }
 
-        return loadDefinitionsIntoRouter(router, source.location(), registry, source.definitionSnapshot());
+        // Reuse the properties of the snapshot: the files may have changed since, e.g. when restoring after a failed reload
+        return loadDefinitionsIntoRouter(router, source.location(), registry, source.definitionSnapshot(), source.placeholderProperties());
     }
 
-    private static YamlConfigurationSource loadDefinitionsIntoRouter(DefaultRouter router, String location, BeanRegistryImplementation registry, List<BeanDefinition> definitions) {
+    /**
+     * @param snapshotProperties placeholder properties to use instead of loading the files, or {@code null} to load them
+     */
+    private static YamlConfigurationSource loadDefinitionsIntoRouter(DefaultRouter router, String location, BeanRegistryImplementation registry, List<BeanDefinition> definitions, Map<String, String> snapshotProperties) {
         BeanDefinitions beanDefinitions = new BeanDefinitions(definitions);
         beanDefinitions.ensureSingleGlobalDefinition();
         ensureSingleComponent(definitions, "transport");
-        beanDefinitions.getConfigDefinition().ifPresent(configBd -> {
-            final var configuration = (Configuration) registry.resolve(configBd.getName());
-            registry.setPlaceholderProperties(loadPlaceholderProperties(router, location, configuration.getPropertyPlaceholder()));
-            router.applyConfiguration(configuration);
+        final var configuration = beanDefinitions.getConfigDefinition().map(configBd -> (Configuration) registry.resolve(configBd.getName()));
+        final var propertyFiles = configuration.map(Configuration::getPropertyPlaceholder).orElse(List.of());
+        final var properties = snapshotProperties != null ? snapshotProperties : loadPlaceholderProperties(router, location, propertyFiles);
+        configuration.ifPresent(c -> {
+            registry.setPlaceholderProperties(properties);
+            router.applyConfiguration(c);
         });
 
         registry.finishStaticConfiguration();
         router.getConfiguration().setBaseLocation(location);
-        return new YamlConfigurationSource(location, collectTrackedFiles(location, definitions), definitions);
+        return new YamlConfigurationSource(location, collectTrackedFiles(location, definitions, propertyFiles), definitions, properties);
     }
 
     /**
@@ -125,7 +131,7 @@ public final class YamlRouterBootstrap {
         }
     }
 
-    static List<Path> collectTrackedFiles(String location, List<BeanDefinition> definitions) {
+    static List<Path> collectTrackedFiles(String location, List<BeanDefinition> definitions, List<String> propertyFiles) {
         LinkedHashSet<Path> trackedFiles = new LinkedHashSet<>();
 
         Path rootSourceFile = getRootSourceFile(location);
@@ -138,6 +144,13 @@ public final class YamlRouterBootstrap {
                 continue;
             }
             trackedFiles.add(definition.getSourceMetadata().sourceFile().toAbsolutePath().normalize());
+        }
+
+        for (String propertyFile : propertyFiles) {
+            Path path = getRootSourceFile(ResolverMap.combine(location, propertyFile));
+            if (path != null) {
+                trackedFiles.add(path.toAbsolutePath().normalize());
+            }
         }
 
         return List.copyOf(trackedFiles);

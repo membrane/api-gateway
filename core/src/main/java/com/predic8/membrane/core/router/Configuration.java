@@ -182,7 +182,7 @@ public class Configuration {
      * <code>#{props.name}</code>, e.g. <code>#{props.db.url}</code>. Keys that are not valid
      * identifiers can be read with brackets: <code>#{props['db-url']}</code>. Relative paths are resolved
      * against the location of the configuration file. Values inside <code>configuration</code> itself
-     * cannot use these properties.
+     * cannot use these properties. With <code>hotDeploy</code>, changing one of these files reloads the configuration.
      * @example [conf/app.properties, conf/secrets.properties]
      */
     @MCChildElement(allowForeign = true, order = -2)

@@ -18,13 +18,19 @@ import com.predic8.membrane.annot.beanregistry.BeanDefinition;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
-/** Root YAML location, included local YAML files, and the parsed definition snapshot for recovery. */
-public record YamlConfigurationSource(String location, List<Path> trackedFiles, List<BeanDefinition> definitionSnapshot) {
+/**
+ * Root YAML location, included local YAML and properties files, and the parsed definition snapshot with the
+ * placeholder properties it was loaded with, for recovery.
+ */
+public record YamlConfigurationSource(String location, List<Path> trackedFiles, List<BeanDefinition> definitionSnapshot,
+                                      Map<String, String> placeholderProperties) {
 
     public YamlConfigurationSource {
         trackedFiles = trackedFiles == null ? List.of() : List.copyOf(trackedFiles);
         definitionSnapshot = copyDefinitions(definitionSnapshot);
+        placeholderProperties = placeholderProperties == null ? Map.of() : Map.copyOf(placeholderProperties);
     }
 
     private static List<BeanDefinition> copyDefinitions(List<BeanDefinition> definitions) {

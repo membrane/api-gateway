@@ -16,11 +16,11 @@ package com.predic8.membrane.annot.yaml.parsing.support;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
-import com.predic8.membrane.annot.yaml.spel.PropsPropertyAccessor.PropertyPath;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
 
 import java.util.Map;
 
+import static com.predic8.membrane.annot.yaml.spel.PropsPropertyAccessor.toBracketAccess;
 import static com.predic8.membrane.annot.yaml.spel.SpELContextFactory.newContext;
 import static com.predic8.membrane.annot.yaml.spel.SpELEngine.eval;
 
@@ -47,14 +47,12 @@ public final class SpelEvaluator {
     }
 
     public Object resolve(String expression, Class<?> targetType) {
-        Object value;
+        final Object value;
         try {
-            value = eval(expression, spelCtx);
+            value = eval(toBracketAccess(expression), spelCtx);
         } catch (RuntimeException e) {
             throw new ConfigurationParsingException("Invalid SpEL expression: %s".formatted(e.getMessage()));
         }
-        if (value instanceof PropertyPath path)
-            value = path.value();
 
         if (value == null)
             return null;

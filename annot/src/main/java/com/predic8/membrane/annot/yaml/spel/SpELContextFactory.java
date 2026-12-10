@@ -14,14 +14,11 @@
 
 package com.predic8.membrane.annot.yaml.spel;
 
-import com.predic8.membrane.annot.yaml.spel.PropsPropertyAccessor.PropertyPath;
 import org.jetbrains.annotations.NotNull;
-import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.core.convert.TypeDescriptor;
 import org.springframework.expression.*;
 import org.springframework.expression.spel.support.ReflectiveMethodResolver;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
-import org.springframework.expression.spel.support.StandardTypeConverter;
 
 import java.util.List;
 import java.util.Map;
@@ -45,11 +42,6 @@ public final class SpELContextFactory {
         });
 
         ctx.setPropertyAccessors(List.of(new EnvPropertyAccessor(), new PropsPropertyAccessor(properties)));
-
-        // Templates with several #{...} parts convert each part to String on their own.
-        final var conversionService = new DefaultConversionService();
-        conversionService.addConverter(PropertyPath.class, String.class, PropertyPath::value);
-        ctx.setTypeConverter(new StandardTypeConverter(conversionService));
 
         ctx.setMethodResolvers(List.of(new RootOnlyMethodResolver(SpELContext.class)));
 
