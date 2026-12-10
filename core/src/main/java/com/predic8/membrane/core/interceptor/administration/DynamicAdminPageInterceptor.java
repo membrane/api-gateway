@@ -720,7 +720,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 				createButton("Reset Filter", null);
 				a().id("reload-data-button").classAttr("mb-button").text("Reload data").end();
 				label().forAttr("reload-data-checkbox").checkbox().checked("true").id("reload-data-checkbox").text("Auto Reload").end();
-				end(2);
+				end();
 				addMessageText();
 				createMessageStatisticsTable();
 			}
