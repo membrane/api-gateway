@@ -358,6 +358,9 @@ $(function() {
 		return $.map(s.match(/.{1,80}/g), membrane.escapeHtml).join("<wbr/>");
 	}
 
+	// The one pending refresh of the Calls table. Every load clears it, so an old timer cannot replace a newer load.
+	var refreshTimer = null;
+
 	membrane.messageTable = $('#message-stat-table').dataTable({
 		  "aaSorting": [[0,'desc']],
 		  "bFilter": false,		  
@@ -452,6 +455,7 @@ $(function() {
         	  }
         	  queryData.push({name:'waitForModification', value:membrane.lastMod});
 
+        	  window.clearTimeout(refreshTimer);
         	  if (runningDataLoadCall != null) {
         	      runningDataLoadCall.abort();
         	  }
@@ -473,12 +477,12 @@ $(function() {
                 		oSettings.oInstance.fnPageChange('last');
                 		return;
                 	}
-                	window.setTimeout(updateCallsTablePeriodically, 1000);
+                	scheduleRefresh(1000);
                 },
                 "error": function(xhr, textStatus) {
                 	if (textStatus !== 'abort') { // a newer request replaced this one and schedules the next update itself
                 		oSettings.oInstance.oApi._fnProcessingDisplay(oSettings, false); // nothing is loading until the retry
-                		window.setTimeout(updateCallsTablePeriodically, 5000);
+                		scheduleRefresh(5000);
                 	}
                 }
               } );
@@ -549,6 +553,11 @@ $(function() {
 
 	function updateCallsTable() {
 		$('#message-stat-table').dataTable()._fnAjaxUpdate();
+	}
+
+	function scheduleRefresh(delay) {
+		window.clearTimeout(refreshTimer);
+		refreshTimer = window.setTimeout(updateCallsTablePeriodically, delay);
 	}
 
 	function updateCallsTablePeriodically() {
