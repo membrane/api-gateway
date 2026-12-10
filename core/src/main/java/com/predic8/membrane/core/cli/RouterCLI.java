@@ -37,6 +37,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.List;
@@ -233,9 +234,19 @@ public class RouterCLI {
         if (e instanceof YamlSyntaxException)
             return "";
         final var root = getRootCause(e);
-        if (root == null || root == e || root.getMessage() == null || String.valueOf(e.getMessage()).contains(root.getMessage()))
+        if (root == null || root == e || repeatsMessage(e, root))
             return "";
         return "Root cause: %s\n".formatted(getMessage(root));
+    }
+
+    /**
+     * A {@link FileSystemException} such as {@link java.nio.file.AccessDeniedException} names only the
+     * file, which the message usually names, too: the reason is its type.
+     */
+    private static boolean repeatsMessage(Exception e, Throwable root) {
+        if (root instanceof FileSystemException)
+            return false;
+        return root.getMessage() == null || String.valueOf(e.getMessage()).contains(root.getMessage());
     }
 
     private static @NotNull Router getRouter(MembraneCommandLine commandLine) {

@@ -22,6 +22,7 @@ import org.apache.commons.cli.ParseException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -34,7 +35,10 @@ import java.time.Duration;
 
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.file.attribute.PosixFilePermissions.fromString;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 class RouterCLITest {
 
@@ -79,6 +83,25 @@ class RouterCLITest {
         final var e = assertThrows(ConfigurationParsingException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
         final var description = RouterCLI.describeConfigurationParsingError(e);
         assertTrue(description.contains("Root cause: MalformedInputException"), description);
+    }
+
+    /**
+     * The message of an AccessDeniedException is only the path, which the message already names:
+     * the type is the reason.
+     */
+    @Test
+    @DisabledOnOs(WINDOWS)
+    void configurationErrorShowsTypeOfCauseThatOnlyNamesTheFile(@TempDir Path dir) throws Exception {
+        final var unreadable = Files.writeString(dir.resolve("unreadable.apis.yaml"), "api:\n  port: 2000\n");
+        Files.setPosixFilePermissions(unreadable, fromString("---------"));
+        assumeFalse(Files.isReadable(unreadable), "running as root");
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                include:
+                  - unreadable.apis.yaml
+                """);
+        final var e = assertThrows(ConfigurationParsingException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
+        final var description = RouterCLI.describeConfigurationParsingError(e);
+        assertTrue(description.contains("Root cause: AccessDeniedException"), description);
     }
 
     @Test
