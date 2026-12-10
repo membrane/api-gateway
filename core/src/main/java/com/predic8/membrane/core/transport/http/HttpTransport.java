@@ -129,8 +129,15 @@ public class HttpTransport extends Transport {
 			executorService.shutdown();
 			try {
 				long lastWarning = now;
+				var handlersInterrupted = false;
 				while (true) {
-                    closeConnections(closeOnlyIdleConnections(now));
+					final var onlyIdle = closeOnlyIdleConnections(now);
+                    closeConnections(onlyIdle);
+					if (!onlyIdle && !handlersInterrupted) {
+						// A handler that waits for something other than its connection does not notice the close
+						executorService.shutdownNow();
+						handlersInterrupted = true;
+					}
 					if (executorService.awaitTermination(1, SECONDS))
 						break;
 					if (System.currentTimeMillis() - lastWarning < 5000)
