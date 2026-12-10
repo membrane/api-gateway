@@ -93,7 +93,7 @@ public final class CollectionBinder {
                         "Scalar list item expected for list of %s, but got %s."
                                 .formatted(elemType.getSimpleName(), node.getNodeType()));
             }
-            return coerceScalarListItem(node, elemType);
+            return coerceScalarListItem(ctx, node, elemType);
         }
         if (elemType.isInterface() || isAbstract(elemType.getModifiers()))
             throw new ConfigurationParsingException("Inline list item form requires a concrete element type, but found: %s.".formatted(elemType.getName()));
@@ -123,7 +123,7 @@ public final class CollectionBinder {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static Object coerceScalarListItem(JsonNode node, Class<?> elemType) {
+    private static Object coerceScalarListItem(ParsingContext<?> ctx, JsonNode node, Class<?> elemType) {
         if (elemType.isEnum()) {
             String raw = node.asText();
             try {
@@ -137,6 +137,6 @@ public final class CollectionBinder {
                         "Invalid value '%s' for enum type %s.".formatted(raw, elemType.getSimpleName()));
             }
         }
-        return ScalarValueConverter.convertScalarOrSpel(node, elemType);
+        return ScalarValueConverter.convertScalarOrSpel(ctx, node, elemType);
     }
 }

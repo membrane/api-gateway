@@ -20,6 +20,8 @@ import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.*;
 
+import java.util.List;
+
 /**
  * Global Membrane configuration.
  */
@@ -46,6 +48,8 @@ public class Configuration {
     private String baseLocation;
 
     private HttpClientConfiguration httpClientConfig = new HttpClientConfiguration();
+
+    private List<String> propertyPlaceholder = List.of();
 
     /**
      * @param hotDeploy If true the hot deploy feature will be activated during init of the Router.
@@ -171,5 +175,22 @@ public class Configuration {
 
     public String getBaseLocation() {
         return baseLocation;
+    }
+
+    /**
+     * @description Properties files whose entries can be used in the configuration as
+     * <code>#{props.name}</code>, e.g. <code>#{props.db.url}</code>. Keys that are not valid
+     * identifiers can be read with brackets: <code>#{props['db-url']}</code>. Relative paths are resolved
+     * against the location of the configuration file. Values inside <code>configuration</code> itself
+     * cannot use these properties.
+     * @example [conf/app.properties, conf/secrets.properties]
+     */
+    @MCChildElement(allowForeign = true, order = -2)
+    public void setPropertyPlaceholder(List<String> propertyPlaceholder) {
+        this.propertyPlaceholder = List.copyOf(propertyPlaceholder);
+    }
+
+    public List<String> getPropertyPlaceholder() {
+        return propertyPlaceholder;
     }
 }

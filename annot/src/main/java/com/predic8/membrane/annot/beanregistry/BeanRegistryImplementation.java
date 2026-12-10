@@ -15,6 +15,7 @@ package com.predic8.membrane.annot.beanregistry;
 
 import com.predic8.membrane.annot.*;
 import com.predic8.membrane.annot.yaml.*;
+import com.predic8.membrane.annot.yaml.parsing.support.*;
 import org.jetbrains.annotations.*;
 import org.slf4j.*;
 import org.springframework.beans.factory.xml.*;
@@ -76,8 +77,22 @@ public class BeanRegistryImplementation implements BeanRegistry, BeanCollector, 
     record PreDestroyCallback(Object bean, Method method) {
     }
 
+    private volatile SpelEvaluator spelEvaluator = SpelEvaluator.DEFAULT;
+
     public BeanRegistryImplementation(Grammar grammar) {
         this.grammar = grammar;
+    }
+
+    /**
+     * Makes the given properties available as {@code props} in expressions. Call before beans are created.
+     */
+    public void setPlaceholderProperties(Map<String, String> properties) {
+        spelEvaluator = new SpelEvaluator(properties);
+    }
+
+    @Override
+    public SpelEvaluator getSpelEvaluator() {
+        return spelEvaluator;
     }
 
     @Override

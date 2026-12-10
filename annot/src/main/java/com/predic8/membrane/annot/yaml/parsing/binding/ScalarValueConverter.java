@@ -37,9 +37,6 @@ import static java.util.Locale.ROOT;
 public final class ScalarValueConverter {
 
     private static final ObjectMapper SCALAR_MAPPER = new ObjectMapper();
-    private static final SpelEvaluator STATIC_SPEL_EVALUATOR = new SpelEvaluator();
-
-    private final SpelEvaluator spelEvaluator = new SpelEvaluator();
     private final ReferenceResolver referenceResolver = new ReferenceResolver();
 
     /**
@@ -50,7 +47,7 @@ public final class ScalarValueConverter {
             throw nullValue(ctx, key);
 
         if (wanted.equals(String.class))
-            return node.isTextual() ? spelEvaluator.resolve(node.asText(), String.class) : node.asText();
+            return node.isTextual() ? spelEvaluator(ctx).resolve(node.asText(), String.class) : node.asText();
 
         if (wanted.isEnum())
             return parseEnum(wanted, node);
@@ -64,17 +61,21 @@ public final class ScalarValueConverter {
     /**
      * Converts a scalar node directly, evaluating SpEL first for textual values.
      */
-    public static Object convertScalarOrSpel(JsonNode node, Class<?> targetType) {
+    public static Object convertScalarOrSpel(ParsingContext<?> ctx, JsonNode node, Class<?> targetType) {
         if (node == null || !node.isTextual())
             return SCALAR_MAPPER.convertValue(node, targetType);
-        return STATIC_SPEL_EVALUATOR.resolve(node.asText(), targetType);
+        return spelEvaluator(ctx).resolve(node.asText(), targetType);
+    }
+
+    private static SpelEvaluator spelEvaluator(ParsingContext<?> ctx) {
+        return ctx == null || ctx.getRegistry() == null ? SpelEvaluator.DEFAULT : ctx.getRegistry().getSpelEvaluator();
     }
 
     /**
      * Handles textual YAML values, including SpEL, numbers, references, and maps.
      */
     private Object coerceTextual(ParsingContext<?> ctx, Method setter, JsonNode node, String key, Class<?> wanted) {
-        String evaluated = evaluateSpelForString(key, node.asText());
+        String evaluated = evaluateSpelForString(ctx, key, node.asText());
         if (evaluated == null) {
             var e = new ConfigurationParsingException("SpEL for '%s' evaluated to null, but '%s' expects %s.".formatted(key, key, wanted.getSimpleName()));
             e.setParsingContext(ctx);
@@ -128,7 +129,7 @@ public final class ScalarValueConverter {
         }
         if (valueType == String.class) {
             if (node.isTextual())
-                return evaluateSpelForString(key, node.asText());
+                return evaluateSpelForString(ctx, key, node.asText());
             if (node.isObject() || node.isArray())
                 throw unsupported(valueType, key, node);
             return SCALAR_MAPPER.convertValue(node, valueType);
@@ -167,9 +168,9 @@ public final class ScalarValueConverter {
         return ctx.getRegistry().resolve(ref);
     }
 
-    private String evaluateSpelForString(String key, String value) {
+    private String evaluateSpelForString(ParsingContext<?> ctx, String key, String value) {
         try {
-            return (String) spelEvaluator.resolve(value, String.class);
+            return (String) spelEvaluator(ctx).resolve(value, String.class);
         } catch (ConfigurationParsingException pe) {
             throw new ConfigurationParsingException("Invalid SpEL in '%s': %s".formatted(key, pe.getMessage()));
         }

@@ -113,7 +113,7 @@ public final class ObjectBinder {
             throw new ConfigurationParsingException("Collapsed element must not be null.");
         if (node.isArray() || node.isObject())
             throw new ConfigurationParsingException("Element is collapsed; expected an inline scalar value, not an %s.".formatted(node.isArray() ? "array" : "object"));
-        applyCollapsedScalar(clazz, node, configObj);
+        applyCollapsedScalar(ctx, clazz, node, configObj);
         return LIFECYCLE_INVOKER.apply(ctx, configObj);
     }
 
@@ -123,7 +123,7 @@ public final class ObjectBinder {
         return configObj;
     }
 
-    private static <T> void applyCollapsedScalar(Class<T> clazz, JsonNode node, T target) {
+    private static <T> void applyCollapsedScalar(ParsingContext<?> ctx, Class<T> clazz, JsonNode node, T target) {
         Method attributeSetter = findSingleSetterOrNullForAnnotation(clazz, MCAttribute.class);
         Method textSetter = findSingleSetterOrNullForAnnotation(clazz, MCTextContent.class);
         Method scalarSetter = attributeSetter != null ? attributeSetter : textSetter;
@@ -137,7 +137,7 @@ public final class ObjectBinder {
 
         Object value;
         try {
-            value = ScalarValueConverter.convertScalarOrSpel(node, paramType);
+            value = ScalarValueConverter.convertScalarOrSpel(ctx, node, paramType);
         } catch (IllegalArgumentException e) {
             throw new ConfigurationParsingException("Cannot convert inline value to %s.".formatted(paramType.getSimpleName()));
         }

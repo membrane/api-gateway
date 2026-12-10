@@ -16,23 +16,45 @@ package com.predic8.membrane.annot.yaml.parsing.support;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.annot.yaml.spel.PropsPropertyAccessor.PropertyPath;
 import org.springframework.expression.spel.support.StandardEvaluationContext;
+
+import java.util.Map;
 
 import static com.predic8.membrane.annot.yaml.spel.SpELContextFactory.newContext;
 import static com.predic8.membrane.annot.yaml.spel.SpELEngine.eval;
 
 public final class SpelEvaluator {
 
-    private static final StandardEvaluationContext SPEL_CTX = newContext();
+    /**
+     * Evaluator without loaded properties: {@code props} is empty.
+     */
+    public static final SpelEvaluator DEFAULT = new SpelEvaluator();
+
     private static final ObjectMapper SCALAR_MAPPER = new ObjectMapper();
 
+    private final StandardEvaluationContext spelCtx;
+
+    public SpelEvaluator() {
+        this(Map.of());
+    }
+
+    /**
+     * @param properties values exposed as {@code props} in expressions
+     */
+    public SpelEvaluator(Map<String, String> properties) {
+        spelCtx = newContext(properties);
+    }
+
     public Object resolve(String expression, Class<?> targetType) {
-        final Object value;
+        Object value;
         try {
-            value = eval(expression, SPEL_CTX);
+            value = eval(expression, spelCtx);
         } catch (RuntimeException e) {
             throw new ConfigurationParsingException("Invalid SpEL expression: %s".formatted(e.getMessage()));
         }
+        if (value instanceof PropertyPath path)
+            value = path.value();
 
         if (value == null)
             return null;

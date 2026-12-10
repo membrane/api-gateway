@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.router;
 
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,5 +53,116 @@ class YamlRouterBootstrapTest {
         var e = assertThrows(ConfigurationParsingException.class, () -> loadIntoRouter(new DefaultRouter(), config.toString()));
         assertTrue(e.getMessage().contains("#/components/first"));
         assertTrue(e.getMessage().contains("#/components/second"));
+    }
+
+    @Test
+    void propertyPlaceholderLoadsMultipleFilesWithDotSyntax() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "api.name=orders\n");
+        Files.writeString(tempDir.resolve("backend.properties"), "backend.url=https://api.example.com\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                    - backend.properties
+                ---
+                internal:
+                  name: "#{props.api.name}"
+                  target:
+                    url: "#{props.backend.url}"
+                """);
+
+        assertEquals("orders", proxy.getName());
+        assertEquals("https://api.example.com", proxy.getTarget().getUrl());
+    }
+
+    @Test
+    void propertyPlaceholderMissingKeyFallsBackToDefault() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "api.name=orders\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.api.missing ?: 'fallback'}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("fallback", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderKeyThatIsAlsoAPrefix() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "db=main\ndb.url=jdbc\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.db}-#{props.db.url}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("main-jdbc", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderBracketAccessForNonIdentifierKeys() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "api-name=orders\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props['api-name']}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("orders", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderValuesDoNotLeakIntoLaterLoads() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "api.name=orders\n");
+        loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.api.name}"
+                  target:
+                    url: https://example.com
+                """);
+
+        final var proxy = loadSingleProxy("""
+                internal:
+                  name: "#{props.api.name ?: 'none'}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("none", proxy.getName());
+    }
+
+    private AbstractServiceProxy loadSingleProxy(String yaml) throws Exception {
+        final var config = tempDir.resolve("apis.yaml");
+        Files.writeString(config, yaml);
+
+        final var router = new DefaultRouter();
+        loadIntoRouter(router, config.toString());
+
+        final var rules = router.getRuleManager().getRules();
+        assertEquals(1, rules.size());
+        return (AbstractServiceProxy) rules.getFirst();
     }
 }

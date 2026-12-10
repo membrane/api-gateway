@@ -14,6 +14,7 @@
 package com.predic8.membrane.annot.beanregistry;
 
 import com.predic8.membrane.annot.*;
+import com.predic8.membrane.annot.yaml.parsing.support.*;
 
 import java.util.*;
 import java.util.function.*;
@@ -85,4 +86,11 @@ public interface BeanRegistry {
      * Release all resources.
      */
     void close();
+
+    /**
+     * Evaluates {@code #{...}} expressions in configuration values of this registry's beans.
+     */
+    default SpelEvaluator getSpelEvaluator() {
+        return SpelEvaluator.DEFAULT;
+    }
 }
