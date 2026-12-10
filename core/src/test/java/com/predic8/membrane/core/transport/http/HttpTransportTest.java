@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.transport.http;
 
 import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
@@ -38,7 +39,10 @@ public class HttpTransportTest {
 	private HttpTransport transport;
 
 	@BeforeEach
-	void before() {
+	void before() throws IOException {
+		// a real socket on a free port, otherwise the listener thread fails on a null server socket until it is closed
+		when(sslProvider.createServerSocket(anyInt(), anyInt(), any())).thenAnswer(invocation ->
+				new ServerSocket(0, invocation.getArgument(1), invocation.getArgument(2)));
 		var router = new DummyTestRouter();
 		transport = router.getTransport();
 	}
@@ -160,6 +164,7 @@ public class HttpTransportTest {
 				} catch (InterruptedException e) {
 					Thread.currentThread().interrupt();
 				}
+				exc.setResponse(Response.ok().build());
 				return RETURN;
 			}
 		});
