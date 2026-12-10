@@ -324,7 +324,8 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	}
 
 	private synchronized void modify() {
-		lastModification = System.currentTimeMillis();
+		// Strictly increasing: a reader that saw an earlier change in the same millisecond must not miss this one.
+		lastModification = Math.max(System.currentTimeMillis(), lastModification + 1);
 		notifyAll();
 	}
 

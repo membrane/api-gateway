@@ -88,6 +88,62 @@ public class LimitedMemoryExchangeStoreTest {
 		assertEquals("/test", freshStore.getAllExchangesAsList().getFirst().getRequest().getUri());
 	}
 
+	/**
+	 * An empty request body reports the snapshot complete at once, before the call is listed. A waiting reader woken
+	 * then sees the store without the call, so listing it must signal a newer change, even in the same millisecond.
+	 */
+	@Test
+	void listingRequestIsNewerThanItsEarlyBodySignal() {
+		final var freshStore = new LimitedMemoryExchangeStore();
+		final var signalled = new ArrayList<Long>();
+		final var request = new Request() {
+			@Override
+			public <T extends Message> T createSnapshot(Runnable bodyUpdatedCallback, BodyCollectingMessageObserver.Strategy strategy, long limit) {
+				return super.createSnapshot(recordModification(freshStore, bodyUpdatedCallback, signalled), strategy, limit);
+			}
+		};
+		request.setMethod("GET");
+		request.setUri("/test");
+		final var exc = new Exchange(null);
+		exc.setRequest(request);
+
+		freshStore.snap(exc, Flow.REQUEST);
+
+		assertEquals(1, signalled.size());
+		assertTrue(freshStore.getLastModified() > signalled.getFirst());
+	}
+
+	/**
+	 * Like {@link #listingRequestIsNewerThanItsEarlyBodySignal()}, for the move of a call from in flight to completed.
+	 */
+	@Test
+	void completingCallIsNewerThanItsEarlyBodySignal() throws Exception {
+		final var freshStore = new LimitedMemoryExchangeStore();
+		final var signalled = new ArrayList<Long>();
+		final var exc = Request.get("/test").buildExchange();
+		freshStore.snap(exc, Flow.REQUEST);
+		final var response = new Response() {
+			@Override
+			public <T extends Message> T createSnapshot(Runnable bodyUpdatedCallback, BodyCollectingMessageObserver.Strategy strategy, long limit) {
+				return super.createSnapshot(recordModification(freshStore, bodyUpdatedCallback, signalled), strategy, limit);
+			}
+		};
+		response.setStatusCode(200);
+		exc.setResponse(response);
+
+		freshStore.snap(exc, Flow.RESPONSE);
+
+		assertEquals(1, signalled.size());
+		assertTrue(freshStore.getLastModified() > signalled.getFirst());
+	}
+
+	private static Runnable recordModification(LimitedMemoryExchangeStore store, Runnable bodyUpdatedCallback, List<Long> signalled) {
+		return () -> {
+			bodyUpdatedCallback.run();
+			signalled.add(store.getLastModified());
+		};
+	}
+
 	private void assertStore(int pos, String value) {
 		assertEquals(value, store.getAllExchangesAsList().get(pos).getProperty("id"));
 	}
