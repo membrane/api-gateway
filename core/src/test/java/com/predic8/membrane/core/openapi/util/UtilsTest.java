@@ -18,6 +18,9 @@ package com.predic8.membrane.core.openapi.util;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
+import com.predic8.membrane.core.http.ChunkedBody;
+import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.util.URIFactory;
 import jakarta.mail.internet.ContentType;
@@ -27,14 +30,19 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.zip.GZIPOutputStream;
 
-import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
+import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
@@ -259,6 +267,130 @@ class UtilsTest {
         exc.setResponse(noContent().build());
 
         assertDoesNotThrow(() -> assertNull(Utils.getOpenapiValidatorResponse(exc).getMediaType()));
+    }
+
+    @Test
+    void getOpenapiValidatorResponseEmptyChunkedBody() throws ParseException {
+        final var exc = new Exchange(null);
+        exc.setResponse(chunkedResponse("0\r\n\r\n"));
+
+        assertFalse(Utils.getOpenapiValidatorResponse(exc).hasBody());
+    }
+
+    @Test
+    void getOpenapiValidatorResponseEmptyChunkedBodyWithContentType() throws ParseException {
+        final var exc = new Exchange(null);
+        final var response = chunkedResponse("0\r\n\r\n");
+        response.getHeader().setContentType(APPLICATION_JSON);
+        exc.setResponse(response);
+
+        assertFalse(Utils.getOpenapiValidatorResponse(exc).hasBody());
+    }
+
+    @Test
+    void getOpenapiValidatorResponseChunkedBody() throws Exception {
+        final var exc = new Exchange(null);
+        exc.setResponse(chunkedResponse("2\r\n{}\r\n0\r\n\r\n"));
+
+        final var response = Utils.getOpenapiValidatorResponse(exc);
+        assertTrue(response.hasBody());
+        assertEquals("{}", response.getBody().asString());
+    }
+
+    @Test
+    void getOpenapiValidatorRequestEmptyChunkedBody() throws Exception {
+        final var exc = post("/foo").contentType(APPLICATION_JSON).buildExchange();
+        exc.getRequest().getHeader().removeFields(CONTENT_LENGTH);
+        exc.getRequest().getHeader().add(TRANSFER_ENCODING, CHUNKED);
+        exc.getRequest().setBody(new ChunkedBody(new ByteArrayInputStream("0\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
+
+        assertFalse(Utils.getOpenapiValidatorRequest(exc).hasBody());
+    }
+
+    /**
+     * Content-Length is not 0, so only decoding shows that the body is empty.
+     */
+    @Test
+    void getOpenapiValidatorResponseGzipEncodedEmptyBody() throws Exception {
+        final var gzipped = new ByteArrayOutputStream();
+        new GZIPOutputStream(gzipped).close();
+        final var response = Response.ok().contentType(APPLICATION_JSON).build();
+        response.setBodyContent(gzipped.toByteArray());
+        response.getHeader().add(CONTENT_ENCODING, "gzip");
+        final var exc = new Exchange(null);
+        exc.setResponse(response);
+
+        assertFalse(exc.getResponse().isBodyEmpty());
+        assertFalse(Utils.getOpenapiValidatorResponse(exc).hasBody());
+    }
+
+    /**
+     * A deflate body with only the zlib header fails on the first decoded read, inside
+     * {@link com.predic8.membrane.core.util.MessageUtil}'s decoding wrapper.
+     */
+    @Test
+    void getOpenapiValidatorResponseClosesStreamWhenDecodingFails() {
+        final var body = new CloseTrackingBody(new ByteArrayInputStream(new byte[]{0x78, (byte) 0x9c}));
+        final var exc = new Exchange(null);
+        exc.setResponse(responseWith(body));
+        exc.getResponse().getHeader().add(CONTENT_ENCODING, "deflate");
+
+        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc));
+        assertTrue(body.closed);
+    }
+
+    @Test
+    void getOpenapiValidatorResponseClosesStreamWhenReadFails() {
+        final var body = new CloseTrackingBody(new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+        });
+        final var exc = new Exchange(null);
+        exc.setResponse(responseWith(body));
+
+        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc));
+        assertTrue(body.closed);
+    }
+
+    private static Response responseWith(Body body) {
+        final var response = Response.ok().build();
+        response.setBody(body);
+        response.getHeader().setContentLength(2);
+        return response;
+    }
+
+    /**
+     * Hands out a stream that records being closed.
+     */
+    private static final class CloseTrackingBody extends Body {
+        private final InputStream in;
+        private boolean closed;
+
+        CloseTrackingBody(InputStream in) {
+            super(new byte[0]);
+            this.in = in;
+        }
+
+        @Override
+        public InputStream getContentAsStream() {
+            return new FilterInputStream(in) {
+                @Override
+                public void close() throws IOException {
+                    closed = true;
+                    super.close();
+                }
+            };
+        }
+    }
+
+    private static Response chunkedResponse(String chunkedBody) {
+        final var response = Response.ok().build();
+        response.getHeader().removeFields(CONTENT_LENGTH);
+        response.getHeader().add(TRANSFER_ENCODING, CHUNKED);
+        response.setBody(new ChunkedBody(new ByteArrayInputStream(chunkedBody.getBytes(StandardCharsets.UTF_8))));
+        return response;
     }
 
     @Test

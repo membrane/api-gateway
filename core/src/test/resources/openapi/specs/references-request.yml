@@ -16,6 +16,7 @@ paths:
 components:
   requestBodies:
     CustomerRequest:
+      required: true
       content:
         application/json:
           schema:
