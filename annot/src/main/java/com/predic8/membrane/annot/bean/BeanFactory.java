@@ -52,6 +52,8 @@ public final class BeanFactory {
             );
             applyProperties(instance, parsePropertyList(beanBody.path("properties")));
             return instance;
+        } catch (ConfigurationParsingException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Could not create bean for class: " + className, e);
         }
@@ -148,12 +150,15 @@ public final class BeanFactory {
         constructors.addAll(Arrays.asList(type.getConstructors()));
         constructors.addAll(Arrays.asList(type.getDeclaredConstructors()));
 
+        // Evaluate once up front, so an invalid expression is reported even if probing fails on an earlier argument
+        final var values = args == null ? List.<String>of() : args.stream().map(a -> isRef(a.ref) ? null : evaluate(a.value)).toList();
+
         Constructor<?> best = null;
         Object[] bestArgs = null;
 
         for (Constructor<?> c : constructors) {
             if (c.getParameterCount() != n) continue;
-            Object[] resolved = tryResolveCtorArgs(c.getParameterTypes(), args);
+            Object[] resolved = tryResolveCtorArgs(c.getParameterTypes(), args, values);
             if (resolved != null) {
                 best = c;
                 bestArgs = resolved;
@@ -169,15 +174,16 @@ public final class BeanFactory {
         return best.newInstance(bestArgs);
     }
 
-    private Object[] tryResolveCtorArgs(Class<?>[] paramTypes, List<ConstructorArg> args) {
+    private Object[] tryResolveCtorArgs(Class<?>[] paramTypes, List<ConstructorArg> args, List<String> values) {
         try {
             Object[] resolved = new Object[paramTypes.length];
             for (int i = 0; i < paramTypes.length; i++) {
-                resolved[i] = resolveValueOrRef(paramTypes[i], args.get(i).value, args.get(i).ref);
+                final var ref = args.get(i).ref;
+                resolved[i] = isRef(ref) ? resolveRef(paramTypes[i], ref) : ReflectionUtil.convert(values.get(i), paramTypes[i]);
             }
             return resolved;
         } catch (ConfigurationParsingException e) {
-            throw e; // invalid SpEL fails for every constructor, keep its message
+            throw e; // e.g. invalid SpEL in a referenced bean fails for every constructor, keep its message
         } catch (Exception e) {
             return null; // not compatible
         }
@@ -243,15 +249,26 @@ public final class BeanFactory {
     }
 
     private Object resolveValueOrRef(Class<?> targetType, String value, String ref) {
-        if (ref != null && !ref.isBlank()) {
-            Object o = registry.resolve(ref);
-            if (o != null && !targetType.isInstance(o)) {
-                if (!(targetType.isPrimitive() && isWrapperOfPrimitive(targetType, o.getClass()))) {
-                    throw new IllegalArgumentException("Ref '%s' is not assignable to %s".formatted(ref, targetType.getName()));
-                }
+        if (isRef(ref))
+            return resolveRef(targetType, ref);
+        return ReflectionUtil.convert(evaluate(value), targetType);
+    }
+
+    private static boolean isRef(String ref) {
+        return ref != null && !ref.isBlank();
+    }
+
+    private Object resolveRef(Class<?> targetType, String ref) {
+        Object o = registry.resolve(ref);
+        if (o != null && !targetType.isInstance(o)) {
+            if (!(targetType.isPrimitive() && isWrapperOfPrimitive(targetType, o.getClass()))) {
+                throw new IllegalArgumentException("Ref '%s' is not assignable to %s".formatted(ref, targetType.getName()));
             }
-            return o;
         }
-        return ReflectionUtil.convert(value == null ? null : (String) spelEvaluator.resolve(value, String.class), targetType);
+        return o;
+    }
+
+    private String evaluate(String value) {
+        return value == null ? null : (String) spelEvaluator.resolve(value, String.class);
     }
 }

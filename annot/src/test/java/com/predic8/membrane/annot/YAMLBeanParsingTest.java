@@ -15,6 +15,7 @@ package com.predic8.membrane.annot;
 
 import com.predic8.membrane.annot.util.CompilerHelper;
 import com.predic8.membrane.annot.beanregistry.BeanRegistry;
+import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.annot.yaml.YamlSchemaValidationException;
 import org.junit.jupiter.api.*;
 
@@ -93,7 +94,7 @@ public class YAMLBeanParsingTest {
 
     @Test
     void invalidSpelInConstructorArgIsReported() {
-        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
             components:
               dep:
                 bean:
@@ -104,6 +105,20 @@ public class YAMLBeanParsingTest {
                   constructorArgs:
                     - { value: "#{1 +}" }
                     - { ref: "#/components/dep" }
+            """));
+        assertAnyErrorContains(ex, "Invalid SpEL expression");
+    }
+
+    @Test
+    void invalidSpelIsReportedEvenIfAnEarlierConstructorArgDoesNotConvert() {
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
+            components:
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: "abc" }
+                    - { value: "#{1 +}" }
             """));
         assertAnyErrorContains(ex, "Invalid SpEL expression");
     }
