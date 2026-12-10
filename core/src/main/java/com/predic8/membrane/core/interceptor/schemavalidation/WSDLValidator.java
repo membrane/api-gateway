@@ -139,17 +139,18 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
      * Schemas describing the structural shape of a SOAP 1.1/1.2 Fault element (faultcode/
      * faultstring/detail resp. Code/Reason/Detail). Membrane doesn't otherwise bundle a SOAP
      * envelope schema, so these are compiled once per validator instance from small dedicated
-     * resources rather than being derived from the WSDL.
+     * resources rather than being derived from the WSDL. A fault must match one of the shapes of
+     * its SOAP version; SOAP 1.1 has two, see soap11-fault.xsd.
      */
-    private final Map<SoapVersion, Schema> faultStructureSchemas;
+    private final Map<SoapVersion, List<Schema>> faultStructureSchemas;
 
     /**
-     * One pool of ready-to-use validators per SOAP version, filled in {@link #init()}. Kept apart
-     * from the pool of the WSDL's embedded schemas: that one is iterated looking for <i>any</i>
-     * schema the message matches, whereas exactly one fault schema applies, selected by SOAP
-     * version.
+     * One pool of ready-to-use validators per fault shape of each SOAP version, filled in
+     * {@link #init()}. Kept apart from the pool of the WSDL's embedded schemas: that one is
+     * iterated looking for <i>any</i> schema the message matches, whereas only the fault shapes of
+     * the message's SOAP version apply.
      */
-    private Map<SoapVersion, ValidatorPool<Validator>> faultStructureValidators;
+    private Map<SoapVersion, List<ValidatorPool<Validator>>> faultStructureValidators;
 
     /**
      * Parsed WSDL document
@@ -200,8 +201,11 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
         versions = definitions.getSoapVersions();
 
         faultStructureSchemas = new EnumMap<>(SoapVersion.class);
-        faultStructureSchemas.put(SOAP11, compileFaultStructureSchema("soap11-fault.xsd"));
-        faultStructureSchemas.put(SOAP12, compileFaultStructureSchema("soap12-fault.xsd"));
+        // The WS-I shape comes first, as its errors are the ones reported for an invalid fault.
+        faultStructureSchemas.put(SOAP11, List.of(
+                compileFaultStructureSchema("soap11-fault-wsi.xsd"),
+                compileFaultStructureSchema("soap11-fault.xsd")));
+        faultStructureSchemas.put(SOAP12, List.of(compileFaultStructureSchema("soap12-fault.xsd")));
     }
 
     /**
@@ -224,8 +228,10 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
     public void init() {
         super.init();
         faultStructureValidators = new EnumMap<>(SoapVersion.class);
-        faultStructureSchemas.forEach((version, schema) ->
-                faultStructureValidators.put(version, new ValidatorPool<>(() -> newHardenedValidator(schema), poolConcurrency())));
+        faultStructureSchemas.forEach((version, schemas) ->
+                faultStructureValidators.put(version, schemas.stream()
+                        .map(schema -> new ValidatorPool<>(() -> newHardenedValidator(schema), poolConcurrency()))
+                        .toList()));
     }
 
     private static Validator newHardenedValidator(Schema schema) {
@@ -238,7 +244,7 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
     private static Schema compileFaultStructureSchema(String resourceName) {
         try {
             var sf = HardenedSchemaFactory.newInstance(XSD_NS);
-            // soap12-fault.xsd imports the XML namespace for xml:lang; serve it from the bundled
+            // Both fault schemas import the XML namespace for xml:lang; serve it from the bundled
             // xml.xsd instead of letting the (hardened, network-blocked) factory fetch it.
             sf.setResourceResolver((type, namespaceURI, publicId, systemId, baseURI) -> {
                 if (!XMLConstants.XML_NS_URI.equals(namespaceURI)) {
@@ -428,7 +434,7 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
             return abort(exc, Interceptor.Flow.RESPONSE, "Cannot validate a fault of SOAP version %s. Only SOAP 1.1 and SOAP 1.2 faults are supported.".formatted(version));
         }
 
-        if (!validateWith(structureValidators, getMessageBody(xopr.reconstituteIfNecessary(message)), exceptions)) {
+        if (!validateFaultStructure(structureValidators, message, exceptions)) {
             return abort(exc, Interceptor.Flow.RESPONSE, exceptions);
         }
 
@@ -460,6 +466,28 @@ public class WSDLValidator extends AbstractXMLSchemaValidator {
         }
         valid.incrementAndGet();
         return CONTINUE;
+    }
+
+    /**
+     * @param exceptions collects the validation errors of the first fault shape if the fault
+     *                   matches none of them
+     * @return {@code true} if the fault matches one of the fault shapes
+     */
+    private boolean validateFaultStructure(List<ValidatorPool<Validator>> structureValidators, Message message, List<Exception> exceptions) {
+        List<Exception> firstErrors = null;
+        for (final var pool : structureValidators) {
+            final var errors = new ArrayList<Exception>();
+            if (validateWith(pool, getMessageBody(xopr.reconstituteIfNecessary(message)), errors)) {
+                return true;
+            }
+            if (firstErrors == null) {
+                firstErrors = errors;
+            }
+        }
+        if (firstErrors != null) {
+            exceptions.addAll(firstErrors);
+        }
+        return false;
     }
 
     private boolean isPossibleRequestElement(javax.xml.namespace.QName name) {

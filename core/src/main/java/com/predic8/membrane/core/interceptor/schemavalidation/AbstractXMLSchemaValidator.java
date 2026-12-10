@@ -237,7 +237,7 @@ public abstract class AbstractXMLSchemaValidator extends AbstractMessageValidato
      * Validates a {@link Source} against the single schema a borrowed validator was compiled for.
      * For pools whose validators are not interchangeable alternatives but are each the one right
      * validator for a given kind of message - e.g. {@link WSDLValidator}'s SOAP fault structure
-     * schemas, one per SOAP version.
+     * schemas, selected by SOAP version.
      *
      * @param exceptions collects the validation error if the source did not validate
      * @return {@code true} if the source validated
