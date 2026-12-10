@@ -464,6 +464,7 @@ $(function() {
                 	data.iTotalRecords = data.total;
                 	data.iTotalDisplayRecords = data.total;
                 	membrane.lastMod = data.lastModified;
+                	addNewFilterOptions(data.exchanges);
                 	fnCallback(data);
                 	window.setTimeout(updateCallsTablePeriodically, 1000);
                 },
@@ -497,6 +498,41 @@ $(function() {
 			updateCallsTablePeriodically();
 		}
 	});
+
+	// The options of the filter selects are rendered with the page. Add the values of calls that came in since.
+	function addNewFilterOptions(exchanges) {
+		$.each(exchanges, function(i, exc) {
+			addFilterOption('method', exc.method);
+			addFilterOption('statuscode', exc.statusCode);
+			addFilterOption('proxy', exc.proxy);
+			addFilterOption('client', exc.client);
+			addFilterOption('server', exc.server === null ? '' : exc.server);
+			addFilterOption('reqcontenttype', exc.reqContentType === null ? '' : exc.reqContentType);
+			if (exc.statusCode !== null) { // no response yet while the call is in progress
+				addFilterOption('respcontenttype', exc.respContentType === null ? '' : exc.respContentType);
+			}
+		});
+	}
+
+	function addFilterOption(name, value) {
+		var select = document.getElementById('message-filter-' + name);
+		if (!select || value === null || value === undefined) {
+			return;
+		}
+		value = String(value);
+		var before = null;
+		for (var i = 1; i < select.options.length; i++) { // options[0] is '*'
+			var existing = select.options[i].value;
+			if (existing === value) {
+				return;
+			}
+			if (before === null && (name === 'statuscode' ? Number(existing) > Number(value) : existing > value)) {
+				before = select.options[i];
+			}
+		}
+		// new Option() sets the label as text: values come from the calls and must not be parsed as HTML
+		select.add(new Option(value === '' ? 'undefined' : value, value), before);
+	}
 
 	function updateCallsTable() {
 		$('#message-stat-table').dataTable()._fnAjaxUpdate();
