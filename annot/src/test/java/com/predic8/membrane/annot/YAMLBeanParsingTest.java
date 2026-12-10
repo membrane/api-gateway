@@ -92,6 +92,23 @@ public class YAMLBeanParsingTest {
     }
 
     @Test
+    void invalidSpelInConstructorArgIsReported() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: "#{1 +}" }
+                    - { ref: "#/components/dep" }
+            """));
+        assertAnyErrorContains(ex, "Invalid SpEL expression");
+    }
+
+    @Test
     void unquotedScalarsAreAcceptedInBeanPropertiesAndConstructorArgs() {
         final var r = parse("""
             components:

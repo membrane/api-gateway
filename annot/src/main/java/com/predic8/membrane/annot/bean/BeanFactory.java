@@ -176,6 +176,8 @@ public final class BeanFactory {
                 resolved[i] = resolveValueOrRef(paramTypes[i], args.get(i).value, args.get(i).ref);
             }
             return resolved;
+        } catch (ConfigurationParsingException e) {
+            throw e; // invalid SpEL fails for every constructor, keep its message
         } catch (Exception e) {
             return null; // not compatible
         }
