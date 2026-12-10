@@ -511,7 +511,8 @@ $(function() {
 		}
 	});
 
-	// The options of the filter selects are rendered with the page. Add the values of calls that came in since.
+	// The options of the filter selects are rendered with the page. Add the values of the calls on the current page of
+	// results; calls hidden by the filters or on other pages are only picked up when the page is reloaded.
 	function addNewFilterOptions(exchanges) {
 		$.each(exchanges, function(i, exc) {
 			addFilterOption('method', exc.method);
