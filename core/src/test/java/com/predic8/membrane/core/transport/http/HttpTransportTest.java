@@ -14,12 +14,23 @@
 
 package com.predic8.membrane.core.transport.http;
 
+import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.interceptor.*;
+import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.transport.ssl.*;
 import org.junit.jupiter.api.*;
 
 import java.io.*;
+import java.net.*;
+import java.util.concurrent.*;
 
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.time.Duration.ofSeconds;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -29,7 +40,10 @@ public class HttpTransportTest {
 	private HttpTransport transport;
 
 	@BeforeEach
-	void before() {
+	void before() throws IOException {
+		// a real socket on a free port, otherwise the listener thread fails on a null server socket until it is closed
+		when(sslProvider.createServerSocket(anyInt(), anyInt(), any())).thenAnswer(invocation ->
+				new ServerSocket(0, invocation.getArgument(1), invocation.getArgument(2)));
 		var router = new DummyTestRouter();
 		transport = router.getTransport();
 	}
@@ -129,5 +143,47 @@ public class HttpTransportTest {
 		assertEquals(30000, transport.getForceSocketCloseOnHotDeployAfter());
 		transport.setForceSocketCloseOnHotDeployAfter(13);
 		assertEquals(13, transport.getForceSocketCloseOnHotDeployAfter());
+	}
+
+	/**
+	 * A handler that blocks on something other than the client connection, like the Admin Console's long poll for new
+	 * exchanges, does not notice when the connection is closed. A reload or shutdown must still end once
+	 * forceSocketCloseOnHotDeployAfter has passed.
+	 */
+	@Test
+	void closeAllEndsAfterForceCloseTimeWhenHandlerIgnoresClosedConnection() throws Exception {
+		final var entered = new CountDownLatch(1);
+		final var release = new CountDownLatch(1);
+		final var port = freePort();
+		final var router = new TestRouter();
+		final var proxy = new ServiceProxy(new ServiceProxyKey(port), null, 0);
+		proxy.getFlow().add(new AbstractInterceptor() {
+			@Override
+			public Outcome handleRequest(Exchange exc) {
+				entered.countDown();
+				try {
+					release.await();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				exc.setResponse(Response.ok().build());
+				return RETURN;
+			}
+		});
+		router.add(proxy);
+		router.start();
+		final var routerTransport = (HttpTransport) router.getTransport();
+		routerTransport.setForceSocketCloseOnHotDeployAfter(200);
+
+		try (final var client = new Socket("localhost", port)) {
+			client.getOutputStream().write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(ISO_8859_1));
+			client.getOutputStream().flush();
+			assertTrue(entered.await(10, SECONDS), "request did not reach the interceptor");
+
+			assertTimeoutPreemptively(ofSeconds(10), () -> routerTransport.closeAll(true));
+		} finally {
+			release.countDown();
+			router.stop();
+		}
 	}
 }
