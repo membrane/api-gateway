@@ -214,6 +214,19 @@ public class LineYamlErrorRenderer {
             String line = lines[i];
             String trimmed = line.trim();
 
+            // A scalar (e.g. a string list item) is written on the marker's own line
+            final var inlineValue = inlineMarkerValue(trimmed);
+            if (inlineValue != null) {
+                result.append(RED())
+                      .append("> ")
+                      .append(" ".repeat(getIndentation(line)))
+                      .append(trimmed.startsWith("- ") ? "- " : "")
+                      .append(inlineValue)
+                      .append("\n")
+                      .append(RESET());
+                continue;
+            }
+
             // Look for __ERROR_MARKER__: line (with or without array dash)
             if (trimmed.equals(MARKER_KEY + ":") || trimmed.equals("- " + MARKER_KEY + ":")) {
                 int markerIndent = getIndentation(line);
@@ -276,6 +289,17 @@ public class LineYamlErrorRenderer {
         }
 
         return result.toString().trim();
+    }
+
+    /**
+     * @return the value of a {@code __ERROR_MARKER__: value} or {@code - __ERROR_MARKER__: value}
+     * line, or {@code null} if the line is not such a line
+     */
+    private static String inlineMarkerValue(String trimmed) {
+        final var withoutDash = trimmed.startsWith("- ") ? trimmed.substring(2) : trimmed;
+        if (!withoutDash.startsWith(MARKER_KEY + ": "))
+            return null;
+        return withoutDash.substring(MARKER_KEY.length() + 2);
     }
 
     /**
