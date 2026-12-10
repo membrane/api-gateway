@@ -14,10 +14,12 @@
 
 package com.predic8.membrane.annot.yaml.parsing.source;
 
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.predic8.membrane.annot.Grammar;
 import com.predic8.membrane.annot.yaml.JsonLocationMap;
 import com.predic8.membrane.annot.yaml.ParsingContext;
+import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,7 +39,7 @@ public final class YamlDocumentReader {
     public List<ResolvedDocument> readDocuments(SourceMetadata sourceMetadata, String yaml) throws IOException {
         List<ResolvedDocument> documents = new ArrayList<>();
         JsonLocationMap jsonLocationMap = new JsonLocationMap();
-        for (JsonNode jsonNode : jsonLocationMap.parseWithLocations(yaml)) {
+        for (JsonNode jsonNode : parse(jsonLocationMap, sourceMetadata, yaml)) {
             if (jsonNode == null || jsonNode.isNull() || jsonNode.isEmpty()) {
                 log.debug("Skipping empty document. Maybe there are two --- separators but no configuration in between.");
                 continue;
@@ -49,6 +51,14 @@ public final class YamlDocumentReader {
             ));
         }
         return documents;
+    }
+
+    private static List<JsonNode> parse(JsonLocationMap jsonLocationMap, SourceMetadata sourceMetadata, String yaml) throws IOException {
+        try {
+            return jsonLocationMap.parseWithLocations(yaml);
+        } catch (JsonParseException e) {
+            throw YamlSyntaxException.of(e, yaml, sourceMetadata == null ? null : sourceMetadata.sourceFile());
+        }
     }
 
 

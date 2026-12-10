@@ -14,21 +14,31 @@
 
 package com.predic8.membrane.core.cli;
 
+import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.test.TestAppender;
 import org.apache.commons.cli.ParseException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.file.attribute.PosixFilePermissions.fromString;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 class RouterCLITest {
 
@@ -45,6 +55,59 @@ class RouterCLITest {
     void verifyYamlConfiguration() {
         assertDoesNotThrow(() ->
                 RouterCLI.verifyConfiguration("src/test/resources/configuration/dry-run.apis.yaml"));
+    }
+
+    @Test
+    void yamlSyntaxErrorIsDescribedOnceWithTheOffendingLines(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                -
+                """);
+        final var e = assertThrows(YamlSyntaxException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
+        final var description = RouterCLI.describeConfigurationParsingError(e);
+        assertTrue(description.contains("> 3 | -"), description);
+        assertFalse(description.contains("in 'reader'"), description);
+    }
+
+    /**
+     * "Could not read included file" alone does not say why: the reason is only in the cause.
+     */
+    @Test
+    void configurationErrorShowsReasonFromCause(@TempDir Path dir) throws Exception {
+        Files.write(dir.resolve("latin1.apis.yaml"), "api:\n  description: café\n".getBytes(ISO_8859_1));
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                include:
+                  - latin1.apis.yaml
+                """);
+        final var e = assertThrows(ConfigurationParsingException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
+        final var description = RouterCLI.describeConfigurationParsingError(e);
+        assertTrue(description.contains("Root cause: MalformedInputException"), description);
+    }
+
+    /**
+     * The message of an AccessDeniedException is only the path, which the message already names:
+     * the type is the reason.
+     */
+    @Test
+    @DisabledOnOs(WINDOWS)
+    void configurationErrorShowsTypeOfCauseThatOnlyNamesTheFile(@TempDir Path dir) throws Exception {
+        final var unreadable = Files.writeString(dir.resolve("unreadable.apis.yaml"), "api:\n  port: 2000\n");
+        Files.setPosixFilePermissions(unreadable, fromString("---------"));
+        assumeFalse(Files.isReadable(unreadable), "running as root");
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                include:
+                  - unreadable.apis.yaml
+                """);
+        final var e = assertThrows(ConfigurationParsingException.class, () -> RouterCLI.verifyConfiguration(config.toString()));
+        final var description = RouterCLI.describeConfigurationParsingError(e);
+        assertTrue(description.contains("Root cause: AccessDeniedException"), description);
+    }
+
+    @Test
+    void configurationErrorOmitsCauseThatRepeatsTheMessage() {
+        final var e = new ConfigurationParsingException("Invalid value: boom", new IllegalArgumentException("boom"), null);
+        assertFalse(RouterCLI.describeConfigurationParsingError(e).contains("Root cause"));
     }
 
     /**

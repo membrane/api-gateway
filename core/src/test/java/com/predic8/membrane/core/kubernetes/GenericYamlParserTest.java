@@ -40,6 +40,7 @@ import org.junit.jupiter.params.provider.*;
 
 import java.io.*;
 import java.lang.reflect.*;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.*;
 import java.util.stream.*;
@@ -77,7 +78,7 @@ public class GenericYamlParserTest {
                    target:
                     url: https://api.example.com
                 """;
-        final var e = assertThrows(IOException.class, () -> parseMembraneResources(yaml));
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
         assertFalse(e.getMessage().contains("---"), e.getMessage());
         assertTrue(e.getMessage().contains("line 5"), e.getMessage());
     }
@@ -90,7 +91,7 @@ public class GenericYamlParserTest {
                 api:
                   port: 2001
                 """;
-        final var e = assertThrows(IOException.class, () -> parseMembraneResources(yaml));
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
         assertTrue(e.getMessage().contains("must be separated by '---'"), e.getMessage());
     }
 
@@ -101,9 +102,110 @@ public class GenericYamlParserTest {
                   port: 2000
                   port: 2001
                 """;
-        final var e = assertThrows(IOException.class, () -> parseMembraneResources(yaml));
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
         assertFalse(e.getMessage().contains("---"), e.getMessage());
         assertTrue(e.getMessage().contains("port"), e.getMessage());
+    }
+
+    @Test
+    void singleDashInsteadOfDocumentSeparatorIsReportedOnceWithHint() {
+        final var yaml = """
+                api:
+                  port: 2000
+                  target:
+                    url: https://api.example.com
+                -
+                api:
+                  port: 2001
+                """;
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertEquals("Invalid YAML at line 5, column 1: expected <block end>, but found '-' (while parsing a block mapping that starts at line 1). To separate configurations, use a line with exactly '---'.", e.getMessage());
+    }
+
+    /**
+     * Unlike a single {@code -}, a longer line of dashes is read as the start of a key, so the
+     * parser reports the error on the next line and the dashes only as its context.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"--", "----", "-----"})
+    void dashLineInsteadOfDocumentSeparatorGetsHint(String dashes) {
+        final var yaml = """
+                api:
+                  port: 2000
+                %s
+                api:
+                  port: 2001
+                """.formatted(dashes);
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertTrue(e.getMessage().endsWith("To separate configurations, use a line with exactly '---'."), e.getMessage());
+    }
+
+    @Test
+    void dashListItemIsNotReportedAsMissingDocumentSeparator() {
+        final var yaml = """
+                api:
+                  port: 2000
+                - log: {}
+                """;
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertFalse(e.getMessage().contains("---"), e.getMessage());
+    }
+
+    @Test
+    void syntaxErrorReportShowsTheLinesBeforeTheError() {
+        final var yaml = """
+                api:
+                  port: 2000
+                  target:
+                    url: https://api.example.com
+                -
+                api:
+                  port: 2001
+                """;
+        final var report = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml)).getFormattedReport();
+        assertEquals("""
+                  1 | api:
+                  2 |   port: 2000
+                  3 |   target:
+                  4 |     url: https://api.example.com
+                > 5 | -
+                  6 | api:""", report);
+    }
+
+    @Test
+    void invalidCharacterIsReportedAtItsPosition() {
+        final var yaml = """
+                api:
+                  port: 2000
+                  target:
+                    url: https://api.example.com
+                  flow:
+                    - log: {}\u0000
+                """;
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertTrue(e.getMessage().startsWith("Invalid YAML at line 6, column 14: "), e.getMessage());
+        assertEquals(6, e.getLine());
+        assertEquals("""
+                  1 | api:
+                  2 |   port: 2000
+                  3 |   target:
+                  4 |     url: https://api.example.com
+                  5 |   flow:
+                > 6 |     - log: {}\u0000""", e.getFormattedReport());
+    }
+
+    @Test
+    void invalidCharacterAfterCrLfAndSupplementaryCharacterIsReportedAtItsPosition() {
+        final var yaml = "api:\r\n  port: 2000\r\n  description: 😀\u0001\r\n";
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertTrue(e.getMessage().startsWith("Invalid YAML at line 3, column 17: "), e.getMessage());
+    }
+
+    @Test
+    void syntaxErrorMessageNamesTheFile() {
+        final var file = Path.of("/tmp/example/apis.yaml");
+        final var e = assertThrows(YamlSyntaxException.class, () -> GenericYamlParser.parseMembraneResources(new ByteArrayInputStream("api:\n  port: 2000\n-\n".getBytes(UTF_8)), K8S_HELPER, file));
+        assertTrue(e.getMessage().startsWith("Invalid YAML in %s at line 3, column 1: ".formatted(file.toAbsolutePath().normalize())), e.getMessage());
     }
 
     private static List<BeanDefinition> parseMembraneResources(String yaml) throws IOException {

@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.cli;
 
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import com.predic8.membrane.core.config.spring.TrackingFileSystemXmlApplicationContext;
 import com.predic8.membrane.core.exceptions.SpringConfigurationErrorHandler;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
@@ -36,6 +37,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.List;
@@ -59,6 +61,7 @@ import static com.predic8.membrane.core.util.text.TerminalColors.*;
 import static java.lang.Integer.MAX_VALUE;
 import static java.lang.Integer.MIN_VALUE;
 import static org.apache.commons.lang3.exception.ExceptionUtils.getMessage;
+import static org.apache.commons.lang3.exception.ExceptionUtils.getRootCause;
 import static org.apache.commons.lang3.exception.ExceptionUtils.getRootCauseMessage;
 
 public class RouterCLI {
@@ -175,6 +178,10 @@ public class RouterCLI {
     private static void dryRun(MembraneCommandLine commandLine) {
         try {
             verifyConfiguration(getRulesFile(commandLine));
+        } catch (ConfigurationParsingException e) {
+            // Like on startup: the root cause would repeat the parser's own message
+            System.err.println(describeConfigurationParsingError(e));
+            System.exit(1);
         } catch (Throwable e) {
             System.err.println(getExceptionMessageWithCauses(e));
             System.exit(1);
@@ -204,6 +211,44 @@ public class RouterCLI {
         return result.toString();
     }
 
+    /**
+     * The message, the root cause if it adds something, and the highlighted YAML. The YAML is
+     * rendered on a best-effort basis: a failure there must never mask the actual error message
+     * (see #3041).
+     */
+    static String describeConfigurationParsingError(ConfigurationParsingException e) {
+        var report = "";
+        try {
+            report = e.getFormattedReport();
+        } catch (Exception ex) {
+            log.debug("Could not render YAML error report.", ex);
+        }
+        return "%s%s%s\n%s%s".formatted(RED(), e.getMessage(), RESET(), describeRootCause(e), report);
+    }
+
+    /**
+     * Some messages leave the reason to the cause, e.g. "Could not read included file" for a file
+     * that is not UTF-8. A syntax error's cause only repeats the parser's message in its own form.
+     */
+    private static String describeRootCause(ConfigurationParsingException e) {
+        if (e instanceof YamlSyntaxException)
+            return "";
+        final var root = getRootCause(e);
+        if (root == null || root == e || repeatsMessage(e, root))
+            return "";
+        return "Root cause: %s\n".formatted(getMessage(root));
+    }
+
+    /**
+     * A {@link FileSystemException} such as {@link java.nio.file.AccessDeniedException} names only the
+     * file, which the message usually names, too: the reason is its type.
+     */
+    private static boolean repeatsMessage(Exception e, Throwable root) {
+        if (root instanceof FileSystemException)
+            return false;
+        return root.getMessage() == null || String.valueOf(e.getMessage()).contains(root.getMessage());
+    }
+
     private static @NotNull Router getRouter(MembraneCommandLine commandLine) {
         try {
             return switch (commandLine.getCommand().getName()) {
@@ -219,16 +264,8 @@ public class RouterCLI {
                 log.error("Fatal error: {}", errorMsg);
             }
         } catch (ConfigurationParsingException e) {
-            // Render the highlighted YAML on a best-effort basis: a failure here must never
-            // mask the actual error message (see #3041).
-            String report = "";
-            try {
-                report = e.getFormattedReport();
-            } catch (Exception ex) {
-                log.debug("Could not render YAML error report.", ex);
-            }
             // Keep with one param to log otherwise first color code will be ignored!
-            log.error("{}", "%s%s%s\n%s".formatted(RED(), e.getMessage(), RESET(), report));
+            log.error("{}", describeConfigurationParsingError(e));
         } catch (ExitException ignored) {
             // do nothing
         } catch (InvalidOptionValueException e) {
