@@ -20,6 +20,7 @@ import com.predic8.membrane.core.interceptor.Interceptor.*;
 import com.predic8.membrane.core.interceptor.rest.*;
 import org.junit.jupiter.api.*;
 
+import java.time.*;
 import java.util.*;
 import java.util.regex.*;
 
@@ -135,6 +136,35 @@ public class LimitedMemoryExchangeStoreTest {
 
 		assertEquals(1, signalled.size());
 		assertTrue(freshStore.getLastModified() > signalled.getFirst());
+	}
+
+	/**
+	 * Under load the modification token can run ahead of wall time. After a restart the browser still sends the
+	 * old store's token, which may be greater than the new store's.
+	 */
+	@Test
+	void tokenOfAnotherStoreDoesNotWait() {
+		final var freshStore = new LimitedMemoryExchangeStore();
+		assertTimeoutPreemptively(Duration.ofSeconds(2), () -> freshStore.waitForModification(freshStore.getLastModified() + 1_000));
+	}
+
+	@Test
+	void currentTokenWaitsForTheNextModification() throws Exception {
+		final var freshStore = new LimitedMemoryExchangeStore();
+		final var waiter = new Thread(() -> {
+			try {
+				freshStore.waitForModification(freshStore.getLastModified());
+			} catch (InterruptedException ignored) {
+			}
+		});
+		waiter.start();
+		waiter.join(300);
+		assertTrue(waiter.isAlive());
+
+		freshStore.snap(Request.get("/test").buildExchange(), Flow.REQUEST);
+
+		waiter.join(2_000);
+		assertFalse(waiter.isAlive());
 	}
 
 	private static Runnable recordModification(LimitedMemoryExchangeStore store, Runnable bodyUpdatedCallback, List<Long> signalled) {

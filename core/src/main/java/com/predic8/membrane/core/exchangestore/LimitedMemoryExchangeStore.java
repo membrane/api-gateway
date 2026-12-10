@@ -337,14 +337,17 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	/**
 	 * Wait (milliseconds) until the store is modified or the timeout elapses.
 	 * Handles spurious wakeups by re-checking {@code lastModification}.
-	 * @param lastKnownModification last observed {@code lastModification} timestamp
+	 * <p>
+	 * The value is an opaque token, not a time: it can run ahead of wall time, and after a restart the client
+	 * still holds a token of the old store. Any token other than the current one returns immediately.
+	 * @param lastKnownModification last observed {@code lastModification} token
 	 */
 	@Override
 	public void waitForModification(long lastKnownModification) throws InterruptedException {
 		synchronized (this) {
-			while (lastKnownModification >= lastModification) {
+			while (lastKnownModification == lastModification) {
 				wait(WAIT_FOR_MODIFICATION_MS);
-				if (lastKnownModification >= lastModification) {
+				if (lastKnownModification == lastModification) {
 					log.debug("Still waiting after {} ms without modification (lastKnown={}, lastModification={}).", WAIT_FOR_MODIFICATION_MS, lastKnownModification, lastModification);
 				}
 			}
