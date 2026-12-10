@@ -20,6 +20,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.HeaderMap;
 import com.predic8.membrane.core.http.LazyCookieMap;
+import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.lang.groovy.GroovyBuiltInFunctions;
@@ -27,12 +29,12 @@ import com.predic8.membrane.core.lang.groovy.PathParametersMap;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxyKey;
 import com.predic8.membrane.core.openapi.util.UriTemplate;
+import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.util.text.SerializationFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -77,47 +79,83 @@ public class ScriptingUtils {
         params.put("request", exc.getRequest());
 
         if (flow == REQUEST) {
-            try {
-                var qParams = getParams(router.getConfiguration().getUriFactory(), exc);
-                params.put("params", qParams);
-                params.put("param", qParams);
-            } catch (Exception e) {
-                log.info("Cannot parse query parameter from {}", escapeControlCharsForLog(exc.getRequest().getUri()));
-            }
+            bindQueryParams(params, router, exc);
         } else if (flow == RESPONSE) {
-            var response = exc.getResponse();
-            params.put("response", response);
-            // No response yet, e.g. in an abort flow after the request flow was aborted
-            params.put("statusCode", response != null ? response.getStatusCode() : null);
+            bindResponse(params, exc.getResponse());
         }
 
-        if (msg != null) {
-            params.put("message", msg);
-            params.put("body", new LazyBody(msg));
-            var headerMap = new HeaderMap(msg.getHeader());
-            params.put("header", headerMap);
-            params.put("headers", headerMap);
-            var cookieMap = new LazyCookieMap(msg.getHeader());
-            params.put("cookie", cookieMap);
-            params.put("cookies", cookieMap);
-            if (includeJsonObject) {
-                try {
-                    log.debug("Parsing body as JSON for scripting plugins");
-                    try (final var body = msg.getBodyAsStreamDecoded()) {
-                        params.put("json", om.readValue(readInputStream(body), Object.class));
-                    }
-                } catch (Exception e) {
-                    log.info("Can't parse body as JSON: {}", e.getMessage());
-                }
-            }
-        } else {
-            // No message, e.g. no response in an abort flow. Bind null, so a script can test for it instead of
-            // failing on an undefined variable
-            for (var key : List.of("message", "body", "header", "headers", "cookie", "cookies", "json")) {
-                params.put(key, null);
-            }
+        bindMessage(params, msg);
+        // Without a message json is bound to null like the other message variables, whether requested or not
+        if (includeJsonObject || msg == null) {
+            bindJson(params, msg);
         }
 
+        bindProperties(params, exc);
+
+        params.put("pathParam", new PathParametersMap(exc));
+
+        // "fn" is the special key used to set the Groovy Binding.
+        // The Groovy Binding allows function invocation in Groovy scripts with ${functionname()} .
+        params.put(BINDING, new GroovyBuiltInFunctions(exc, flow, interceptor, params) {
+            @Override
+            public Object escape(Object o) {
+                return serialization.apply(o);
+            }
+        });
+
+        return params;
+    }
+
+    private static void bindQueryParams(Map<String, Object> params, Router router, Exchange exc) {
+        try {
+            final var qParams = getParams(router.getConfiguration().getUriFactory(), exc);
+            params.put("params", qParams);
+            params.put("param", qParams);
+        } catch (Exception e) {
+            log.info("Cannot parse query parameter from {}", escapeControlCharsForLog(exc.getRequest().getUri()));
+        }
+    }
+
+    private static void bindResponse(Map<String, Object> params, Response response) {
+        params.put("response", response);
+        // No response yet, e.g. in an abort flow after the request flow was aborted
+        params.put("statusCode", response != null ? response.getStatusCode() : null);
+    }
+
+    /**
+     * Binds null without a message, e.g. no response in an abort flow, so a script can test for it instead of failing
+     * on an undefined variable
+     */
+    private static void bindMessage(Map<String, Object> params, Message msg) {
+        params.put("message", msg);
+        params.put("body", msg != null ? new LazyBody(msg) : null);
+        final var headerMap = msg != null ? new HeaderMap(msg.getHeader()) : null;
+        params.put("header", headerMap);
+        params.put("headers", headerMap);
+        final var cookieMap = msg != null ? new LazyCookieMap(msg.getHeader()) : null;
+        params.put("cookie", cookieMap);
+        params.put("cookies", cookieMap);
+    }
+
+    /**
+     * Binds null without a message, leaves json unbound if the body is no JSON
+     */
+    private static void bindJson(Map<String, Object> params, Message msg) {
+        if (msg == null) {
+            params.put("json", null);
+            return;
+        }
+        try {
+            log.debug("Parsing body as JSON for scripting plugins");
+            try (final var body = msg.getBodyAsStreamDecoded()) {
+                params.put("json", om.readValue(readInputStream(body), Object.class));
+            }
+        } catch (Exception e) {
+            log.info("Can't parse body as JSON: {}", e.getMessage());
+        }
+    }
+
+    private static void bindProperties(Map<String, Object> params, Exchange exc) {
         /*
           properties does not work in Groovy based Template Interceptor!
           Reason: properties is a special built-in property in Groovy. Every Groovy object has a properties property
@@ -133,19 +171,6 @@ public class ScriptingUtils {
 
         // Shortcut for 'for' loops
         params.put("it", exc.getProperty("it"));
-
-        params.put("pathParam", new PathParametersMap(exc));
-
-        // "fn" is the special key used to set the Groovy Binding.
-        // The Groovy Binding allows function invocation in Groovy scripts with ${functionname()} .
-        params.put(BINDING, new GroovyBuiltInFunctions(exc, flow, interceptor, params) {
-            @Override
-            public Object escape(Object o) {
-                return serialization.apply(o);
-            }
-        });
-
-        return params;
     }
 
     public static Map<String, String> extractPathParameters(Exchange exchange) {
@@ -163,7 +188,6 @@ public class ScriptingUtils {
 
         // Log does only show up if path parameters are used in an expression
         log.info("No path parameters extracted: uriTemplate {}, path {}", ap.getPath().getUri(), path);
-        // Add map to avoid a second parsing
         return emptyMap();
     }
 
