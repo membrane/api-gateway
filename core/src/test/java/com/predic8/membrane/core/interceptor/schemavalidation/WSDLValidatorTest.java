@@ -532,6 +532,39 @@ public class WSDLValidatorTest {
     }
 
     /**
+     * SOAP encoding toolkits declare the type of faultstring explicitly. The SOAP 1.1 schema
+     * declares faultstring as xs:string, so xsi:type="xsd:string" is valid there.
+     */
+    @Test
+    void fault11FaultStringWithExplicitStringType() throws Exception {
+        final var exc = getResponseExchange(soap11("""
+                <s11:Fault xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+                    <faultcode>Server</faultcode>
+                    <faultstring xsi:type="xsd:string">City not found</faultstring>
+                </s11:Fault>
+                """));
+
+        assertEquals(CONTINUE, createValidator(CITIES_WSDL, null, false).validateMessage(exc, RESPONSE));
+        dumpResonseBody(exc);
+    }
+
+    /**
+     * An explicit type must still be a string type, as in the SOAP 1.1 schema.
+     */
+    @Test
+    void fault11FaultStringWithExplicitNonStringType() throws Exception {
+        final var exc = getResponseExchange(soap11("""
+                <s11:Fault xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+                    <faultcode>Server</faultcode>
+                    <faultstring xsi:type="xsd:int">42</faultstring>
+                </s11:Fault>
+                """));
+
+        assertEquals(ABORT, createValidator(CITIES_WSDL, null, false).validateMessage(exc, RESPONSE));
+        dumpResonseBody(exc);
+    }
+
+    /**
      * Only faultstring may carry xml:lang; the other fault children stay as strict as the
      * WS-I corrected schema.
      */

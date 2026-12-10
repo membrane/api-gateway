@@ -4,24 +4,21 @@
   response/request is a well-formed SOAP 1.1 fault before validating its <detail> content
   against the WSDL's own embedded schemas. This is not the full SOAP 1.1 envelope schema —
   only the Fault element is modeled, since that's the only part WSDLValidator validates
-  structurally. faultstring follows the WS-I Basic Profile 1.1 corrected SOAP 1.1 schema
-  (http://ws-i.org/profiles/basic/1.1/soap-envelope-2004-01-21.xsd), which allows xml:lang on it
-  (R1016); the schema at the SOAP 1.1 namespace URL does not. The xml:lang import is served from
-  the bundled xml.xsd (see xml.xsd in this package) via WSDLValidator's resource resolver.
+  structurally. WSDLValidator also accepts a fault that matches soap11-fault-wsi.xsd, which allows
+  xml:lang on faultstring. Both are needed: this shape alone rejects xml:lang, and the WS-I shape
+  alone rejects xsi:type="xs:string" on faultstring.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            xmlns:tns="http://schemas.xmlsoap.org/soap/envelope/"
            targetNamespace="http://schemas.xmlsoap.org/soap/envelope/"
            elementFormDefault="unqualified">
 
-    <xs:import namespace="http://www.w3.org/XML/1998/namespace"/>
-
     <xs:element name="Fault" type="tns:Fault"/>
 
     <xs:complexType name="Fault">
         <xs:sequence>
             <xs:element name="faultcode" type="xs:QName"/>
-            <xs:element name="faultstring" type="tns:FaultString"/>
+            <xs:element name="faultstring" type="xs:string"/>
             <xs:element name="faultactor" type="xs:anyURI" minOccurs="0"/>
             <xs:element name="detail" minOccurs="0">
                 <xs:complexType>
@@ -32,13 +29,5 @@
                 </xs:complexType>
             </xs:element>
         </xs:sequence>
-    </xs:complexType>
-
-    <xs:complexType name="FaultString">
-        <xs:simpleContent>
-            <xs:extension base="xs:string">
-                <xs:attribute ref="xml:lang"/>
-            </xs:extension>
-        </xs:simpleContent>
     </xs:complexType>
 </xs:schema>
