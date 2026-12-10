@@ -122,6 +122,24 @@ public class GenericYamlParserTest {
         assertEquals("Invalid YAML at line 5, column 1: expected <block end>, but found '-' (while parsing a block mapping that starts at line 1). To separate configurations, use a line with exactly '---'.", e.getMessage());
     }
 
+    /**
+     * Unlike a single {@code -}, a longer line of dashes is read as the start of a key, so the
+     * parser reports the error on the next line and the dashes only as its context.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"--", "----", "-----"})
+    void dashLineInsteadOfDocumentSeparatorGetsHint(String dashes) {
+        final var yaml = """
+                api:
+                  port: 2000
+                %s
+                api:
+                  port: 2001
+                """.formatted(dashes);
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertTrue(e.getMessage().endsWith("To separate configurations, use a line with exactly '---'."), e.getMessage());
+    }
+
     @Test
     void dashListItemIsNotReportedAsMissingDocumentSeparator() {
         final var yaml = """

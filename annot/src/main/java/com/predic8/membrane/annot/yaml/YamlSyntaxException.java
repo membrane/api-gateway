@@ -56,7 +56,7 @@ public class YamlSyntaxException extends ConfigurationParsingException {
         final var lines = yaml.lines().toList();
         final var location = Location.of(e);
         return new YamlSyntaxException(
-                describe(e, location, lineAt(lines, location.line()), sourceFile),
+                describe(e, location, lines, sourceFile),
                 e,
                 location.line(),
                 lines,
@@ -85,13 +85,13 @@ public class YamlSyntaxException extends ConfigurationParsingException {
         return report.toString();
     }
 
-    private static String describe(JsonParseException e, Location location, String lineText, Path sourceFile) {
+    private static String describe(JsonParseException e, Location location, List<String> lines, Path sourceFile) {
         final var message = "Invalid YAML%s at line %d, column %d: %s".formatted(
                 sourceFile == null ? "" : " in " + sourceFile.toAbsolutePath().normalize(),
                 location.line(),
                 location.column(),
                 location.problem());
-        final var hint = hint(e, lineText);
+        final var hint = hint(e, location, lines);
         if (hint == null)
             return message;
         return (message.endsWith(".") ? message.substring(0, message.length() - 1) : message) + ". " + hint;
@@ -99,14 +99,20 @@ public class YamlSyntaxException extends ConfigurationParsingException {
 
     /**
      * Hints at a document separator only where it was obviously meant (#3576): a second top-level
-     * key of the same name, or a line of dashes that is not exactly {@code ---}.
+     * key of the same name, or a line of dashes that is not exactly {@code ---}. A single
+     * {@code -} is reported on its own line; longer dashes start a key, so the error is reported on
+     * the next line and the dashes are the line of its context.
      */
-    private static String hint(JsonParseException e, String lineText) {
+    private static String hint(JsonParseException e, Location location, List<String> lines) {
         if (isDuplicateTopLevelKey(e))
             return "Multiple configurations must be separated by '---'.";
-        if (lineText.matches("-+\\s*") && !lineText.matches("---\\s*"))
+        if (isMalformedSeparator(lineAt(lines, location.line())) || isMalformedSeparator(lineAt(lines, location.contextLine())))
             return "To separate configurations, use a line with exactly '---'.";
         return null;
+    }
+
+    private static boolean isMalformedSeparator(String lineText) {
+        return lineText.matches("-+\\s*") && !lineText.matches("---\\s*");
     }
 
     private static boolean isDuplicateTopLevelKey(JsonParseException e) {
@@ -125,14 +131,15 @@ public class YamlSyntaxException extends ConfigurationParsingException {
      * lines. Only the problem and, if the parser was inside a construct, where that construct
      * starts, are kept.
      */
-    private record Location(int line, int column, String problem) {
+    private record Location(int line, int column, String problem, int contextLine) {
 
         static Location of(JsonParseException e) {
             if (e.getCause() instanceof MarkedYAMLException m && m.getProblemMark() != null && m.getProblem() != null) {
                 // SnakeYAML counts from 0, Jackson and editors from 1
-                return new Location(m.getProblemMark().getLine() + 1, m.getProblemMark().getColumn() + 1, m.getProblem() + context(m));
+                return new Location(m.getProblemMark().getLine() + 1, m.getProblemMark().getColumn() + 1, m.getProblem() + context(m),
+                        m.getContextMark() == null ? 0 : m.getContextMark().getLine() + 1);
             }
-            return new Location(e.getLocation().getLineNr(), e.getLocation().getColumnNr(), e.getOriginalMessage());
+            return new Location(e.getLocation().getLineNr(), e.getLocation().getColumnNr(), e.getOriginalMessage(), 0);
         }
 
         private static String context(MarkedYAMLException m) {
