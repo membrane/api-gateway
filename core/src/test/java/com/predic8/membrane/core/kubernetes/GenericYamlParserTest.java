@@ -173,6 +173,35 @@ public class GenericYamlParserTest {
     }
 
     @Test
+    void invalidCharacterIsReportedAtItsPosition() {
+        final var yaml = """
+                api:
+                  port: 2000
+                  target:
+                    url: https://api.example.com
+                  flow:
+                    - log: {}\u0000
+                """;
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertTrue(e.getMessage().startsWith("Invalid YAML at line 6, column 14: "), e.getMessage());
+        assertEquals(6, e.getLine());
+        assertEquals("""
+                  1 | api:
+                  2 |   port: 2000
+                  3 |   target:
+                  4 |     url: https://api.example.com
+                  5 |   flow:
+                > 6 |     - log: {}\u0000""", e.getFormattedReport());
+    }
+
+    @Test
+    void invalidCharacterAfterCrLfAndSupplementaryCharacterIsReportedAtItsPosition() {
+        final var yaml = "api:\r\n  port: 2000\r\n  description: 😀\u0001\r\n";
+        final var e = assertThrows(YamlSyntaxException.class, () -> parseMembraneResources(yaml));
+        assertTrue(e.getMessage().startsWith("Invalid YAML at line 3, column 17: "), e.getMessage());
+    }
+
+    @Test
     void syntaxErrorMessageNamesTheFile() {
         final var file = Path.of("/tmp/example/apis.yaml");
         final var e = assertThrows(YamlSyntaxException.class, () -> GenericYamlParser.parseMembraneResources(new ByteArrayInputStream("api:\n  port: 2000\n-\n".getBytes(UTF_8)), K8S_HELPER, file));

@@ -17,6 +17,7 @@ package com.predic8.membrane.annot.yaml;
 import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonParser;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
+import org.yaml.snakeyaml.reader.ReaderException;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -54,7 +55,7 @@ public class YamlSyntaxException extends ConfigurationParsingException {
      */
     public static YamlSyntaxException of(JsonParseException e, String yaml, Path sourceFile) {
         final var lines = yaml.lines().toList();
-        final var location = Location.of(e);
+        final var location = Location.of(e, yaml);
         return new YamlSyntaxException(
                 describe(e, location, lines, sourceFile),
                 e,
@@ -133,13 +134,36 @@ public class YamlSyntaxException extends ConfigurationParsingException {
      */
     private record Location(int line, int column, String problem, int contextLine) {
 
-        static Location of(JsonParseException e) {
+        static Location of(JsonParseException e, String yaml) {
             if (e.getCause() instanceof MarkedYAMLException m && m.getProblemMark() != null && m.getProblem() != null) {
                 // SnakeYAML counts from 0, Jackson and editors from 1
                 return new Location(m.getProblemMark().getLine() + 1, m.getProblemMark().getColumn() + 1, m.getProblem() + context(m),
                         m.getContextMark() == null ? 0 : m.getContextMark().getLine() + 1);
             }
+            if (e.getCause() instanceof ReaderException r)
+                return at(yaml, r.getPosition(), r.getMessage());
             return new Location(e.getLocation().getLineNr(), e.getLocation().getColumnNr(), e.getOriginalMessage(), 0);
+        }
+
+        /**
+         * SnakeYAML reports a character it does not accept by its offset from the start of the text,
+         * in code points. Lines end where {@link String#lines()}, which cuts the excerpt, ends them.
+         */
+        private static Location at(String yaml, int position, String problem) {
+            var line = 1;
+            var lineStart = 0;
+            var offset = 0;
+            for (var i = 0; i < yaml.length() && offset < position; offset++) {
+                final var c = yaml.codePointAt(i);
+                i += Character.charCount(c);
+                if (c == '\r' && i < yaml.length() && yaml.charAt(i) == '\n')
+                    continue; // the '\n' ends the line
+                if (c == '\n' || c == '\r') {
+                    line++;
+                    lineStart = offset + 1;
+                }
+            }
+            return new Location(line, position - lineStart + 1, problem, 0);
         }
 
         private static String context(MarkedYAMLException m) {
