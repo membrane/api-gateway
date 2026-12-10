@@ -466,6 +466,12 @@ $(function() {
                 	membrane.lastMod = data.lastModified;
                 	addNewFilterOptions(data.exchanges);
                 	fnCallback(data);
+                	if (getParam('iDisplayStart') > 0 && getParam('iDisplayStart') >= data.total) {
+                		// the calls of this page are gone, e.g. after a restart: load the last page that has calls,
+                		// whose request schedules the next update itself
+                		oSettings.oInstance.fnPageChange('last');
+                		return;
+                	}
                 	window.setTimeout(updateCallsTablePeriodically, 1000);
                 },
                 "error": function(xhr, textStatus) {
