@@ -27,6 +27,7 @@ import java.net.*;
 import java.util.concurrent.*;
 
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.time.Duration.ofSeconds;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -153,8 +154,9 @@ public class HttpTransportTest {
 	void closeAllEndsAfterForceCloseTimeWhenHandlerIgnoresClosedConnection() throws Exception {
 		final var entered = new CountDownLatch(1);
 		final var release = new CountDownLatch(1);
+		final var port = freePort();
 		final var router = new TestRouter();
-		final var proxy = new ServiceProxy(new ServiceProxyKey(3071), null, 0);
+		final var proxy = new ServiceProxy(new ServiceProxyKey(port), null, 0);
 		proxy.getFlow().add(new AbstractInterceptor() {
 			@Override
 			public Outcome handleRequest(Exchange exc) {
@@ -173,7 +175,7 @@ public class HttpTransportTest {
 		final var routerTransport = (HttpTransport) router.getTransport();
 		routerTransport.setForceSocketCloseOnHotDeployAfter(200);
 
-		try (final var client = new Socket("localhost", 3071)) {
+		try (final var client = new Socket("localhost", port)) {
 			client.getOutputStream().write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes(ISO_8859_1));
 			client.getOutputStream().flush();
 			assertTrue(entered.await(10, SECONDS), "request did not reach the interceptor");
