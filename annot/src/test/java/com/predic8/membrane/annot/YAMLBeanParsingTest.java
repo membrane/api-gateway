@@ -13,14 +13,21 @@
    limitations under the License. */
 package com.predic8.membrane.annot;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import com.networknt.schema.SchemaRegistry;
 import com.predic8.membrane.annot.util.CompilerHelper;
+import com.predic8.membrane.annot.util.CompilerResult;
 import com.predic8.membrane.annot.beanregistry.BeanRegistry;
+import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.annot.yaml.YamlSchemaValidationException;
 import org.junit.jupiter.api.*;
 
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.List;
 
+import static com.networknt.schema.SpecificationVersion.DRAFT_2020_12;
 import static com.predic8.membrane.annot.SpringConfigurationXSDGeneratingAnnotationProcessorTest.MC_MAIN_DEMO;
 import static com.predic8.membrane.annot.util.CompilerHelper.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -65,6 +72,190 @@ public class YAMLBeanParsingTest {
         assertEquals(1.5d, ((Number) call(myBean, "getD")).doubleValue());
         assertNotNull(call(myBean, "getDep"));
         assertEquals("Dep", call(myBean, "getDep").getClass().getSimpleName());
+    }
+
+    @Test
+    void spelIsEvaluatedInBeanPropertiesAndConstructorArgs() {
+        final var r = parse("""
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: "#{env.MEMBRANE_SPEL_TEST ?: '8080'}" }
+                    - { ref: "#/components/dep" }
+                  properties:
+                    - { name: "name", value: "prefix-#{env.MEMBRANE_SPEL_TEST ?: 'X'}-suffix" }
+                    - { name: "l", value: "#{env.MEMBRANE_SPEL_TEST ?: '7'}" }
+            """);
+
+        final var myBean = r.resolve("#/components/myBean");
+        assertEquals(8080, ((Number) call(myBean, "getPort")).intValue());
+        assertEquals("prefix-X-suffix", call(myBean, "getName"));
+        assertEquals(7L, ((Number) call(myBean, "getL")).longValue());
+    }
+
+    @Test
+    void invalidSpelInConstructorArgIsReported() {
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: "#{1 +}" }
+                    - { ref: "#/components/dep" }
+            """));
+        assertAnyErrorContains(ex, "Bean com.predic8.membrane.demo.MyBean, constructor argument 1:", "Invalid SpEL expression");
+    }
+
+    @Test
+    void invalidSpelInPropertyNamesTheProperty() {
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "name", value: "#{1 +}" }
+            """));
+        assertAnyErrorContains(ex, "Bean com.predic8.membrane.demo.WithFields, property 'name':", "Invalid SpEL expression");
+    }
+
+    @Test
+    void spelIsEvaluatedForFieldsWithoutSetter() {
+        final var bean = parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "name", value: "#{'a' + 'b'}" }
+                    - { name: "port", value: "#{'80' + '80'}" }
+            """).resolve("#/components/r");
+        assertEquals("ab", call(bean, "getName"));
+        assertEquals(8080, call(bean, "getPort"));
+    }
+
+    @Test
+    void failedFieldConversionDoesNotExposeEvaluatedValue() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "port", value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "property 'port'", "#{'s3c' + 'r3t'}");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void invalidSpelIsReportedEvenIfAnEarlierConstructorArgDoesNotConvert() {
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
+            components:
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: "abc" }
+                    - { value: "#{1 +}" }
+            """));
+        assertAnyErrorContains(ex, "constructor argument 2:", "Invalid SpEL expression");
+    }
+
+    @Test
+    void failedConversionDoesNotExposeEvaluatedValue() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: 8080 }
+                    - { ref: "#/components/dep" }
+                  properties:
+                    - { name: "l", value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "property 'l'", "#{'s3c' + 'r3t'}");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void setterRejectingEvaluatedValueDoesNotExposeIt() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.Rejecting
+                  properties:
+                    - { name: "value", value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "property 'value'", "#{'s3c' + 'r3t'}");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void constructorRejectingEvaluatedValueDoesNotExposeIt() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.Rejecting
+                  constructorArgs:
+                    - { value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "Rejecting rejected its arguments");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void setterRejectingLiteralValueKeepsItsCause() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.Rejecting
+                  properties:
+                    - { name: "value", value: "plain" }
+            """));
+        assertAnyErrorContains(ex, "bad value: plain");
+    }
+
+    @Test
+    void unquotedScalarsAreAcceptedInBeanPropertiesAndConstructorArgs() throws IOException {
+        final var yaml = """
+            components:
+              dep:
+                bean:
+                  class: com.predic8.membrane.demo.Dep
+              myBean:
+                bean:
+                  class: com.predic8.membrane.demo.MyBean
+                  constructorArgs:
+                    - { value: 8080 }
+                    - { ref: "#/components/dep" }
+                  properties:
+                    - { name: "l", value: 7 }
+                    - { name: "d", value: 1.5 }
+            """;
+        final var result = compileBeanDemo();
+        assertSchemaValid(result, yaml);
+
+        final var myBean = parseYAML(result, yaml).resolve("#/components/myBean");
+        assertEquals(8080, ((Number) call(myBean, "getPort")).intValue());
+        assertEquals(7L, ((Number) call(myBean, "getL")).longValue());
+        assertEquals(1.5d, ((Number) call(myBean, "getD")).doubleValue());
     }
 
     @Test
@@ -127,10 +318,24 @@ public class YAMLBeanParsingTest {
 
 
     private BeanRegistry parse(String yaml) {
+        return parseYAML(compileBeanDemo(), yaml);
+    }
+
+    private static CompilerResult compileBeanDemo() {
         var sources = splitSources(MC_MAIN_DEMO + BEAN_DEMO_SOURCES);
         var result = CompilerHelper.compile(sources, false);
         assertCompilerResult(true, result);
-        return parseYAML(result, yaml);
+        return result;
+    }
+
+    private static void assertSchemaValid(CompilerResult result, String yaml) throws IOException {
+        try (var is = result.classLoader().getResourceAsStream("com/predic8/membrane/demo/config/json/membrane.schema.json")) {
+            assertNotNull(is, "membrane.schema.json was not generated");
+            final var errors = SchemaRegistry.withDefaultDialect(DRAFT_2020_12)
+                    .getSchema(new ObjectMapper().readTree(is))
+                    .validate(new YAMLMapper().readTree(yaml));
+            assertTrue(errors.isEmpty(), () -> "Expected YAML to match the schema, but got " + errors);
+        }
     }
 
     private static Object firstBeanBySimpleName(BeanRegistry r, String simpleName) {
@@ -174,6 +379,11 @@ public class YAMLBeanParsingTest {
         for (var n : needles)
             assertTrue(msg.toLowerCase().contains(n.toLowerCase()),
                     () -> "Expected error to contain '" + n + "' but was: " + msg);
+    }
+
+    private static void assertNotInExceptionChain(Throwable ex, String text) {
+        for (Throwable t = ex; t != null; t = t.getCause())
+            assertFalse(String.valueOf(t.getMessage()).contains(text), () -> "'%s' exposed in: %s".formatted(text, ex));
     }
 
     private Throwable getRootCause(Throwable e) {
@@ -223,6 +433,23 @@ public class YAMLBeanParsingTest {
             private void setL(long l) { this.l = l; }
 
             public double getD() { return d; }
+        }
+        ---
+        package com.predic8.membrane.demo;
+
+        public class WithFields {
+            private int port;
+            private String name;
+            public int getPort() { return port; }
+            public String getName() { return name; }
+        }
+        ---
+        package com.predic8.membrane.demo;
+
+        public class Rejecting {
+            public Rejecting() {}
+            public Rejecting(String value) { throw new IllegalArgumentException("bad value: " + value); }
+            public void setValue(String value) { throw new IllegalArgumentException("bad value: " + value); }
         }
         ---
         package com.predic8.membrane.demo;

@@ -18,13 +18,15 @@ import javax.annotation.processing.ProcessingEnvironment;
 
 public class BeanClassGenerator extends ClassGenerator{
 
+    static final String CLASS_NAME = "Bean";
+
     public BeanClassGenerator(ProcessingEnvironment processingEnv) {
         super(processingEnv);
     }
 
     @Override
     protected String getClassName() {
-        return "Bean";
+        return CLASS_NAME;
     }
 
     @Override
