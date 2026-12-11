@@ -132,6 +132,10 @@ public class Schemas {
 		for (ChildElementInfo cei : i.getChildElementSpecs()) {
             if (cei.isList() && cei.getTypeDeclaration().getKind() == javax.lang.model.element.ElementKind.ENUM)
                 continue;
+            // A list of plain strings (e.g. propertyPlaceholder) has no XML form. Its wildcard would make the
+            // content model ambiguous next to another foreign child.
+            if (cei.isList() && cei.getTypeDeclaration().getQualifiedName().contentEquals("java.lang.String"))
+                continue;
 			w.append("<xsd:choice" + (cei.isRequired() ? " minOccurs=\"1\"" : " minOccurs=\"0\"") + (cei.isList() ? " maxOccurs=\"unbounded\"" : "") + ">\r\n");
 			assembleDocumentation(w, cei);
 			for (ElementInfo ei : main.getChildElementDeclarations().get(cei.getTypeDeclaration()).getElementInfo()) {

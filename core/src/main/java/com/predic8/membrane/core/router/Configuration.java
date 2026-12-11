@@ -181,7 +181,7 @@ public class Configuration {
      * @description Properties files whose entries can be used in the configuration as
      * <code>#{props.name}</code>, e.g. <code>#{props.db.url}</code>. Keys that are not valid
      * identifiers can be read with brackets: <code>#{props['db-url']}</code>. Relative paths are resolved
-     * against the location of the configuration file. Values inside <code>configuration</code> itself
+     * against the file that declares <code>configuration</code>, which may be an included file. Files are read as UTF-8. Values inside <code>configuration</code> itself
      * cannot use these properties. With <code>hotDeploy</code>, changing one of these files reloads the configuration.
      * @example [conf/app.properties, conf/secrets.properties]
      */

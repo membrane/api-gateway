@@ -50,7 +50,7 @@ public final class ScalarValueConverter {
             return node.isTextual() ? spelEvaluator(ctx).resolve(node.asText(), String.class) : node.asText();
 
         if (wanted.isEnum())
-            return parseEnum(wanted, node);
+            return parseEnum(wanted, node.isTextual() ? evaluateSpelForString(ctx, key, node.asText()) : node.asText());
 
         if (node.isTextual())
             return coerceTextual(ctx, setter, node, key, wanted);
@@ -209,8 +209,8 @@ public final class ScalarValueConverter {
      * Parses enum values case-insensitively.
      */
     @SuppressWarnings("unchecked")
-    private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, JsonNode node) throws WrongEnumConstantException {
-        String value = node.asText().toUpperCase(ROOT);
+    private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, String text) throws WrongEnumConstantException {
+        final var value = String.valueOf(text).toUpperCase(ROOT);
         try {
             return Enum.valueOf((Class<E>) enumClass, value);
         } catch (IllegalArgumentException e) {

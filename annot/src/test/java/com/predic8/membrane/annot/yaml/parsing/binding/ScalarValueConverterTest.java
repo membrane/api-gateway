@@ -76,6 +76,11 @@ class ScalarValueConverterTest {
         assertEquals(1L, value);
     }
 
+    @Test
+    void enumValueIsEvaluatedBeforeConversion() throws Exception {
+        assertEquals(FAST, coerce("\"#{'fa' + 'st'}\"", Mode.class));
+    }
+
     @ParameterizedTest
     @MethodSource("directlyConvertedOtherAttributes")
     void otherAttributeValueIsConvertedAccordingToMapValueType(

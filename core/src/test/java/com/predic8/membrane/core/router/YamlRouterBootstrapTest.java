@@ -24,6 +24,7 @@ import java.nio.file.Path;
 
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadSnapshotIntoRouter;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -234,6 +235,65 @@ class YamlRouterBootstrapTest {
         final var source = loadIntoRouter(new DefaultRouter(), config.toString());
 
         assertTrue(source.trackedFiles().contains(properties.toAbsolutePath().normalize()), () -> "Tracked: " + source.trackedFiles());
+    }
+
+    @Test
+    void propertyPlaceholderFileNameMayContainSpaces() throws Exception {
+        Files.writeString(tempDir.resolve("app settings.properties"), "api.name=orders\n");
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app settings.properties
+                ---
+                internal:
+                  name: "#{props.api.name}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("orders", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderFilesAreReadAsUtf8() throws Exception {
+        Files.writeString(tempDir.resolve("app.properties"), "größe=groß\n", UTF_8);
+
+        final var proxy = loadSingleProxy("""
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                ---
+                internal:
+                  name: "#{props.größe ?: 'missing'}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("groß", proxy.getName());
+    }
+
+    @Test
+    void propertyPlaceholderIsResolvedAgainstIncludingFile() throws Exception {
+        final var conf = Files.createDirectories(tempDir.resolve("conf"));
+        Files.writeString(conf.resolve("app.properties"), "api.name=orders\n");
+        Files.writeString(conf.resolve("global.yaml"), """
+                configuration:
+                  propertyPlaceholder:
+                    - app.properties
+                """);
+
+        final var proxy = loadSingleProxy("""
+                include:
+                  - conf/global.yaml
+                ---
+                internal:
+                  name: "#{props.api.name}"
+                  target:
+                    url: https://example.com
+                """);
+
+        assertEquals("orders", proxy.getName());
     }
 
     private AbstractServiceProxy loadSingleProxy(String yaml) throws Exception {
