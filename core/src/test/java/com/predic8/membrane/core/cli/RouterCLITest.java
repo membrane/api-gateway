@@ -255,4 +255,22 @@ class RouterCLITest {
             setProperties(Map.of());
         }
     }
+
+    @Test
+    void dryRunEvaluatesPropertyForEnumValue(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                  flow:
+                    - log:
+                        level: "#{props.level}"
+                """);
+        final var properties = Files.writeString(dir.resolve("app.properties"), "level=INFO");
+        setProperties(RouterCLI.loadPropertyFiles(List.of(properties.toString())));
+        try {
+            assertDoesNotThrow(() -> RouterCLI.verifyConfiguration(config.toString()));
+        } finally {
+            setProperties(Map.of());
+        }
+    }
 }

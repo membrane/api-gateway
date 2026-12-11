@@ -98,6 +98,17 @@ class ScalarValueConverterTest {
     }
 
     @Test
+    void enumValueIsEvaluatedAsSpelBeforeConversion() throws Exception {
+        assertEquals(FAST, coerce("\"#{'fa' + 'st'}\"", Mode.class));
+    }
+
+    @Test
+    void enumValueRejectsSpelEvaluatingToNull() {
+        var e = assertThrows(ConfigurationParsingException.class, () -> coerce("\"#{null}\"", Mode.class));
+        assertEquals("SpEL for 'value' evaluated to null, but 'value' expects Mode.", e.getMessage());
+    }
+
+    @Test
     void stringOtherAttributeRejectsNestedObject() {
         assertThrows(ConfigurationParsingException.class,
                 () -> coerceOtherAttribute(StringAttributes.class, "{\"nested\":true}"));
