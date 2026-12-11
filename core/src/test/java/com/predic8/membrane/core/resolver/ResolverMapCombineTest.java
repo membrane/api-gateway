@@ -61,6 +61,26 @@ public class ResolverMapCombineTest {
         assertEquals(current + wl("\\a b\\e","/a b/e"), combine("a b/c d","e"));
     }
 
+    @Test
+    void absolutePlusFileWithSpace() {
+        assertEquals("/foo/b c/d.json", combine("/foo/", "b c/d.json"));
+    }
+
+    /**
+     * The file resolver decodes the location when it opens it, so combine must keep escapes.
+     */
+    @Test
+    void absolutePlusEscapedFile() {
+        assertEquals("/foo/animal%2Btype.json", combine("/foo/", "animal%2Btype.json"));
+        assertEquals("/foo/100%25.json", combine("/foo/", "100%25.json"));
+    }
+
+    @Test
+    void kubernetesLocationIsKept() {
+        assertEquals("kubernetes:secret:ns/name/key", combine("/foo/", "kubernetes:secret:ns/name/key"));
+        assertEquals("kubernetes:secret:ns/name/key", combine("file:/a/b", "kubernetes:secret:ns/name/key"));
+    }
+
     // File paths
 
     @Test

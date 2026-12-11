@@ -34,6 +34,9 @@ import org.springframework.beans.BeansException;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationContextAware;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import static com.predic8.membrane.core.exceptions.BodyFailureProblems.bodyFailure;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -42,6 +45,9 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.BeanDefinitionBasePathUtil.resolveBaseLocation;
+import static com.predic8.membrane.core.util.FileUtil.startsWithSlash;
+import static com.predic8.membrane.core.util.OSUtil.isWindowsAbsolutePath;
+import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 
 /**
@@ -148,7 +154,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         }
         if (jsonSchema != null) {
             return new JSONYAMLSchemaValidator(resourceResolver, combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), jsonSchema), createFailureHandler(), schemaVersion, errorDetailsPolicy()) {{
-                if(schemaMappings != null) setSchemaMappings(schemaMappings.getSchemaMap());
+                if(schemaMappings != null) setSchemaMappings(resolveSchemaMappingLocations());
             }};
         }
         if (schematron != null) {
@@ -165,6 +171,26 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     private static void logIgnoringRefSchemas() {
         log.warn("Ignoring 'referenceSchemas': schema references are only supported for JSON/YAML validators");
+    }
+
+    /**
+     * Resolves each relative mapped location against the configuration file that declares the
+     * mapping entry, like {@code jsonSchema}. For mappings or entries referenced from a component in
+     * another file, that is the component's file. Absolute filesystem paths stay local files, even
+     * when the configuration comes from the classpath or a URL. Locations with a scheme, like URLs or
+     * {@code catalog:animal} for a custom resolver, are kept.
+     */
+    private Map<String, String> resolveSchemaMappingLocations() {
+        final var resolved = new HashMap<String, String>();
+        schemaMappings.getSchemas().forEach(schema ->
+                resolved.put(schema.getId(), resolveSchemaMappingLocation(resolveBaseLocation(schema, router), schema.getLocation())));
+        return resolved;
+    }
+
+    private String resolveSchemaMappingLocation(String baseLocation, String location) {
+        if (startsWithSlash(location) || isWindowsAbsolutePath(location) || startsWithUriScheme(location))
+            return location;
+        return combine(router.getConfiguration().getUriFactory(), baseLocation, location);
     }
 
     private @Nullable WSDLValidator getWsdlValidatorFromSOAPProxy() {

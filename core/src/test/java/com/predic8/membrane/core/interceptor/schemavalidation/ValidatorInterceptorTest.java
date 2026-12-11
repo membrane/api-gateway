@@ -21,22 +21,32 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.schemavalidation.json.SchemaMappings;
 import com.predic8.membrane.core.resolver.ResolverMap;
+import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -189,6 +199,277 @@ public class ValidatorInterceptorTest {
 
     private byte[] getContent(String fileName) throws IOException {
         return Files.readAllBytes(Path.of(fileName));
+    }
+
+    /**
+     * A relative {@code location} in {@code schemaMappings} is resolved against the directory of the
+     * configuration file, like {@code jsonSchema}, and not against the working directory.
+     */
+    @Test
+    void schemaMappingLocationIsResolvedAgainstConfigurationFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        Files.writeString(dir.resolve("animal.schema.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - id: urn:zoo:animal
+                              location: animal.schema.json
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
+     * A relative {@code location} in {@code schemaMappings} that come from a component in an included
+     * file is resolved against the directory of that file, not against the validator's file.
+     */
+    @Test
+    void sharedSchemaMappingLocationIsResolvedAgainstDeclaringFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var shared = Files.createDirectory(dir.resolve("shared"));
+        Files.writeString(shared.resolve("animal.schema.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        Files.writeString(shared.resolve("mappings.yaml"), """
+                components:
+                  zooMappings:
+                    schemaMappings:
+                      schemas:
+                        - id: urn:zoo:animal
+                          location: animal.schema.json
+                """);
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                include:
+                  - shared/mappings.yaml
+                ---
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        $ref: '#/components/zooMappings'
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
+     * A mapped location with a scheme, like {@code catalog:animal} for a custom resolver, is passed to the
+     * resolver as it is, not resolved against the configuration file.
+     */
+    @Test
+    void schemaMappingLocationWithSchemeIsKept(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - id: urn:zoo:animal
+                              location: catalog:animal
+                """);
+        final var resolved = new ArrayList<String>();
+        final var catalog = new ResolverMap() {
+            @Override
+            public InputStream resolve(String uri) throws ResourceRetrievalException {
+                if (!uri.startsWith("catalog:"))
+                    return super.resolve(uri);
+                resolved.add(uri);
+                return new ByteArrayInputStream("""
+                        {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""".getBytes(UTF_8));
+            }
+        };
+
+        final var configRouter = new DefaultRouter() {
+            @Override
+            public ResolverMap getResolverMap() {
+                return catalog;
+            }
+        };
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+            assertEquals(List.of("catalog:animal"), resolved);
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
+     * An escaped character in a mapped location is decoded once, when the file is opened.
+     */
+    @Test
+    void schemaMappingLocationKeepsEscapedCharacters(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        Files.writeString(dir.resolve("animal+type.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - id: urn:zoo:animal
+                              location: animal%2Btype.json
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
+     * A single {@code schemaMappings} entry referenced from a component in an included file is
+     * resolved against the directory of that file, not against the validator's file.
+     */
+    @Test
+    void referencedSchemaMappingEntryIsResolvedAgainstDeclaringFile(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("animals.schema.json"), """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var shared = Files.createDirectory(dir.resolve("shared"));
+        Files.writeString(shared.resolve("animal.schema.json"), """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+        Files.writeString(shared.resolve("animal.yaml"), """
+                components:
+                  animal:
+                    schema:
+                      id: urn:zoo:animal
+                      location: animal.schema.json
+                """);
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                include:
+                  - shared/animal.yaml
+                ---
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        jsonSchema: animals.schema.json
+                        schemaMappings:
+                          schemas:
+                            - $ref: '#/components/animal'
+                """);
+
+        final var configRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(configRouter, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    configRouter.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(configRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            configRouter.stop();
+        }
+    }
+
+    /**
+     * An absolute filesystem path in {@code schemaMappings} stays a local file, even when the
+     * configuration was loaded from the classpath.
+     */
+    @Test
+    void absoluteSchemaMappingLocationIsKeptForClasspathConfiguration(@TempDir Path dir) throws Exception {
+        final var schema = dir.resolve("animals.schema.json");
+        Files.writeString(schema, """
+                {"type": "array", "items": {"$ref": "urn:zoo:animal"}}""");
+        final var mapped = dir.resolve("animal.schema.json");
+        Files.writeString(mapped, """
+                {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}}}""");
+
+        final var classpathRouter = new DefaultRouter();
+        classpathRouter.getConfiguration().setBaseLocation("classpath:/validation/apis.yaml");
+
+        final var schemaMapping = new SchemaMappings.Schema();
+        schemaMapping.setId("urn:zoo:animal");
+        schemaMapping.setLocation(mapped.toAbsolutePath().toString());
+        final var schemaMappings = new SchemaMappings();
+        schemaMappings.setSchemas(List.of(schemaMapping));
+
+        final var interceptor = new ValidatorInterceptor();
+        interceptor.setResourceResolver(new ResolverMap());
+        interceptor.setJsonSchema(schema.toUri().toString());
+        interceptor.setReferenceSchemas(schemaMappings);
+        try {
+            interceptor.init(classpathRouter);
+
+            assertEquals(CONTINUE, validateJson(interceptor, """
+                    [{"name": "Lion"}]"""));
+            assertEquals(ABORT, validateJson(interceptor, """
+                    [{"legs": 4}]"""));
+        } finally {
+            classpathRouter.stop();
+        }
+    }
+
+    private Outcome validateJson(ValidatorInterceptor interceptor, String json) throws Exception {
+        final var exchange = post("/").json(json).buildExchange();
+        return interceptor.handleRequest(exchange);
     }
 
     @Test
