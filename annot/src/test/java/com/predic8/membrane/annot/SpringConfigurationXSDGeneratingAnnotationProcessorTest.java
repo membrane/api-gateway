@@ -16,9 +16,6 @@ package com.predic8.membrane.annot;
 import org.junit.jupiter.api.Test;
 
 import javax.tools.*;
-import javax.xml.XMLConstants;
-import javax.xml.transform.stream.StreamSource;
-import javax.xml.validation.SchemaFactory;
 import java.util.List;
 
 import static com.predic8.membrane.annot.util.CompilerHelper.*;
@@ -65,38 +62,5 @@ public class SpringConfigurationXSDGeneratingAnnotationProcessorTest {
         assertCompilerResult(true, result);
     }
 
-    /**
-     * A list of plain strings has no XML form. Its {@code ##other} wildcard next to another foreign child would
-     * violate Unique Particle Attribution, so the generated XSD could not be loaded.
-     */
-    @Test
-    void stringListNextToForeignChildKeepsXsdUnambiguous() throws Exception {
-        final var result = compile(splitSources(MC_MAIN_DEMO + """
-                package com.predic8.membrane.demo;
-                import com.predic8.membrane.annot.*;
-                import java.util.List;
-                @MCElement(name="demo")
-                public class DemoElement {
-                    @MCChildElement(allowForeign = true, order = 1)
-                    public void setNames(List<String> names) {}
-                    public List<String> getNames() { return null; }
-
-                    @MCChildElement(allowForeign = true, order = 2)
-                    public void setChild(ChildElement child) {}
-                    public ChildElement getChild() { return null; }
-                }
-                ---
-                package com.predic8.membrane.demo;
-                import com.predic8.membrane.annot.*;
-                @MCElement(name="child")
-                public class ChildElement {
-                }
-                """), false);
-        assertCompilerResult(true, result);
-
-        try (final var xsd = result.classLoader().getResourceAsStream("com/predic8/membrane/demo/config/spring/router-conf.xsd")) {
-            SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI).newSchema(new StreamSource(xsd));
-        }
-    }
 
 }

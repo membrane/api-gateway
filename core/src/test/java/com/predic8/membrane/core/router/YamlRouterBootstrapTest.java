@@ -18,6 +18,8 @@ import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -273,9 +275,10 @@ class YamlRouterBootstrapTest {
         assertEquals("groß", proxy.getName());
     }
 
-    @Test
-    void propertyPlaceholderIsResolvedAgainstIncludingFile() throws Exception {
-        final var conf = Files.createDirectories(tempDir.resolve("conf"));
+    @ParameterizedTest
+    @ValueSource(strings = {"conf", "conf+prod", "conf%prod"})
+    void propertyPlaceholderIsResolvedAgainstIncludingFile(String dir) throws Exception {
+        final var conf = Files.createDirectories(tempDir.resolve(dir));
         Files.writeString(conf.resolve("app.properties"), "api.name=orders\n");
         Files.writeString(conf.resolve("global.yaml"), """
                 configuration:
@@ -285,13 +288,13 @@ class YamlRouterBootstrapTest {
 
         final var proxy = loadSingleProxy("""
                 include:
-                  - conf/global.yaml
+                  - %s/global.yaml
                 ---
                 internal:
                   name: "#{props.api.name}"
                   target:
                     url: https://example.com
-                """);
+                """.formatted(dir));
 
         assertEquals("orders", proxy.getName());
     }

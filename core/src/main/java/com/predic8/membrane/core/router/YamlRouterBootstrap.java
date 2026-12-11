@@ -89,8 +89,8 @@ public final class YamlRouterBootstrap {
         final var configuration = beanDefinitions.getConfigDefinition().map(configBd -> (Configuration) registry.resolve(configBd.getName()));
         final var propertyFiles = configuration.map(Configuration::getPropertyPlaceholder).orElse(List.of());
         // Relative property files are resolved against the file declaring the configuration, which may be an include
-        final var propertyBase = beanDefinitions.getConfigDefinition().map(bd -> sourceLocation(bd, location)).orElse(location);
-        final var properties = snapshotProperties != null ? snapshotProperties : loadPlaceholderProperties(router, propertyBase, propertyFiles);
+        final var propertyBase = beanDefinitions.getConfigDefinition().map(YamlRouterBootstrap::sourceFile).orElseGet(() -> getRootSourceFile(location));
+        final var properties = snapshotProperties != null ? snapshotProperties : loadPlaceholderProperties(router, location, propertyBase, propertyFiles);
         configuration.ifPresent(c -> {
             registry.setPlaceholderProperties(properties);
             router.applyConfiguration(c);
@@ -105,11 +105,11 @@ public final class YamlRouterBootstrap {
      * Loads the files listed in {@code configuration.propertyPlaceholder}. Must run before the other beans are
      * created, because their values are evaluated while they are bound.
      */
-    private static Map<String, String> loadPlaceholderProperties(DefaultRouter router, String location, List<String> files) {
+    private static Map<String, String> loadPlaceholderProperties(DefaultRouter router, String location, Path propertyBase, List<String> files) {
         final var properties = new HashMap<String, String>();
         for (final var file : files) {
             final var loaded = new Properties();
-            final var local = localPropertyFile(location, file);
+            final var local = localPropertyFile(propertyBase, file);
             try (final var in = local != null ? Files.newInputStream(local) : router.getResolverMap().resolve(ResolverMap.combine(location, file))) {
                 loaded.load(new InputStreamReader(in, UTF_8));
             } catch (Exception e) {
@@ -137,12 +137,12 @@ public final class YamlRouterBootstrap {
         }
     }
 
-    private static String sourceLocation(BeanDefinition definition, String fallback) {
+    private static Path sourceFile(BeanDefinition definition) {
         final var metadata = definition.getSourceMetadata();
-        return metadata == null || metadata.sourceFile() == null ? fallback : metadata.sourceFile().toString();
+        return metadata == null ? null : metadata.sourceFile();
     }
 
-    static List<Path> collectTrackedFiles(String location, List<BeanDefinition> definitions, String propertyBase, List<String> propertyFiles) {
+    static List<Path> collectTrackedFiles(String location, List<BeanDefinition> definitions, Path propertyBase, List<String> propertyFiles) {
         LinkedHashSet<Path> trackedFiles = new LinkedHashSet<>();
 
         Path rootSourceFile = getRootSourceFile(location);
@@ -159,7 +159,7 @@ public final class YamlRouterBootstrap {
 
         for (String propertyFile : propertyFiles) {
             final var local = localPropertyFile(propertyBase, propertyFile);
-            Path path = local != null ? local : getRootSourceFile(ResolverMap.combine(propertyBase, propertyFile));
+            Path path = local != null ? local : getRootSourceFile(ResolverMap.combine(location, propertyFile));
             if (path != null) {
                 trackedFiles.add(path.toAbsolutePath().normalize());
             }
@@ -169,16 +169,16 @@ public final class YamlRouterBootstrap {
     }
 
     /**
-     * Resolves a properties file next to the configuration file as a path. {@link ResolverMap#combine} would treat
-     * it as a URI and reject names like {@code app settings.properties}.
+     * Resolves a properties file next to the file declaring the configuration as a path. {@link ResolverMap#combine}
+     * would treat it as a URI and reject names like {@code app settings.properties}.
      *
-     * @return {@code null} if the file has a scheme like {@code classpath:} or the configuration is not a local file
+     * @param propertyBase the file declaring the configuration, used as is, without URI decoding
+     * @return {@code null} if the file has a scheme like {@code classpath:} or there is no local declaring file
      */
-    static Path localPropertyFile(String location, String file) {
-        if (file.contains(":") && !isWindowsAbsolutePath(file))
+    static Path localPropertyFile(Path propertyBase, String file) {
+        if (propertyBase == null || (file.contains(":") && !isWindowsAbsolutePath(file)))
             return null;
-        final var root = getRootSourceFile(location);
-        return root == null ? null : root.toAbsolutePath().resolveSibling(file).normalize();
+        return propertyBase.toAbsolutePath().resolveSibling(file).normalize();
     }
 
     static Path getRootSourceFile(String location) {

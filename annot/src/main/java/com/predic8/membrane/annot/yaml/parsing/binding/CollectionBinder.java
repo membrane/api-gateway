@@ -125,7 +125,9 @@ public final class CollectionBinder {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Object coerceScalarListItem(ParsingContext<?> ctx, JsonNode node, Class<?> elemType) {
         if (elemType.isEnum()) {
-            String raw = node.asText();
+            final var raw = node.isTextual() ? (String) ScalarValueConverter.convertScalarOrSpel(ctx, node, String.class) : node.asText();
+            if (raw == null)
+                throw new ConfigurationParsingException("Value for enum type %s must not be null.".formatted(elemType.getSimpleName()));
             try {
                 return Enum.valueOf((Class<? extends Enum>) elemType, raw);
             } catch (IllegalArgumentException ignored) {
