@@ -139,6 +139,44 @@ class WebServerInterceptorTest {
         assertInvalidPathProblemWithoutPath(response, "secret.txt");
     }
 
+    /**
+     * A path that still starts with {@code /} or {@code \} after the leading slash is removed, from an encoded
+     * slash or an empty first segment, would be taken as absolute and replace the document base.
+     */
+    @Test
+    void leadingSlashPathStaysInFileDocBase(@TempDir Path dir) throws Exception {
+        final var docBase = Files.createDirectory(dir.resolve("www"));
+        Files.writeString(docBase.resolve("page.html"), "<html></html>");
+        final var secret = Files.writeString(dir.resolve("secret.txt"), "secret");
+
+        for (final var base : List.of(docBase.toUri().toString(), docBase.toAbsolutePath() + File.separator)) {
+            ws = new WebServerInterceptor(r);
+            ws.setDocBase(base);
+            assertEquals(200, request("/page.html").getResponse().getStatusCode(), base);
+            assertLeadingSlashPathsRejected(secret.toUri().getRawPath(), base);
+        }
+    }
+
+    @Test
+    void leadingSlashPathStaysInClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+
+        assertEquals(200, request("//x//html/page.html").getResponse().getStatusCode());
+        assertLeadingSlashPathsRejected("/log4j2.xml", "classpath:/html/");
+    }
+
+    /**
+     * @param absolutePath a raw absolute path outside the document base, starting with {@code /}
+     */
+    private void assertLeadingSlashPathsRejected(String absolutePath, String docBase) {
+        final var relative = absolutePath.substring(1);
+        for (final var path : List.of("/%2F" + relative, "/%2F%2F" + relative, "/%5C" + relative, "//x/" + absolutePath)) {
+            final var response = request(path);
+            assertEquals(400, response.getResponse().getStatusCode(), "%s in %s".formatted(path, docBase));
+            assertInvalidPathProblemWithoutPath(response, relative);
+        }
+    }
+
     @Test
     void malformedEscapeRejected() {
         assertMalformedEscapesRejected();
