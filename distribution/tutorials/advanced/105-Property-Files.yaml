@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.9.0.json
+#
+# Tutorial: Property Files via SpEL (#{props.})
+#
+# Pass properties files with --properties and use their entries with #{props.name},
+# or #{props['backend.url']} for keys containing dots.
+#
+# 1.) Start Membrane with one properties file:
+#     Linux/Mac:
+#       ./membrane.sh -c 105-Property-Files.yaml --properties properties/app.properties
+#     Windows:
+#       membrane.cmd -c 105-Property-Files.yaml --properties properties/app.properties
+#
+# 2.) Try:
+#     curl http://localhost:2000/greeting
+#
+#     Hello from Membrane
+#
+#     curl http://localhost:2000/shop/v2/products
+#
+#     {"meta": ..., "products": [...]}
+#
+# 3.) Restart with a second file that overrides greeting:
+#     ./membrane.sh -c 105-Property-Files.yaml --properties properties/app.properties --properties properties/local.properties
+#
+#     curl http://localhost:2000/greeting
+#
+#     Hallo from Membrane
+
+api:
+  port: 2000
+  path:
+    uri: /greeting
+  flow:
+    - static:
+        # app.name is in neither file, so the default after ?: is used
+        src: "#{props.greeting} from #{props['app.name'] ?: 'Membrane'}"
+    - return:
+        status: 200
+---
+api:
+  port: 2000
+  target:
+    url: "#{props['backend.url']}"
+
+# Troubleshooting:
+#   A property is null: keys are case-sensitive, and a key with dots needs brackets:
+#   #{props['backend.url']}, not #{props.backend.url}.
+#
+# NOTE: Properties files are read as UTF-8 when Membrane starts. After changing one, restart Membrane.
+#       Relative paths are resolved against the directory Membrane is started from.
+#
+# See also:
+#  - 100-Environment-Variables.yaml for #{env.NAME}
