@@ -283,15 +283,25 @@ public class JsonSchemaGenerator extends AbstractGrammar {
         return main.getAnnotation().outputPackage().replaceAll("\\.spring$", ".json");
     }
 
-    private void processMCAttributes(ElementInfo i, SchemaObject so) {
+    private void processMCAttributes(MainInfo main, ElementInfo i, SchemaObject so) {
         i.getAis().forEach(ai -> {
 
             // skip attributes marked with @MCExcludeFromSchema
             if (ai.excludedFromJsonSchema())
                 return;
 
-            so.property(createProperty(ai));
+            final var property = createProperty(ai);
+            // BeanFactory converts bean values itself, so unquoted scalars like value: 8080 are valid
+            if (isBeanValue(main, i, ai))
+                property.types("string", "number", "boolean");
+            so.property(property);
         });
+    }
+
+    private static boolean isBeanValue(MainInfo main, ElementInfo i, AttributeInfo ai) {
+        return "value".equals(ai.getXMLName())
+               && i.getElement().getEnclosingElement() instanceof TypeElement outer
+               && outer.getQualifiedName().contentEquals(main.getAnnotation().outputPackage() + "." + BeanClassGenerator.CLASS_NAME);
     }
 
     private AbstractSchema<?> createProperty(AttributeInfo ai) {
@@ -310,7 +320,7 @@ public class JsonSchemaGenerator extends AbstractGrammar {
 
 
     private void collectProperties(Model model, MainInfo main, ElementInfo elementInfo, SchemaObject parserSchema) {
-        processMCAttributes(elementInfo, parserSchema);
+        processMCAttributes(main, elementInfo, parserSchema);
         collectTextContent(elementInfo, parserSchema);
         processMCChilds(model, main, elementInfo, parserSchema);
         processMCOtherAttributes(model, main, elementInfo, parserSchema);

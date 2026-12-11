@@ -198,14 +198,14 @@ public final class BeanFactory {
             if (setter != null) {
                 Class<?> pt = setter.getParameterTypes()[0];
                 setter.setAccessible(true);
-                setter.invoke(target, resolveValueOrRef(pt, p.value, p.ref));
+                setter.invoke(target, resolveValueOrRef(pt, p));
                 continue;
             }
 
             Field f = findField(target.getClass(), p.name);
             if (f != null) {
                 f.setAccessible(true);
-                f.set(target, resolveValueOrRef(f.getType(), p.value, p.ref));
+                f.set(target, resolveValueOrRef(f.getType(), p));
                 continue;
             }
 
@@ -248,10 +248,16 @@ public final class BeanFactory {
         return null;
     }
 
-    private Object resolveValueOrRef(Class<?> targetType, String value, String ref) {
-        if (isRef(ref))
-            return resolveRef(targetType, ref);
-        return ReflectionUtil.convert(evaluate(value), targetType);
+    private Object resolveValueOrRef(Class<?> targetType, Property p) {
+        if (isRef(p.ref))
+            return resolveRef(targetType, p.ref);
+        final var evaluated = evaluate(p.value);
+        try {
+            return ReflectionUtil.convert(evaluated, targetType);
+        } catch (IllegalArgumentException e) {
+            // Drop the cause: its message contains the evaluated value, which may be a secret from env or props
+            throw new IllegalArgumentException("Cannot convert value '%s' of property '%s' to %s.".formatted(p.value, p.name, targetType.getTypeName()));
+        }
     }
 
     private static boolean isRef(String ref) {
