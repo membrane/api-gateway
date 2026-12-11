@@ -146,8 +146,48 @@ public class YAMLBeanParsingTest {
                     - { name: "l", value: "#{'s3c' + 'r3t'}" }
             """));
         assertAnyErrorContains(ex, "property 'l'", "#{'s3c' + 'r3t'}");
-        for (Throwable t = ex; t != null; t = t.getCause())
-            assertFalse(String.valueOf(t.getMessage()).contains("s3cr3t"), () -> "Evaluated value exposed in: " + ex);
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void setterRejectingEvaluatedValueDoesNotExposeIt() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.Rejecting
+                  properties:
+                    - { name: "value", value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "property 'value'", "#{'s3c' + 'r3t'}");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void constructorRejectingEvaluatedValueDoesNotExposeIt() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.Rejecting
+                  constructorArgs:
+                    - { value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "Rejecting rejected its arguments");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
+    void setterRejectingLiteralValueKeepsItsCause() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.Rejecting
+                  properties:
+                    - { name: "value", value: "plain" }
+            """));
+        assertAnyErrorContains(ex, "bad value: plain");
     }
 
     @Test
@@ -299,6 +339,11 @@ public class YAMLBeanParsingTest {
                     () -> "Expected error to contain '" + n + "' but was: " + msg);
     }
 
+    private static void assertNotInExceptionChain(Throwable ex, String text) {
+        for (Throwable t = ex; t != null; t = t.getCause())
+            assertFalse(String.valueOf(t.getMessage()).contains(text), () -> "'%s' exposed in: %s".formatted(text, ex));
+    }
+
     private Throwable getRootCause(Throwable e) {
         return (e.getCause() == null) ? e : getRootCause(e.getCause());
     }
@@ -346,6 +391,14 @@ public class YAMLBeanParsingTest {
             private void setL(long l) { this.l = l; }
 
             public double getD() { return d; }
+        }
+        ---
+        package com.predic8.membrane.demo;
+
+        public class Rejecting {
+            public Rejecting() {}
+            public Rejecting(String value) { throw new IllegalArgumentException("bad value: " + value); }
+            public void setValue(String value) { throw new IllegalArgumentException("bad value: " + value); }
         }
         ---
         package com.predic8.membrane.demo;

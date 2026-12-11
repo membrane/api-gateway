@@ -171,7 +171,14 @@ public final class BeanFactory {
         }
 
         best.setAccessible(true);
-        return best.newInstance(bestArgs);
+        try {
+            return best.newInstance(bestArgs);
+        } catch (InvocationTargetException e) {
+            if (args == null || args.stream().noneMatch(a -> !isRef(a.ref) && isExpression(a.value)))
+                throw e;
+            // Drop the cause: the constructor may repeat an evaluated value, which may be a secret from env or props
+            throw new IllegalArgumentException("Constructor of %s rejected its arguments.".formatted(type.getName()));
+        }
     }
 
     private Object[] tryResolveCtorArgs(Class<?>[] paramTypes, List<ConstructorArg> args, List<String> values) {
@@ -198,7 +205,15 @@ public final class BeanFactory {
             if (setter != null) {
                 Class<?> pt = setter.getParameterTypes()[0];
                 setter.setAccessible(true);
-                setter.invoke(target, resolveValueOrRef(pt, p));
+                final var value = resolveValueOrRef(pt, p);
+                try {
+                    setter.invoke(target, value);
+                } catch (InvocationTargetException e) {
+                    if (isRef(p.ref) || !isExpression(p.value))
+                        throw e;
+                    // Drop the cause: the setter may repeat the evaluated value, which may be a secret from env or props
+                    throw new IllegalArgumentException("Setter of property '%s' rejected value '%s'.".formatted(p.name, p.value));
+                }
                 continue;
             }
 
@@ -258,6 +273,10 @@ public final class BeanFactory {
             // Drop the cause: its message contains the evaluated value, which may be a secret from env or props
             throw new IllegalArgumentException("Cannot convert value '%s' of property '%s' to %s.".formatted(p.value, p.name, targetType.getTypeName()));
         }
+    }
+
+    private static boolean isExpression(String value) {
+        return value != null && value.contains("#{");
     }
 
     private static boolean isRef(String ref) {
