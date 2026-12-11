@@ -20,6 +20,7 @@ import com.predic8.membrane.annot.util.*;
 import com.predic8.membrane.annot.yaml.*;
 import com.predic8.membrane.annot.yaml.parsing.support.*;
 import org.jetbrains.annotations.*;
+import org.slf4j.*;
 
 import java.lang.reflect.*;
 import java.util.*;
@@ -31,6 +32,8 @@ import static com.predic8.membrane.annot.util.ReflectionUtil.*;
  * Builds Java objects from a "bean" JSON node (YAML).
  */
 public final class BeanFactory {
+
+    private static final Logger log = LoggerFactory.getLogger(BeanFactory.class);
 
     private final BeanRegistry registry;
     private final SpelEvaluator spelEvaluator = new SpelEvaluator();
@@ -151,7 +154,9 @@ public final class BeanFactory {
         constructors.addAll(Arrays.asList(type.getDeclaredConstructors()));
 
         // Evaluate once up front, so an invalid expression is reported even if probing fails on an earlier argument
-        final var values = args == null ? List.<String>of() : args.stream().map(a -> isRef(a.ref) ? null : evaluate(a.value)).toList();
+        final var values = IntStream.range(0, n)
+                .mapToObj(i -> isRef(args.get(i).ref) ? null : evaluate(args.get(i).value, type, "constructor argument %d".formatted(i + 1)))
+                .toList();
 
         Constructor<?> best = null;
         Object[] bestArgs = null;
@@ -174,8 +179,9 @@ public final class BeanFactory {
         try {
             return best.newInstance(bestArgs);
         } catch (InvocationTargetException e) {
-            if (args == null || args.stream().noneMatch(a -> !isRef(a.ref) && isExpression(a.value)))
+            if (args.stream().noneMatch(a -> !isRef(a.ref) && isExpression(a.value)))
                 throw e;
+            log.debug("Constructor of {} failed.", type.getName(), e.getCause());
             // Drop the cause: the constructor may repeat an evaluated value, which may be a secret from env or props
             throw new IllegalArgumentException("Constructor of %s rejected its arguments.".formatted(type.getName()));
         }
@@ -205,12 +211,13 @@ public final class BeanFactory {
             if (setter != null) {
                 Class<?> pt = setter.getParameterTypes()[0];
                 setter.setAccessible(true);
-                final var value = resolveValueOrRef(pt, p);
+                final var value = resolveValueOrRef(target.getClass(), pt, p);
                 try {
                     setter.invoke(target, value);
                 } catch (InvocationTargetException e) {
                     if (isRef(p.ref) || !isExpression(p.value))
                         throw e;
+                    log.debug("Setter of property '{}' on {} failed.", p.name, target.getClass().getName(), e.getCause());
                     // Drop the cause: the setter may repeat the evaluated value, which may be a secret from env or props
                     throw new IllegalArgumentException("Setter of property '%s' rejected value '%s'.".formatted(p.name, p.value));
                 }
@@ -220,7 +227,7 @@ public final class BeanFactory {
             Field f = findField(target.getClass(), p.name);
             if (f != null) {
                 f.setAccessible(true);
-                f.set(target, resolveValueOrRef(f.getType(), p));
+                f.set(target, resolveValueOrRef(target.getClass(), f.getType(), p));
                 continue;
             }
 
@@ -263,10 +270,10 @@ public final class BeanFactory {
         return null;
     }
 
-    private Object resolveValueOrRef(Class<?> targetType, Property p) {
+    private Object resolveValueOrRef(Class<?> beanClass, Class<?> targetType, Property p) {
         if (isRef(p.ref))
             return resolveRef(targetType, p.ref);
-        final var evaluated = evaluate(p.value);
+        final var evaluated = evaluate(p.value, beanClass, "property '%s'".formatted(p.name));
         try {
             return ReflectionUtil.convert(evaluated, targetType);
         } catch (IllegalArgumentException e) {
@@ -293,7 +300,13 @@ public final class BeanFactory {
         return o;
     }
 
-    private String evaluate(String value) {
-        return value == null ? null : (String) spelEvaluator.resolve(value, String.class);
+    private String evaluate(String value, Class<?> beanClass, String location) {
+        if (value == null)
+            return null;
+        try {
+            return (String) spelEvaluator.resolve(value, String.class);
+        } catch (ConfigurationParsingException e) {
+            throw new ConfigurationParsingException("Bean %s, %s: %s".formatted(beanClass.getName(), location, e.getMessage()));
+        }
     }
 }

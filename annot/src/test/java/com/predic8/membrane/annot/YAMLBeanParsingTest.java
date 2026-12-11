@@ -112,7 +112,49 @@ public class YAMLBeanParsingTest {
                     - { value: "#{1 +}" }
                     - { ref: "#/components/dep" }
             """));
-        assertAnyErrorContains(ex, "Invalid SpEL expression");
+        assertAnyErrorContains(ex, "Bean com.predic8.membrane.demo.MyBean, constructor argument 1:", "Invalid SpEL expression");
+    }
+
+    @Test
+    void invalidSpelInPropertyNamesTheProperty() {
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "name", value: "#{1 +}" }
+            """));
+        assertAnyErrorContains(ex, "Bean com.predic8.membrane.demo.WithFields, property 'name':", "Invalid SpEL expression");
+    }
+
+    @Test
+    void spelIsEvaluatedForFieldsWithoutSetter() {
+        final var bean = parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "name", value: "#{'a' + 'b'}" }
+                    - { name: "port", value: "#{'80' + '80'}" }
+            """).resolve("#/components/r");
+        assertEquals("ab", call(bean, "getName"));
+        assertEquals(8080, call(bean, "getPort"));
+    }
+
+    @Test
+    void failedFieldConversionDoesNotExposeEvaluatedValue() {
+        final var ex = assertThrows(RuntimeException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "port", value: "#{'s3c' + 'r3t'}" }
+            """));
+        assertAnyErrorContains(ex, "property 'port'", "#{'s3c' + 'r3t'}");
+        assertNotInExceptionChain(ex, "s3cr3t");
     }
 
     @Test
@@ -126,7 +168,7 @@ public class YAMLBeanParsingTest {
                     - { value: "abc" }
                     - { value: "#{1 +}" }
             """));
-        assertAnyErrorContains(ex, "Invalid SpEL expression");
+        assertAnyErrorContains(ex, "constructor argument 2:", "Invalid SpEL expression");
     }
 
     @Test
@@ -391,6 +433,15 @@ public class YAMLBeanParsingTest {
             private void setL(long l) { this.l = l; }
 
             public double getD() { return d; }
+        }
+        ---
+        package com.predic8.membrane.demo;
+
+        public class WithFields {
+            private int port;
+            private String name;
+            public int getPort() { return port; }
+            public String getName() { return name; }
         }
         ---
         package com.predic8.membrane.demo;
