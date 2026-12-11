@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.greaterThan;
 
 public class PropertyFilesTutorialTest extends AbstractAdvancedTutorialTest {
 
@@ -40,6 +41,18 @@ public class PropertyFilesTutorialTest extends AbstractAdvancedTutorialTest {
         .then()
             .statusCode(200)
             .body(equalTo("Hallo from Membrane"));
+        // @formatter:on
+    }
+
+    @Test
+    void targetUrlFromDottedKeyOfEarlierFile() {
+        // @formatter:off
+        given()
+        .when()
+            .get("http://localhost:2000/shop/v2/products")
+        .then()
+            .statusCode(200)
+            .body("products.size()", greaterThan(0));
         // @formatter:on
     }
 }
