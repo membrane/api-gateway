@@ -26,6 +26,11 @@ class PropsPropertyAccessorTest {
     }
 
     @Test
+    void nonAsciiLettersArePartOfTheKey() {
+        assertEquals("#{props['größe.café_1']}", toBracketAccess("#{props.größe.café_1}"));
+    }
+
+    @Test
     void everyPathInAnExpressionIsRewritten() {
         assertEquals("#{props['a'] == props['b.c']}-#{props['d']}", toBracketAccess("#{props.a == props.b.c}-#{props.d}"));
     }

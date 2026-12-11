@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  */
 public final class PropsPropertyAccessor implements PropertyAccessor {
 
-    private static final Pattern PROPS_PATH = Pattern.compile("props((?:\\.[A-Za-z_$][\\w$]*)+)");
+    private static final Pattern PROPS_PATH = Pattern.compile("props((?:\\.[\\p{L}_$][\\p{L}0-9_$]*)+)");
 
     private final Map<String, String> properties;
 
