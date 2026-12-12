@@ -142,6 +142,27 @@ class HttpClientTest {
         }
     }
 
+    @Test
+    void acceptedUpgradeKeepsTheConnectionForTheTunnel() throws Exception {
+        final var response = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n";
+        try (final var backend = new RecordingBackend(response);
+             final var httpClient = new HttpClient()) {
+            final var exc = new Exchange(Mockito.mock(HttpServerHandler.class));
+            exc.setRequest(get("/").header(Header.CONNECTION, "Upgrade").header(Header.UPGRADE, "tcp").build());
+            exc.setProperty(Exchange.ALLOW_TCP, true);
+            exc.setDestinations(List.of("http://localhost:%d/".formatted(backend.getPort())));
+
+            try {
+                httpClient.call(exc);
+                assertEquals("tcp", exc.getResponse().getHeader().getUpgradeProtocol());
+                assertNotNull(exc.getTargetConnection());
+                assertFalse(exc.getTargetConnection().isClosed());
+            } finally {
+                exc.closeTargetConnection();
+            }
+        }
+    }
+
     /**
      * A request with <code>Expect: 100-continue</code> is sent without its body until the backend answers 100 Continue.
      */
@@ -172,6 +193,28 @@ class HttpClientTest {
 
                 assertEquals(List.of("POST /expecting HTTP/1.1", "GET /next HTTP/1.1"), backend.getRequestLines());
                 assertEquals(2, backend.getConnections());
+            }
+        }
+
+        @Test
+        void downgradedH2cRequestClosesTheConnectionWhenTheBodyWasNotSent() throws Exception {
+            final var response = "HTTP/1.1 417 Expectation Failed\r\nKeep-Alive: timeout=42\r\nContent-Length: 0\r\n\r\n";
+            try (final var backend = ExpectingBackend.answeringAtOnceWith(response);
+                 final var httpClient = new HttpClient()) {
+                final var expecting = expectingRequest();
+                final var header = expecting.getRequest().getHeader();
+                header.add(Header.CONNECTION, "Upgrade, HTTP2-Settings");
+                header.add(Header.UPGRADE, "h2c");
+                header.add(Header.HTTP2_SETTINGS, "AAMAAABk");
+
+                callBackend(httpClient, expecting, backend.getPort());
+                expecting.getResponse().readBody();
+
+                assertEquals(417, expecting.getResponse().getStatusCode());
+                assertNull(header.getUpgradeProtocol());
+                assertNull(expecting.getResponse().getHeader().getFirstValue(Header.KEEP_ALIVE));
+                assertNull(expecting.getTargetConnection());
+                assertEquals(0, httpClient.getConnectionFactory().getConnectionManager().getNumberInPool());
             }
         }
 

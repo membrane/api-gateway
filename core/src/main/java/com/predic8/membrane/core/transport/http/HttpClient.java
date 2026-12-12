@@ -17,6 +17,8 @@ package com.predic8.membrane.core.transport.http;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http.client.RetryableCall;
+import com.predic8.membrane.core.transport.http.client.protocol.ProtocolHandler;
 import com.predic8.membrane.core.transport.http.client.protocol.ProtocolHandlerFactory;
 import com.predic8.membrane.core.transport.http.streampump.StreamPump;
 import com.predic8.membrane.core.util.TimerManager;
@@ -28,7 +30,7 @@ import javax.annotation.Nullable;
 import java.net.MalformedURLException;
 
 import static com.predic8.membrane.core.http.Header.PROXY_AUTHORIZATION;
-import static com.predic8.membrane.core.transport.http.client.protocol.Http2ProtocolHandler.UPGRADED_PROTOCOL;
+import static com.predic8.membrane.core.transport.http.client.protocol.ProtocolHandler.UPGRADED_PROTOCOL;
 import static com.predic8.membrane.core.util.HttpUtil.getPathAndQueryString;
 
 /**
@@ -67,50 +69,66 @@ public class HttpClient implements AutoCloseable {
     }
 
     public void call(Exchange exc) throws Exception {
-        var ph = protocolHandlerFactory.getHandler(exc, exc.getRequest().getHeader().getUpgradeProtocol());
-        ph.checkUpgradeRequest(exc);
+        final var upgrade = exc.getRequest().getHeader().getUpgradeProtocol();
+        protocolHandlerFactory.getHandler(exc, upgrade).checkUpgradeRequest(exc);
         // Each attempt starts from the request's own Proxy-Authorization, whatever an earlier attempt set.
         // Restored afterwards as well, so the proxy credentials do not stay on the exchange.
-        final var inboundProxyAuthorization = exc.getRequest().getHeader().getFirstValue(PROXY_AUTHORIZATION);
+        final var call = new BackendCall(exc.getRequest().getHeader().getFirstValue(PROXY_AUTHORIZATION));
         try {
-            configuration.getRetryHandler().executeWithRetries(exc,
-                    (e, target, attempt) -> dispatchCall(e, target, attempt, inboundProxyAuthorization));
+            configuration.getRetryHandler().executeWithRetries(exc, call);
         } finally {
-            restoreInboundProxyAuthorization(exc, inboundProxyAuthorization);
+            restoreInboundProxyAuthorization(exc, call.inboundProxyAuthorization);
         }
-        ph.cleanup(exc);
+        // A successful upgrade hands the connection to the stream pumps.
+        if (exc.getProperty(UPGRADED_PROTOCOL) == null)
+            call.responseHandler.cleanup(exc);
     }
 
-    private boolean dispatchCall(Exchange exc, String target, int attempt, @Nullable String inboundProxyAuthorization) throws Exception {
-        setAuthorizationHeader(exc);
-        var hcp = getHostColonPort(exc, target);
-        adjustHostHeader(exc, hcp);
-        var outConType = connectionFactory.getConnection(exc, hcp, attempt);
-        setRequestURI(exc.getRequest(), target, outConType.con());
+    /**
+     * Keeps the handler of the final attempt for cleanup. The requested upgrade may have been dropped (h2c)
+     * or declined by the backend, and a retry may use a different protocol.
+     */
+    private final class BackendCall implements RetryableCall {
+        private final String inboundProxyAuthorization;
+        private ProtocolHandler responseHandler;
 
-        var proxy = outConType.con().getProxyConfiguration();
-        if (proxy != null && proxy.isAuthentication() && outConType.sslProvider() == null) {
-            // if we use a proxy for a plain HTTP (=non-HTTPS) request, attach the proxy credentials.
-            exc.getRequest().getHeader().setProxyAuthorization(proxy.getCredentials());
-        } else {
-            restoreInboundProxyAuthorization(exc, inboundProxyAuthorization);
+        private BackendCall(@Nullable String inboundProxyAuthorization) {
+            this.inboundProxyAuthorization = inboundProxyAuthorization;
         }
 
-        protocolHandlerFactory.getHandlerForConnection(exc, outConType).handle(exc, outConType, hcp);
+        @Override
+        public boolean execute(Exchange exc, String target, int attempt) throws Exception {
+            setAuthorizationHeader(exc);
+            var hcp = getHostColonPort(exc, target);
+            adjustHostHeader(exc, hcp);
+            var outConType = connectionFactory.getConnection(exc, hcp, attempt);
+            setRequestURI(exc.getRequest(), target, outConType.con());
 
-        if (exc.getNodeStatusTracker() != null)
-            exc.getNodeStatusTracker().setNodeStatusCode(attempt, exc.getResponse().getStatusCode());
+            var proxy = outConType.con().getProxyConfiguration();
+            if (proxy != null && proxy.isAuthentication() && outConType.sslProvider() == null) {
+                // if we use a proxy for a plain HTTP (=non-HTTPS) request, attach the proxy credentials.
+                exc.getRequest().getHeader().setProxyAuthorization(proxy.getCredentials());
+            } else {
+                restoreInboundProxyAuthorization(exc, inboundProxyAuthorization);
+            }
 
-        // Check for protocol upgrades
-        var upgradedProtocol = exc.getProperty(UPGRADED_PROTOCOL, String.class);
-        if (upgradedProtocol == null)
-            return false;
+            responseHandler = protocolHandlerFactory.getHandlerForConnection(exc, outConType);
+            responseHandler.handle(exc, outConType, hcp);
 
-        log.debug("Upgrading to {}", upgradedProtocol);
+            if (exc.getNodeStatusTracker() != null)
+                exc.getNodeStatusTracker().setNodeStatusCode(attempt, exc.getResponse().getStatusCode());
 
-        StreamPump.setupConnectionForwarding(exc, outConType.con(), upgradedProtocol, streamPumpStats);
-        outConType.con().setExchange(exc);
-        return true;
+            // Check for protocol upgrades
+            var upgradedProtocol = exc.getProperty(UPGRADED_PROTOCOL, String.class);
+            if (upgradedProtocol == null)
+                return false;
+
+            log.debug("Upgrading to {}", upgradedProtocol);
+
+            StreamPump.setupConnectionForwarding(exc, outConType.con(), upgradedProtocol, streamPumpStats);
+            outConType.con().setExchange(exc);
+            return true;
+        }
     }
 
     protected void adjustHostHeader(Exchange exc, HostColonPort target) {
