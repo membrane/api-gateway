@@ -123,7 +123,7 @@ public final class ScalarValueConverter {
         }
         if (valueType == String.class) {
             if (node.isTextual())
-                return evaluateSpelForString(key, node.asText());
+                return evaluateSpelForString(ctx, key, node.asText());
             if (node.isObject() || node.isArray())
                 throw unsupported(valueType, key, node);
             return SCALAR_MAPPER.convertValue(node, valueType);
@@ -166,20 +166,24 @@ public final class ScalarValueConverter {
      * Evaluates SpEL in a textual value and reports a {@code null} result as a configuration error.
      */
     private String evaluateSpelOrThrow(ParsingContext<?> ctx, String key, JsonNode node, Class<?> wanted) {
-        final var evaluated = evaluateSpelForString(key, node.asText());
+        final var evaluated = evaluateSpelForString(ctx, key, node.asText());
         if (evaluated == null) {
             final var e = new ConfigurationParsingException("SpEL for '%s' evaluated to null, but '%s' expects %s.".formatted(key, key, wanted.getSimpleName()));
-            e.setParsingContext(ctx);
+            if (ctx != null)
+                e.setParsingContext(ctx.key(key));
             throw e;
         }
         return evaluated;
     }
 
-    private String evaluateSpelForString(String key, String value) {
+    private String evaluateSpelForString(ParsingContext<?> ctx, String key, String value) {
         try {
             return (String) spelEvaluator.resolve(value, String.class);
         } catch (ConfigurationParsingException pe) {
-            throw new ConfigurationParsingException("Invalid SpEL in '%s': %s".formatted(key, pe.getMessage()));
+            final var e = new ConfigurationParsingException("Invalid SpEL in '%s': %s".formatted(key, pe.getMessage()));
+            if (ctx != null)
+                e.setParsingContext(ctx.key(key));
+            throw e;
         }
     }
 
