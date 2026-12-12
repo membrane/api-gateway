@@ -217,6 +217,14 @@ class RouterCLITest {
     }
 
     @Test
+    void byteOrderMarkIsNotPartOfTheFirstKey(@TempDir Path dir) throws IOException {
+        final var first = Files.writeString(dir.resolve("first.properties"), "level=debug\n");
+        final var second = Files.writeString(dir.resolve("second.properties"), "﻿level=info\n", UTF_8);
+
+        assertEquals(Map.of("level", "info"), RouterCLI.loadPropertyFiles(List.of(first.toString(), second.toString())));
+    }
+
+    @Test
     void missingPropertyFile(@TempDir Path dir) {
         final var missing = dir.resolve("missing.properties").toString();
 

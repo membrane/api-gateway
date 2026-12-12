@@ -27,6 +27,7 @@ import com.predic8.membrane.core.router.RouterXmlBootstrap;
 import com.predic8.membrane.core.router.hotdeploy.YamlRouterReloader;
 import org.apache.commons.cli.ParseException;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.io.input.BOMInputStream;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,9 +36,9 @@ import org.springframework.beans.factory.xml.XmlBeanDefinitionStoreException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -185,7 +186,7 @@ public class RouterCLI {
     }
 
     /**
-     * Reads the files given with {@code --properties} as UTF-8. Relative paths are resolved against the
+     * Reads the files given with {@code --properties} as UTF-8, with or without a byte order mark. Relative paths are resolved against the
      * working directory. An entry in a later file overrides the same key in an earlier one.
      *
      * @throws InvalidOptionValueException if a file cannot be read
@@ -194,7 +195,9 @@ public class RouterCLI {
         final var properties = new HashMap<String, String>();
         for (final var file : files) {
             final var loaded = new Properties();
-            try (final var reader = Files.newBufferedReader(Path.of(file.trim()), UTF_8)) {
+            // An editor may save UTF-8 with a byte order mark; Properties.load would make it part of the first key.
+            // The decoder reports malformed input instead of replacing it, as Files.newBufferedReader does.
+            try (final var reader = new InputStreamReader(BOMInputStream.builder().setPath(Path.of(file.trim())).get(), UTF_8.newDecoder())) {
                 loaded.load(reader);
             } catch (NoSuchFileException e) {
                 throw new InvalidOptionValueException("Properties file '%s' not found.".formatted(file));
