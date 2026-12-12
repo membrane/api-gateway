@@ -23,6 +23,7 @@ import org.jetbrains.annotations.*;
 import org.junit.jupiter.api.*;
 
 import java.net.*;
+import java.util.*;
 import java.util.regex.*;
 
 import static com.predic8.membrane.core.exchangestore.AbstractExchangeStore.*;
@@ -127,6 +128,30 @@ public class AbstractExchangeStoreTest {
     void filterSearch() throws Exception {
         ExchangeQueryResult result = exchangeStore.getFilteredSortedPaged(getQueryParameter("?search=foo"),false);
         assertEquals(2,result.count);
+    }
+
+    /**
+     * The Calls page of the admin console keeps its page while calls leave the store, e.g. after a restart.
+     */
+    @Test
+    void pageBehindTheLastCall() throws Exception {
+        final var result = exchangeStore.getFilteredSortedPaged(getQueryParameter("?offset=25&max=25"), false);
+        assertEquals(List.of(), result.getExchanges());
+        assertEquals(5, result.getCount());
+    }
+
+    @Test
+    void pageOfAnEmptyStore() throws Exception {
+        final var result = new LimitedMemoryExchangeStore().getFilteredSortedPaged(getQueryParameter("?offset=25&max=25"), false);
+        assertEquals(List.of(), result.getExchanges());
+        assertEquals(0, result.getCount());
+    }
+
+    @Test
+    void negativeOffsetStartsAtTheFirstCall() throws Exception {
+        final var result = exchangeStore.getFilteredSortedPaged(getQueryParameter("?offset=-1&max=2"), false);
+        assertEquals(2, result.getExchanges().size());
+        assertEquals(5, result.getCount());
     }
 
     @NotNull

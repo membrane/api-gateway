@@ -104,3 +104,53 @@ a.action {
 {
     background-image: url(../jquery-ui/css/custom-theme/images/ui-icons_f7a50d_256x240.png);
 }
+.mb-filters {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 0.6em 1.2em;
+	max-width: 70em;
+	margin: 0 0 1em 0;
+}
+
+.mb-filter label {
+	display: block;
+	margin-bottom: 0.2em;
+	font-size: small;
+	color: #555555;
+}
+
+.mb-filter select,
+.mb-filter input {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.mb-filter-wide {
+	grid-column: span 2;
+}
+
+@media (max-width: 40em) {
+	.mb-filters {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+.mb-filter-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.8em;
+}
+
+.mb-filter-actions .mb-button {
+	padding: 0.3em 0.9em;
+	border: 1px solid #aaaaaa;
+	border-radius: 4px;
+	background: #f6f6f6;
+	color: #222222;
+	text-decoration: none;
+}
+
+.mb-filter-actions .mb-button:hover {
+	border-color: #2191c0;
+	background: #e4f1fb;
+}
