@@ -594,7 +594,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     protected void writeResponse(Response res) throws IOException {
         final var keepAlive = canKeepConnectionAlive(res);
         replaceConnectionOptions(res);
-        if (!keepAlive)
+        // An accepted upgrade must list it in Connection (RFC 9110 7.8); the connection is closed after the tunnel
+        if (!keepAlive && !isAcceptedUpgrade(res))
             res.getHeader().setConnection(Header.CLOSE);
         if (headRequest)
             res.writeWithoutBody(srcOut);
@@ -611,10 +612,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * fields the response flow added. An upgrade the backend accepted is sent on.
      */
     private static void replaceConnectionOptions(Response res) {
-        if (res.getStatusCode() == 101 && res.getHeader().getUpgradeProtocol() != null)
+        if (isAcceptedUpgrade(res))
             res.getHeader().replaceConnection(UPGRADE);
         else
             res.getHeader().replaceConnection();
+    }
+
+    private static boolean isAcceptedUpgrade(Response res) {
+        return res.getStatusCode() == 101 && res.getHeader().getUpgradeProtocol() != null;
     }
 
     @Override

@@ -20,7 +20,9 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
+import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.tunnel.WebSocketInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.Router;
@@ -557,6 +559,30 @@ class HttpServerHandlerTest {
             assertEquals("1", trailer.getFirstValue("X-Kept"));
         }
 
+        /**
+         * RFC 9110, section 7.8: a 101 lists <code>upgrade</code> in <code>Connection</code>, even when the client
+         * asked to close the connection afterwards, or the client fails the upgrade (RFC 6455, section 4.1).
+         */
+        @Test
+        void acceptedUpgradeKeepsUpgradeOptionWhenClientAsksToClose() throws Exception {
+            final var forwarded = forward("""
+                    GET / HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: close, Upgrade\r
+                    Upgrade: websocket\r
+                    \r
+                    """, """
+                    HTTP/1.1 101 Switching Protocols\r
+                    Connection: Upgrade\r
+                    Upgrade: websocket\r
+                    \r
+                    """, new WebSocketInterceptor());
+
+            assertEquals(101, forwarded.response().getStatusCode());
+            assertEquals(UPGRADE, forwarded.response().getHeader().getFirstValue(CONNECTION));
+            assertEquals("websocket", forwarded.response().getHeader().getUpgradeProtocol());
+        }
+
         @Test
         void responseTrailerFieldsAreNotForwarded() throws Exception {
             final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", """
@@ -584,7 +610,7 @@ class HttpServerHandlerTest {
          *
          * @return the request as the backend received it and the response as the client received it
          */
-        private Forwarded forward(final String request, final String backendResponse) throws Exception {
+        private Forwarded forward(final String request, final String backendResponse, final Interceptor... flow) throws Exception {
             try (final var backend = new ServerSocket(0);
                  final var executor = Executors.newSingleThreadExecutor()) {
                 backend.setSoTimeout(TIMEOUT_MILLIS);
@@ -599,7 +625,9 @@ class HttpServerHandlerTest {
                     }
                 });
                 final var port = freePort();
-                gateway.add(new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getLocalPort()));
+                final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), "localhost", backend.getLocalPort());
+                proxy.getFlow().addAll(List.of(flow));
+                gateway.add(proxy);
                 gateway.start();
 
                 try (final var client = new Socket("localhost", port)) {
