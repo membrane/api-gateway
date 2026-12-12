@@ -112,24 +112,31 @@ class JsonSchemaGeneratorTest {
 
     @Test
     void enumListsExposeIndividualChoices() throws Exception {
-        var result = compile(splitSources(MC_MAIN_DEMO + """
-                package com.predic8.membrane.demo;
-                import com.predic8.membrane.annot.*;
-                import java.util.List;
-                @MCElement(name="demo", topLevel=true, component=false)
-                public class DemoElement {
-                    public enum Algorithm { AES128_CBC, RSA_1_5 }
-                    @MCChildElement
-                    public void setAlgorithms(List<Algorithm> values) {}
-                    public List<Algorithm> getAlgorithms() { return List.of(); }
-                }
-                """), false);
-        assertCompilerResult(true, result);
-        JsonNode algorithms = schema(result)
+        JsonNode algorithms = enumListSchema()
                 .at("/$defs/com_predic8_membrane_demo_config_spring_DemoParser/properties/algorithms");
         assertEquals("array", algorithms.path("type").asText());
-        assertEquals("string", algorithms.at("/items/type").asText());
-        assertEquals("[\"aes128_cbc\",\"rsa_1_5\"]", algorithms.at("/items/enum").toString());
+        assertEquals("string", algorithms.at("/items/anyOf/0/type").asText());
+        assertEquals("[\"aes128_cbc\",\"rsa_1_5\"]", algorithms.at("/items/anyOf/0/enum").toString());
+    }
+
+    /**
+     * The parser accepts any spelling of a constant and evaluates expressions, so the schema only suggests the
+     * constants, like it does for a single enum value.
+     */
+    @Test
+    void enumListItemsAcceptExpressionsAndOtherSpellings() throws Exception {
+        assertValid(enumListSchema(), """
+                demo:
+                  algorithms:
+                    - aes128_cbc
+                    - RSA_1_5
+                    - "#{props.algorithm}"
+                """);
+    }
+
+    @Test
+    void enumListItemsMustBeStrings() throws Exception {
+        assertInvalid(enumListSchema(), "demo: { algorithms: [ 1 ] }");
     }
 
     @Test
@@ -472,6 +479,23 @@ class JsonSchemaGeneratorTest {
 
     private static JsonNode listSchema() throws IOException {
         var result = compile(splitSources(MC_MAIN_DEMO + LIST_SOURCES), false);
+        assertCompilerResult(true, result);
+        return schema(result);
+    }
+
+    private static JsonNode enumListSchema() throws IOException {
+        var result = compile(splitSources(MC_MAIN_DEMO + """
+                package com.predic8.membrane.demo;
+                import com.predic8.membrane.annot.*;
+                import java.util.List;
+                @MCElement(name="demo", topLevel=true, component=false)
+                public class DemoElement {
+                    public enum Algorithm { AES128_CBC, RSA_1_5 }
+                    @MCChildElement
+                    public void setAlgorithms(List<Algorithm> values) {}
+                    public List<Algorithm> getAlgorithms() { return List.of(); }
+                }
+                """), false);
         assertCompilerResult(true, result);
         return schema(result);
     }
