@@ -644,15 +644,20 @@ class HttpServerHandlerTest {
 
         /**
          * Whether Membrane closed the client connection after the response. A connection kept alive sends nothing
-         * more, so the read times out.
+         * more, so the read times out. Any byte after the response fails the test: it would be read as the start of
+         * the next response.
          */
         private static boolean isClosed(final Socket client, final InputStream in) throws Exception {
             client.setSoTimeout(KEEP_ALIVE_PROBE_MILLIS);
+            final int b;
             try {
-                return in.read() == -1;
+                b = in.read();
             } catch (SocketTimeoutException e) {
                 return false;
             }
+            if (b != -1)
+                fail("Unexpected byte 0x%02x after the response.".formatted(b));
+            return true;
         }
 
         private record Forwarded(Request request, Response response, boolean clientConnectionClosed) {}
