@@ -14,36 +14,41 @@
 
 package com.predic8.membrane.core.transport.http;
 
-import com.predic8.membrane.core.config.security.*;
+import com.predic8.membrane.core.config.security.KeyStore;
+import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
-import com.predic8.membrane.core.proxies.*;
-import com.predic8.membrane.core.router.*;
-import com.predic8.membrane.test.*;
-import org.apache.logging.log4j.*;
+import com.predic8.membrane.core.proxies.ServiceProxy;
+import com.predic8.membrane.core.proxies.ServiceProxyKey;
+import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.test.TestAppender;
+import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.params.*;
-import org.junit.jupiter.params.provider.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.net.ssl.*;
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.net.*;
-import java.nio.*;
-import java.time.*;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
-import static com.predic8.membrane.core.http.Header.CONNECTION;
-import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
-import static com.predic8.membrane.core.http.Header.KEEP_ALIVE;
+import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
@@ -386,6 +391,47 @@ class HttpServerHandlerTest {
         @AfterEach
         void stopGateway() {
             gateway.stop();
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        void expectNamedInConnectionStillAppliesToTheClient(boolean readBody) throws Exception {
+            final var port = freePort();
+            final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", port), null, 0);
+            proxy.getFlow().add(new AbstractInterceptor() {
+                @Override
+                public Outcome handleRequest(Exchange exc) {
+                    final var request = exc.getRequest();
+                    if (request.getHeader().is100ContinueExpected())
+                        throw new IllegalStateException("Expect should have been removed before the flow");
+                    exc.setResponse(Response.ok(readBody ? request.getBodyAsStringDecoded() : "early").build());
+                    return RETURN;
+                }
+            });
+            gateway.add(proxy);
+            gateway.start();
+
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(TIMEOUT_MILLIS);
+                final var in = new BufferedInputStream(client.getInputStream());
+                final var out = client.getOutputStream();
+                out.write("""
+                        POST / HTTP/1.1\r
+                        Host: localhost\r
+                        Connection: Expect\r
+                        Expect: 100-continue\r
+                        Content-Length: 5\r
+                        \r
+                        """.getBytes(US_ASCII));
+                if (readBody) {
+                    assertEquals(100, Response.fromStream(in, true).getStatusCode());
+                    out.write("hello".getBytes(US_ASCII));
+                }
+                final var response = Response.fromStream(in, true);
+                assertEquals(200, response.getStatusCode());
+                assertEquals(readBody ? "hello" : "early", response.getBodyAsStringDecoded());
+                assertEquals(!readBody, response.getHeader().isConnectionClose());
+            }
         }
 
         /**

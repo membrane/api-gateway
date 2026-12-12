@@ -38,9 +38,7 @@ import java.net.SocketTimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
-import static com.predic8.membrane.core.http.Header.CONNECTION;
-import static com.predic8.membrane.core.http.Header.PROXY_CONNECTION;
-import static com.predic8.membrane.core.http.Header.UPGRADE;
+import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Response.notImplemented;
 import static com.predic8.membrane.core.transport.http.ByteStreamLogging.*;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.RequestProcessingResult.*;
@@ -98,6 +96,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * with Membrane's own options for the backend connection instead of the client's.
      */
     private boolean clientKeepAlive;
+
+    // The client may still be waiting even when Connection names Expect and removes it from the request.
+    private boolean clientAwaitingContinue;
 
     /**
      * Whether the client may still be sending the request when the connection is closed, because the response was
@@ -369,6 +370,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             srcReq.getHeader().add(CONNECTION, String.join(", ", proxyConnection));
             srcReq.getHeader().removeFields(PROXY_CONNECTION);
         }
+        clientAwaitingContinue = srcReq.getHeader().is100ContinueExpected();
         srcReq.removeFieldsNamedInConnection();
         clientKeepAlive = srcReq.isKeepAlive();
         removeClientHopByHopFields(srcReq.getHeader());
@@ -480,10 +482,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             exchange.setRequest(srcReq);
             exchange.setOriginalRequestUri(srcReq.getUri());
 
-            if (exchange.getRequest().getHeader().is100ContinueExpected()) {
-                final Request request = exchange.getRequest();
-                request.addObserver(new Expect100ContinueObserver(request));
-            }
+            if (clientAwaitingContinue)
+                srcReq.addObserver(new Expect100ContinueObserver(srcReq));
             invokeHandlers();
         } catch (AbortException e) {
             log.debug("Aborted");
@@ -516,15 +516,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     /**
      * Read the body from the client, if not already read.
      * <p>
-     * If the body has not already been read, the header includes
-     * "Expect: 100-continue" and the body has not already been sent by the
+     * If the client is still waiting for 100 Continue and the body has not already been sent by the
      * client, nothing will be done. The body stays unread, so the connection is
      * closed after the response, see {@link #isClientBodyConsumed()}.
      */
     private void removeBodyFromBuffer() throws ReadingBodyException {
         try {
 
-            if (!srcReq.getHeader().is100ContinueExpected() || srcIn.available() > 0) {
+            if (!clientAwaitingContinue || srcIn.available() > 0) {
                 srcReq.discardBody();
             }
         } catch (IOException e) {
@@ -679,10 +678,11 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         @Override
         public void bodyRequested(AbstractBody body) {
             try {
-                if (request.getHeader().is100ContinueExpected()) {
+                if (clientAwaitingContinue) {
                     log.warn("requesting body");
                     // request body from client so that interceptors can handle it
                     Response.continue100().build().write(srcOut, false);
+                    clientAwaitingContinue = false;
                     // remove "Expect: 100-continue" since we already sent "100 Continue"
                     request.getHeader().removeFields(Header.EXPECT);
                 }
