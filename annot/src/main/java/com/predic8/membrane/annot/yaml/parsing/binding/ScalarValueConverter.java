@@ -50,7 +50,7 @@ public final class ScalarValueConverter {
             throw nullValue(ctx, key);
 
         if (wanted.equals(String.class))
-            return node.isTextual() ? spelEvaluator.resolve(node.asText(), String.class) : node.asText();
+            return node.isTextual() ? evaluateSpelForString(ctx, key, node.asText()) : node.asText();
 
         if (wanted.isEnum())
             return parseEnum(wanted, node.isTextual() ? evaluateSpelOrThrow(ctx, key, node, wanted) : node.asText());

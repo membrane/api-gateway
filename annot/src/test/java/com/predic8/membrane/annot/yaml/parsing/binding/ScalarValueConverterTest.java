@@ -30,6 +30,7 @@ import java.util.stream.Stream;
 import static com.predic8.membrane.annot.yaml.parsing.binding.ScalarValueConverterTest.Mode.FAST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ScalarValueConverterTest {
@@ -122,8 +123,14 @@ class ScalarValueConverterTest {
                 Arguments.of("\"#{null}\"", Mode.class),
                 Arguments.of("\"#{'a' +}\"", Mode.class),
                 Arguments.of("\"#{null}\"", int.class),
-                Arguments.of("\"#{'a' +}\"", int.class)
+                Arguments.of("\"#{'a' +}\"", int.class),
+                Arguments.of("\"#{'a' +}\"", String.class)
         );
+    }
+
+    @Test
+    void stringValueAcceptsSpelEvaluatingToNull() throws Exception {
+        assertNull(coerce("\"#{null}\"", String.class));
     }
 
     @Test
