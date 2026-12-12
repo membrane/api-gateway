@@ -235,9 +235,9 @@ public final class ScalarValueConverter {
      */
     @SuppressWarnings("unchecked")
     private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, String text) throws WrongEnumConstantException {
-        final var value = text.trim().toUpperCase(ROOT);
+        final var value = text.trim();
         try {
-            return Enum.valueOf((Class<E>) enumClass, value);
+            return Enum.valueOf((Class<E>) enumClass, value.toUpperCase(ROOT));
         } catch (IllegalArgumentException e) {
             throw new WrongEnumConstantException(enumClass, value);
         }

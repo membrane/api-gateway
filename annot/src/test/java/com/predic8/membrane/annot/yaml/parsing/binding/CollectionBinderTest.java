@@ -53,7 +53,7 @@ class CollectionBinderTest {
     @Test
     void enumListItemRejectsUnknownConstant() {
         var e = assertThrows(ConfigurationParsingException.class, () -> parseList("[\"medium\"]", Mode.class));
-        assertEquals("Wrong enum constant 'MEDIUM'. Possible values are: fast, slow", e.getMessage());
+        assertEquals("Wrong enum constant 'medium'. Possible values are: fast, slow", e.getMessage());
     }
 
     private static List<Object> parseList(String json, Class<?> elemType) throws Exception {
