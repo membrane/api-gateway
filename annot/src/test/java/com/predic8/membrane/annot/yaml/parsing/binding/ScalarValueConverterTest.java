@@ -17,6 +17,7 @@ package com.predic8.membrane.annot.yaml.parsing.binding;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.annot.MCOtherAttributes;
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.annot.yaml.ParsingContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -28,8 +29,11 @@ import java.util.stream.Stream;
 
 import static com.predic8.membrane.annot.yaml.parsing.binding.ScalarValueConverterTest.Mode.FAST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScalarValueConverterTest {
 
@@ -98,6 +102,60 @@ class ScalarValueConverterTest {
     }
 
     @Test
+    void enumValueIsEvaluatedAsSpelBeforeConversion() throws Exception {
+        assertEquals(FAST, coerce("\"#{'fa' + 'st'}\"", Mode.class));
+    }
+
+    @Test
+    void enumValueRejectsSpelEvaluatingToNull() {
+        var e = assertThrows(ConfigurationParsingException.class, () -> coerce("\"#{null}\"", Mode.class));
+        assertEquals("SpEL for 'value' evaluated to null, but 'value' expects Mode.", e.getMessage());
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSpelResults")
+    void errorQuotesTheExpressionInsteadOfItsResult(Class<?> wanted) {
+        var e = assertThrows(Exception.class, () -> coerce("\"#{'sec' + 'ret'}\"", wanted));
+        assertTrue(e.getMessage().contains("'#{'sec' + 'ret'}'"), e.getMessage());
+        assertFalse(e.getMessage().contains("secret"), e.getMessage());
+    }
+
+    static Stream<Class<?>> invalidSpelResults() {
+        return Stream.of(Mode.class, int.class, long.class, double.class);
+    }
+
+    @ParameterizedTest
+    @MethodSource("spelErrors")
+    void spelErrorPointsAtTheField(String json, Class<?> wanted) {
+        var e = assertThrows(ConfigurationParsingException.class,
+                () -> converter.coerceScalarOrReference(parsingContext(), null, MAPPER.readTree(json), "value", wanted));
+        assertEquals("value", e.getParsingContext().getKey());
+    }
+
+    static Stream<Arguments> spelErrors() {
+        return Stream.of(
+                Arguments.of("\"#{null}\"", Mode.class),
+                Arguments.of("\"#{'a' +}\"", Mode.class),
+                Arguments.of("\"#{null}\"", int.class),
+                Arguments.of("\"#{'a' +}\"", int.class),
+                Arguments.of("\"#{'a' +}\"", String.class)
+        );
+    }
+
+    @Test
+    void stringValueAcceptsSpelEvaluatingToNull() throws Exception {
+        assertNull(coerce("\"#{null}\"", String.class));
+    }
+
+    @Test
+    void spelErrorInStringOtherAttributePointsAtTheField() throws Exception {
+        var setter = StringAttributes.class.getMethod("setAttributes", Map.class);
+        var e = assertThrows(ConfigurationParsingException.class,
+                () -> converter.coerceScalarOrReference(parsingContext(), setter, MAPPER.readTree("\"#{'a' +}\""), OTHER_ATTRIBUTE_NAME, Map.class));
+        assertEquals(OTHER_ATTRIBUTE_NAME, e.getParsingContext().getKey());
+    }
+
+    @Test
     void stringOtherAttributeRejectsNestedObject() {
         assertThrows(ConfigurationParsingException.class,
                 () -> coerceOtherAttribute(StringAttributes.class, "{\"nested\":true}"));
@@ -108,6 +166,10 @@ class ScalarValueConverterTest {
         var e = assertThrows(ConfigurationParsingException.class,
                 () -> coerceOtherAttribute(StringAttributes.class, "null"));
         assertEquals("Value of 'timeout' must not be null.", e.getMessage());
+    }
+
+    private static ParsingContext<?> parsingContext() {
+        return new ParsingContext<>("foo", null, null, null, "$.foo", null);
     }
 
     private Object coerce(String json, Class<?> wanted) throws Exception {
