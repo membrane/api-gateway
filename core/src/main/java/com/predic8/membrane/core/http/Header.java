@@ -32,6 +32,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.InvalidParameterException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -354,6 +355,18 @@ public class Header {
 
     public void removeFields(String name) {
         fields.removeIf(hf -> hf.getHeaderName().hasName(name));
+    }
+
+    /**
+     * Removes the fields with any of the given names, ignoring case, in one pass over the fields.
+     *
+     * @param names names of the fields; repeated names count once
+     */
+    public void removeFields(Collection<String> names) {
+        if (names.isEmpty())
+            return;
+        final var lowerCaseNames = names.stream().map(name -> name.toLowerCase(ROOT)).collect(toSet());
+        fields.removeIf(hf -> lowerCaseNames.contains(hf.getHeaderName().toString().toLowerCase(ROOT)));
     }
 
     /**
@@ -876,10 +889,9 @@ public class Header {
      * {@link #KEPT_WHEN_NAMED_IN_CONNECTION}).
      */
     public void removeFieldsNamedInConnection() {
-        getSingleValues(CONNECTION)
+        removeFields(getSingleValues(CONNECTION)
                 .filter(name -> !name.isEmpty() && !KEPT_WHEN_NAMED_IN_CONNECTION.contains(name.toLowerCase(ROOT)))
-                .toList()
-                .forEach(this::removeFields);
+                .toList());
     }
 
     /**

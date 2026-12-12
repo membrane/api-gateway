@@ -88,6 +88,30 @@ class HeaderTest {
         assertEquals("example.com", h.getFirstValue("Host"));
     }
 
+    @Test
+    void removeFieldsWithSeveralNamesRemovesEveryMatchIgnoringCase() {
+        final var h = new Header();
+        h.add("X-Foo", "1");
+        h.add("Host", "example.com");
+        h.add("x-bar", "2");
+        h.add("X-FOO", "3");
+
+        h.removeFields(List.of("x-foo", "X-Bar", "X-FOO", "X-Absent"));
+
+        assertEquals(1, h.getAllHeaderFields().length);
+        assertEquals("example.com", h.getFirstValue("Host"));
+    }
+
+    @Test
+    void removeFieldsWithNoNamesKeepsEveryField() {
+        final var h = new Header();
+        h.add("X-Foo", "1");
+
+        h.removeFields(List.of());
+
+        assertEquals("1", h.getFirstValue("X-Foo"));
+    }
+
     /**
      * RFC 9110 5.3: several field lines form one list, in order. RFC 9110 5.6.1: empty list
      * elements do not count.

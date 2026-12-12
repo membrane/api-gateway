@@ -302,7 +302,7 @@ public class ChunkedBody extends AbstractBody {
     private Header decodedTrailer() {
         final var decoded = decoder.getTrailer();
         if (decoded != null)
-            removedFromTrailer.forEach(decoded::removeFields);
+            decoded.removeFields(removedFromTrailer);
         return decoded;
     }
 }
