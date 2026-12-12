@@ -31,6 +31,7 @@ import org.apache.http.impl.auth.NTLMEngineTrampoline;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.net.URISyntaxException;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -146,6 +147,9 @@ public class NtlmInterceptor extends AbstractInterceptor {
         try {
             httpClient.call(handshake);
             prepareStreamByEmptyingIt(handshake);
+            // Reading the challenge can release the connection. A new one cannot answer that challenge.
+            if (handshake.getTargetConnection() == null)
+                throw new IOException("Backend closed the connection during the NTLM handshake.");
             handshake = createT3MessageRequest(exc, user, pass, domain, workstation, handshake);
             httpClient.call(handshake);
             return handshake;

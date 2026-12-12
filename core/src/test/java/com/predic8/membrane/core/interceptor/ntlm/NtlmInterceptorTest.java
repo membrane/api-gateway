@@ -139,7 +139,9 @@ class NtlmInterceptorTest {
         }
     }
 
-    private enum Failure { MISSING_CHALLENGE, MALFORMED_NEGOTIATE_RESPONSE, MALFORMED_AUTHENTICATE_RESPONSE }
+    private enum Failure {
+        MISSING_CHALLENGE, CLOSE_AFTER_CHALLENGE, MALFORMED_NEGOTIATE_RESPONSE, MALFORMED_AUTHENTICATE_RESPONSE
+    }
 
     @ParameterizedTest
     @EnumSource(Failure.class)
@@ -319,7 +321,9 @@ class NtlmInterceptorTest {
                     final var head = request.isHEADRequest();
                     final var response = switch (type) {
                         case 0 -> response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);
-                        case 1 -> response("401 Unauthorized", challengeField, "", head);
+                        case 1 -> failure == Failure.CLOSE_AFTER_CHALLENGE
+                                ? response("401 Unauthorized", challengeField + "\r\nConnection: close", "challenge", head)
+                                : response("401 Unauthorized", challengeField, "", head);
                         case 3 -> challenged
                                 ? response("200 OK", "Content-Type: text/plain", "authenticated", head)
                                 : response("401 Unauthorized", "Content-Type: text/plain", "Not challenged", head);
