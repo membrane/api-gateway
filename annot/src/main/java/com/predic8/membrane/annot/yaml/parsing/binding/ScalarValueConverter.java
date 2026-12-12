@@ -71,6 +71,20 @@ public final class ScalarValueConverter {
     }
 
     /**
+     * Converts a list item to an enum constant, evaluating SpEL first for textual values.
+     */
+    static Object convertEnumListItem(JsonNode node, Class<?> enumType) {
+        final var text = (String) convertScalarOrSpel(node, String.class);
+        if (text == null)
+            throw new ConfigurationParsingException("SpEL for list item evaluated to null, but the list expects %s.".formatted(enumType.getSimpleName()));
+        try {
+            return parseEnum(enumType, text);
+        } catch (WrongEnumConstantException e) {
+            throw new ConfigurationParsingException(e.getMessage());
+        }
+    }
+
+    /**
      * Handles textual YAML values, including SpEL, numbers, references, and maps.
      */
     private Object coerceTextual(ParsingContext<?> ctx, Method setter, JsonNode node, String key, Class<?> wanted) {

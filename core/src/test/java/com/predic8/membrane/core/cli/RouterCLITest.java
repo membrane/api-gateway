@@ -281,4 +281,24 @@ class RouterCLITest {
             setProperties(Map.of());
         }
     }
+
+    @Test
+    void dryRunEvaluatesPropertyForEnumListItem(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                  flow:
+                    - wsSecurity:
+                        validate:
+                          - decrypt:
+                              allowedLegacyAlgorithms: ["#{props.algorithm}"]
+                """);
+        final var properties = Files.writeString(dir.resolve("app.properties"), "algorithm=aes256_cbc");
+        setProperties(RouterCLI.loadPropertyFiles(List.of(properties.toString())));
+        try {
+            assertDoesNotThrow(() -> RouterCLI.verifyConfiguration(config.toString()));
+        } finally {
+            setProperties(Map.of());
+        }
+    }
 }
