@@ -53,7 +53,7 @@ public final class ScalarValueConverter {
             return node.isTextual() ? evaluateSpelForString(ctx, key, node.asText()) : node.asText();
 
         if (wanted.isEnum())
-            return parseEnum(wanted, node.isTextual() ? evaluateSpelOrThrow(ctx, key, node, wanted) : node.asText());
+            return parseEnum(wanted, node.isTextual() ? evaluateSpelOrThrow(ctx, key, node, wanted) : node.asText(), node.asText());
 
         if (node.isTextual())
             return coerceTextual(ctx, setter, node, key, wanted);
@@ -78,7 +78,7 @@ public final class ScalarValueConverter {
         if (text == null)
             throw new ConfigurationParsingException("SpEL for list item evaluated to null, but the list expects %s.".formatted(enumType.getSimpleName()));
         try {
-            return parseEnum(enumType, text);
+            return parseEnum(enumType, text, node.asText());
         } catch (WrongEnumConstantException e) {
             throw new ConfigurationParsingException(e.getMessage());
         }
@@ -213,7 +213,7 @@ public final class ScalarValueConverter {
             if (isDouble(wanted))
                 return parseDouble(value);
         } catch (NumberFormatException nfe) {
-            var e = new ConfigurationParsingException("Invalid value for '%s': expected %s, but got '%s'. If you meant SpEL, use \"#{...}\" (e.g. \"#{env('PORT')}\").".formatted(key, wanted.getSimpleName(), value));
+            var e = new ConfigurationParsingException("Invalid value for '%s': expected %s, but got '%s'. If you meant SpEL, use \"#{...}\" (e.g. \"#{env('PORT')}\").".formatted(key, wanted.getSimpleName(), node.asText()));
             if (ctx != null)
                 e.setParsingContext(ctx.key(key));
             throw e;
@@ -231,15 +231,15 @@ public final class ScalarValueConverter {
     }
 
     /**
-     * Parses enum values case-insensitively.
+     * Parses enum values case-insensitively. An error quotes {@code written}, the value as configured,
+     * so that the result of an expression such as {@code #{props.password}} does not end up in the log.
      */
     @SuppressWarnings("unchecked")
-    private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, String text) throws WrongEnumConstantException {
-        final var value = text.trim();
+    private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, String text, String written) throws WrongEnumConstantException {
         try {
-            return Enum.valueOf((Class<E>) enumClass, value.toUpperCase(ROOT));
+            return Enum.valueOf((Class<E>) enumClass, text.trim().toUpperCase(ROOT));
         } catch (IllegalArgumentException e) {
-            throw new WrongEnumConstantException(enumClass, value);
+            throw new WrongEnumConstantException(enumClass, written.trim());
         }
     }
 

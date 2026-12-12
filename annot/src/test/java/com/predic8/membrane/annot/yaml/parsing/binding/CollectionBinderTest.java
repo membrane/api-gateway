@@ -56,6 +56,12 @@ class CollectionBinderTest {
         assertEquals("Wrong enum constant 'medium'. Possible values are: fast, slow", e.getMessage());
     }
 
+    @Test
+    void enumListItemErrorQuotesTheExpressionInsteadOfItsResult() {
+        var e = assertThrows(ConfigurationParsingException.class, () -> parseList("[\"#{'sec' + 'ret'}\"]", Mode.class));
+        assertEquals("Wrong enum constant '#{'sec' + 'ret'}'. Possible values are: fast, slow", e.getMessage());
+    }
+
     private static List<Object> parseList(String json, Class<?> elemType) throws Exception {
         return CollectionBinder.parseListIncludingStartEvent(parsingContext(), MAPPER.readTree(json), elemType);
     }

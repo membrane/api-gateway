@@ -29,9 +29,11 @@ import java.util.stream.Stream;
 
 import static com.predic8.membrane.annot.yaml.parsing.binding.ScalarValueConverterTest.Mode.FAST;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScalarValueConverterTest {
 
@@ -108,6 +110,18 @@ class ScalarValueConverterTest {
     void enumValueRejectsSpelEvaluatingToNull() {
         var e = assertThrows(ConfigurationParsingException.class, () -> coerce("\"#{null}\"", Mode.class));
         assertEquals("SpEL for 'value' evaluated to null, but 'value' expects Mode.", e.getMessage());
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSpelResults")
+    void errorQuotesTheExpressionInsteadOfItsResult(Class<?> wanted) {
+        var e = assertThrows(Exception.class, () -> coerce("\"#{'sec' + 'ret'}\"", wanted));
+        assertTrue(e.getMessage().contains("'#{'sec' + 'ret'}'"), e.getMessage());
+        assertFalse(e.getMessage().contains("secret"), e.getMessage());
+    }
+
+    static Stream<Class<?>> invalidSpelResults() {
+        return Stream.of(Mode.class, int.class, long.class, double.class);
     }
 
     @ParameterizedTest
