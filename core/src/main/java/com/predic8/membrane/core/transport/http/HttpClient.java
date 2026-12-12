@@ -98,6 +98,7 @@ public class HttpClient implements AutoCloseable {
 
         @Override
         public boolean execute(Exchange exc, String target, int attempt) throws Exception {
+            exc.setResponseDestination(null);
             setAuthorizationHeader(exc);
             var hcp = getHostColonPort(exc, target);
             adjustHostHeader(exc, hcp);
@@ -114,6 +115,7 @@ public class HttpClient implements AutoCloseable {
 
             responseHandler = protocolHandlerFactory.getHandlerForConnection(exc, outConType);
             responseHandler.handle(exc, outConType, hcp);
+            exc.setResponseDestination(target);
 
             if (exc.getNodeStatusTracker() != null)
                 exc.getNodeStatusTracker().setNodeStatusCode(attempt, exc.getResponse().getStatusCode());

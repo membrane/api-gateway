@@ -62,6 +62,7 @@ public class Exchange extends AbstractExchange {
     private static final Logger log = LoggerFactory.getLogger(Exchange.class);
 
     private Connection targetConnection;
+    private String responseDestination;
 
 
     private long id;
@@ -113,6 +114,18 @@ public class Exchange extends AbstractExchange {
         super.setRequest(req);
         if (req != null)
             setOriginalHostHeader(req.getHeader().getHost());
+    }
+
+    /**
+     * The destination of the attempt that returned the response, or null before a backend call succeeds.
+     * Remains available after the response body has released the connection.
+     */
+    public String getResponseDestination() {
+        return responseDestination;
+    }
+
+    public void setResponseDestination(String responseDestination) {
+        this.responseDestination = responseDestination;
     }
 
     public Connection getTargetConnection() {

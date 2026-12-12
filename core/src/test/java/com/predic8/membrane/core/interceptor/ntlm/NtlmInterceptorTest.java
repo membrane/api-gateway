@@ -13,28 +13,41 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.ntlm;
 
-import com.predic8.membrane.core.http.*;
-import com.predic8.membrane.core.interceptor.flow.*;
-import com.predic8.membrane.core.proxies.*;
-import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.http.Header;
+import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
+import com.predic8.membrane.core.proxies.ServiceProxy;
+import com.predic8.membrane.core.proxies.ServiceProxyKey;
+import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.NoMoreRequestsException;
-import org.junit.jupiter.api.*;
-import org.junit.jupiter.params.*;
-import org.junit.jupiter.params.provider.*;
+import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.*;
-import java.net.*;
-import java.nio.*;
-import java.time.*;
-import java.util.*;
+import java.io.BufferedInputStream;
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
 import java.util.concurrent.*;
 
-import static com.predic8.membrane.core.util.NetworkTestUtil.*;
-import static io.restassured.RestAssured.*;
-import static java.nio.ByteOrder.*;
-import static java.nio.charset.StandardCharsets.*;
-import static java.util.concurrent.TimeUnit.*;
-import static org.junit.jupiter.api.Assertions.*;
+import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
+import static io.restassured.RestAssured.given;
+import static io.restassured.RestAssured.when;
+import static java.nio.ByteOrder.LITTLE_ENDIAN;
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NtlmInterceptorTest {
 
@@ -150,6 +163,40 @@ class NtlmInterceptorTest {
         }
     }
 
+    @Test
+    void handshakeUsesTheDestinationThatAnsweredAfterFailoverAndPreservesHost() throws Exception {
+        final var config = new HttpClientConfiguration();
+        config.setAdjustHostHeader(false);
+        try (final var backend = new NtlmBackend(); final var client = new HttpClient(config)) {
+            router.start();
+            final var ntlm = new NtlmInterceptor();
+            ntlm.setUserHeaderName("X-NTLM-User");
+            ntlm.setPasswordHeaderName("X-NTLM-Pass");
+            ntlm.init(router);
+            final var exc = Request.get("/public")
+                    .header(Header.HOST, "virtual.example")
+                    .header("X-NTLM-User", "alice")
+                    .header("X-NTLM-Pass", "secret")
+                    .buildExchange();
+            exc.setDestinations(List.of("https://localhost:" + freePort() + "/first",
+                    "http://localhost:" + backend.getPort() + "/internal?q=1"));
+            try {
+                client.call(exc);
+                assertEquals(401, exc.getResponse().getStatusCode());
+                ntlm.handleResponse(exc);
+                assertEquals(200, exc.getResponse().getStatusCode());
+                assertEquals("authenticated", exc.getResponse().getBodyAsStringDecoded());
+                assertEquals(List.of(0, 1, 3), backend.getReceived().stream().map(Received::ntlmMessageType).toList());
+                for (final var request : backend.getReceived()) {
+                    assertEquals("/internal?q=1", request.uri());
+                    assertEquals("virtual.example", request.host());
+                }
+            } finally {
+                exc.closeTargetConnection();
+            }
+        }
+    }
+
     private int startGateway(final int backendPort) throws Exception {
         final var gatewayPort = freePort();
         final var gateway = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", gatewayPort), "localhost", backendPort);
@@ -176,7 +223,7 @@ class NtlmInterceptorTest {
      * @param connection      the number of the connection it arrived on, counting from 1
      * @param ntlmMessageType the type of the NTLM message in its <code>Authorization</code> field, or 0 without one
      */
-    private record Received(int connection, String method, int ntlmMessageType) {
+    private record Received(int connection, String method, int ntlmMessageType, String uri, String host) {
     }
 
     /**
@@ -260,7 +307,7 @@ class NtlmInterceptorTest {
                         return;
                     }
                     final var type = ntlmMessageType(request.getHeader().getAuthorization());
-                    received.add(new Received(number, request.getMethod(), type));
+                    received.add(new Received(number, request.getMethod(), type, request.getUri(), request.getHeader().getHost()));
                     final var head = request.isHEADRequest();
                     final var response = switch (type) {
                         case 0 -> response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);
