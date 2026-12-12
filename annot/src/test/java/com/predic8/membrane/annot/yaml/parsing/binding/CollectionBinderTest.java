@@ -39,6 +39,15 @@ class CollectionBinderTest {
         assertEquals(List.of(FAST, SLOW), parseList("[\"fast\", \"SLOW\"]", Mode.class));
     }
 
+    enum CamelCaseMode {
+        FastMode
+    }
+
+    @Test
+    void enumListItemMatchesTheExactConstantName() throws Exception {
+        assertEquals(List.of(CamelCaseMode.FastMode), parseList("[\"FastMode\"]", CamelCaseMode.class));
+    }
+
     @Test
     void enumListItemIsEvaluatedAsSpelBeforeConversion() throws Exception {
         assertEquals(List.of(FAST), parseList("[\"#{'fa' + 'st'}\"]", Mode.class));

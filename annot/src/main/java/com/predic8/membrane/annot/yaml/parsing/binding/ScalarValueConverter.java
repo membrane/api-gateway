@@ -231,13 +231,19 @@ public final class ScalarValueConverter {
     }
 
     /**
-     * Parses enum values case-insensitively. An error quotes {@code written}, the value as configured,
-     * so that the result of an expression such as {@code #{props.password}} does not end up in the log.
+     * Parses enum values: the exact constant name first, then case-insensitively for upper-case constants.
+     * An error quotes {@code written}, the value as configured, so that the result of an expression such as
+     * {@code #{props.password}} does not end up in the log.
      */
     @SuppressWarnings("unchecked")
     private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, String text, String written) throws WrongEnumConstantException {
+        final var value = text.trim();
         try {
-            return Enum.valueOf((Class<E>) enumClass, text.trim().toUpperCase(ROOT));
+            return Enum.valueOf((Class<E>) enumClass, value);
+        } catch (IllegalArgumentException ignored) {
+        }
+        try {
+            return Enum.valueOf((Class<E>) enumClass, value.toUpperCase(ROOT));
         } catch (IllegalArgumentException e) {
             throw new WrongEnumConstantException(enumClass, written.trim());
         }
