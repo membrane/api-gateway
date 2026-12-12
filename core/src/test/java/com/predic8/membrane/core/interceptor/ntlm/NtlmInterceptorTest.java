@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.BufferedInputStream;
@@ -138,13 +139,12 @@ class NtlmInterceptorTest {
         }
     }
 
-    /**
-     * The connection that carried the negotiate message is bound to the handshake. When the challenge cannot be
-     * answered, nothing else would close it.
-     */
-    @Test
-    void connectionOfAnUnusableChallengeIsClosed() throws Exception {
-        try (final var backend = new NtlmBackend("WWW-Authenticate: NTLM")) {
+    private enum Failure { MISSING_CHALLENGE, MALFORMED_NEGOTIATE_RESPONSE, MALFORMED_AUTHENTICATE_RESPONSE }
+
+    @ParameterizedTest
+    @EnumSource(Failure.class)
+    void failedHandshakeClosesItsConnection(Failure failure) throws Exception {
+        try (final var backend = new NtlmBackend(failure)) {
             final var gatewayPort = startGateway(backend.getPort());
 
             // @formatter:off
@@ -158,7 +158,8 @@ class NtlmInterceptorTest {
             // @formatter:on
 
             final var received = backend.getReceived();
-            assertEquals(List.of(0, 1), received.stream().map(Received::ntlmMessageType).toList());
+            final var expected = failure == Failure.MALFORMED_AUTHENTICATE_RESPONSE ? List.of(0, 1, 3) : List.of(0, 1);
+            assertEquals(expected, received.stream().map(Received::ntlmMessageType).toList());
             assertTrue(backend.awaitClosed(received.get(1).connection(), Duration.ofSeconds(5)));
         }
     }
@@ -230,7 +231,7 @@ class NtlmInterceptorTest {
      * A backend protected by NTLM. It challenges a request without credentials, answers a negotiate message (type 1)
      * with a challenge (type 2), and accepts an authenticate message (type 3) only on the connection it challenged.
      * Like IIS, it keeps its connections open and sends a body with the first challenge, except to a HEAD request.
-     * The field it answers a negotiate message with can be replaced, e.g. by one without a challenge.
+     * It can also omit the challenge or send a malformed response during either handshake call.
      */
     private static final class NtlmBackend implements AutoCloseable {
 
@@ -247,14 +248,14 @@ class NtlmInterceptorTest {
         private final List<Socket> connections = new CopyOnWriteArrayList<>();
         private final List<Received> received = new CopyOnWriteArrayList<>();
         private final BlockingQueue<Integer> closedByClient = new LinkedBlockingQueue<>();
-        private final String challengeField;
+        private final Failure failure;
 
         NtlmBackend() throws IOException {
-            this("WWW-Authenticate: NTLM " + CHALLENGE);
+            this(null);
         }
 
-        NtlmBackend(final String challengeField) throws IOException {
-            this.challengeField = challengeField;
+        NtlmBackend(final Failure failure) throws IOException {
+            this.failure = failure;
             executor.submit(this::accept);
         }
 
@@ -308,6 +309,13 @@ class NtlmInterceptorTest {
                     }
                     final var type = ntlmMessageType(request.getHeader().getAuthorization());
                     received.add(new Received(number, request.getMethod(), type, request.getUri(), request.getHeader().getHost()));
+                    if ((type == 1 && failure == Failure.MALFORMED_NEGOTIATE_RESPONSE) ||
+                        (type == 3 && failure == Failure.MALFORMED_AUTHENTICATE_RESPONSE)) {
+                        socket.getOutputStream().write("HTTP/1.1 401 Unauthorized\r\nContent-Length: invalid\r\n\r\n".getBytes(US_ASCII));
+                        continue;
+                    }
+                    final var challengeField = failure == Failure.MISSING_CHALLENGE
+                            ? "WWW-Authenticate: NTLM" : "WWW-Authenticate: NTLM " + CHALLENGE;
                     final var head = request.isHEADRequest();
                     final var response = switch (type) {
                         case 0 -> response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);

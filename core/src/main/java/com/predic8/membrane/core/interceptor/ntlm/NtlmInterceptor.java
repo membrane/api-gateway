@@ -23,7 +23,6 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
-import com.predic8.membrane.core.transport.http.Connection;
 import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.URIFactory;
@@ -85,6 +84,8 @@ public class NtlmInterceptor extends AbstractInterceptor {
         // Preserve the virtual host sent to the backend independently of the connection destination.
         final var config = new HttpClientConfiguration();
         config.setAdjustHostHeader(false);
+        // A retry could replace the bound connection before the handshake can close it on failure.
+        config.getRetryHandler().setRetries(0);
         httpClient = router.getHttpClientFactory().createClient(config);
     }
 
@@ -140,25 +141,25 @@ public class NtlmInterceptor extends AbstractInterceptor {
      * would otherwise stay open without being used.
      */
     private Exchange authenticate(Exchange exc, String user, String pass, String domain, String workstation) throws Exception {
-        var resT1 = createT1MessageRequest(exc);
-        httpClient.call(resT1);
-
-        final Exchange t3MessageRequest;
+        var handshake = createT1MessageRequest(exc);
+        exc.setTargetConnection(null);
         try {
-            prepareStreamByEmptyingIt(resT1);
-            t3MessageRequest = createT3MessageRequest(exc, resT1.getTargetConnection(), user, pass, domain, workstation, resT1);
+            httpClient.call(handshake);
+            prepareStreamByEmptyingIt(handshake);
+            handshake = createT3MessageRequest(exc, user, pass, domain, workstation, handshake);
+            httpClient.call(handshake);
+            return handshake;
         } catch (Exception e) {
-            // The negotiate message bound the connection to resT1, which is dropped now: nothing else would close it
-            resT1.closeTargetConnection();
+            // Only the current handshake exchange owns the connection until authentication returns.
+            handshake.closeTargetConnection();
             throw e;
         }
-        httpClient.call(t3MessageRequest);
-        return t3MessageRequest;
     }
 
-    private Exchange createT3MessageRequest(Exchange exc, Connection connection, String user, String pass, String domain, String workstation, Exchange resT1) throws URISyntaxException, NTLMEngineException {
+    private Exchange createT3MessageRequest(Exchange exc, String user, String pass, String domain, String workstation, Exchange resT1) throws URISyntaxException, NTLMEngineException {
         final var reqT3 = createHandshakeRequest(exc, NTLMEngineTrampoline.getResponseFor(getT2Payload(resT1), user, pass, workstation, domain));
-        reqT3.setTargetConnection(connection);
+        reqT3.setTargetConnection(resT1.getTargetConnection());
+        resT1.setTargetConnection(null);
         return reqT3;
     }
 
