@@ -38,8 +38,7 @@ import java.net.SocketTimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
-import static com.predic8.membrane.core.http.Header.CONNECTION;
-import static com.predic8.membrane.core.http.Header.PROXY_CONNECTION;
+import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Response.notImplemented;
 import static com.predic8.membrane.core.transport.http.ByteStreamLogging.*;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.RequestProcessingResult.*;
@@ -91,6 +90,15 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * backend, but the client still ends the response after its header fields.
      */
     private boolean headRequest;
+
+    /**
+     * Whether the client's request allows the connection to stay open, read when it arrived: the request is sent on
+     * with Membrane's own options for the backend connection instead of the client's.
+     */
+    private boolean clientKeepAlive;
+
+    // The client may still be waiting even when Connection names Expect and removes it from the request.
+    private boolean clientAwaitingContinue;
 
     /**
      * Whether the client may still be sending the request when the connection is closed, because the response was
@@ -231,6 +239,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             // RFC 9110 §15.6.6
             log.debug("Rejecting request with unsupported HTTP version.");
             respondAndClose(505, "HTTP Version Not Supported", "unsupported-http-version", e.getMessage());
+        } catch (InvalidHostException e) {
+            // RFC 9112 §3.2, logged by Request.rejectInvalidHost()
+            respondAndClose(400, "Bad Request", "invalid-host", e.getMessage());
         } catch (MalformedHeaderException e) {
             // Invalid message framing (e.g. conflicting Content-Length), RFC 9112 §6.3:
             // respond 400 and close the connection to avoid request smuggling.
@@ -347,17 +358,33 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
 
     private void readAndParseRequest() throws IOException, EndOfStreamException {
         srcReq.read(srcIn, true);
+        srcReq.rejectInvalidHost();
         clientBody = srcReq.getBody();
         headRequest = srcReq.isHEADRequest();
         exchange.received();
 
         log.debug("Requested URI: {}", srcReq.getUri());
 
-        if (srcReq.getHeader().getProxyConnection() != null) {
-            srcReq.getHeader().add(CONNECTION,
-                    srcReq.getHeader().getProxyConnection());
+        final var proxyConnection = srcReq.getHeader().getSingleValues(PROXY_CONNECTION).toList();
+        if (!proxyConnection.isEmpty()) {
+            srcReq.getHeader().add(CONNECTION, String.join(", ", proxyConnection));
             srcReq.getHeader().removeFields(PROXY_CONNECTION);
         }
+        clientAwaitingContinue = srcReq.getHeader().is100ContinueExpected();
+        srcReq.removeFieldsNamedInConnection();
+        clientKeepAlive = srcReq.isKeepAlive();
+        removeClientHopByHopFields(srcReq.getHeader());
+    }
+
+    /**
+     * The client's hop-by-hop fields describe its own connection. <code>Connection</code> stays until the request is
+     * sent on, see <code>Http1ProtocolHandler</code>, and so does <code>Upgrade</code> when the client asks for one.
+     */
+    private static void removeClientHopByHopFields(Header header) {
+        if (header.getUpgradeProtocol() != null)
+            header.removeHopByHopFieldsExcept(CONNECTION, UPGRADE);
+        else
+            header.removeHopByHopFieldsExcept(CONNECTION);
     }
 
     private @NotNull RequestProcessingResult determineConnectionContinuation() {
@@ -455,10 +482,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             exchange.setRequest(srcReq);
             exchange.setOriginalRequestUri(srcReq.getUri());
 
-            if (exchange.getRequest().getHeader().is100ContinueExpected()) {
-                final Request request = exchange.getRequest();
-                request.addObserver(new Expect100ContinueObserver(request));
-            }
+            if (clientAwaitingContinue)
+                srcReq.addObserver(new Expect100ContinueObserver(srcReq));
             invokeHandlers();
         } catch (AbortException e) {
             log.debug("Aborted");
@@ -491,15 +516,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     /**
      * Read the body from the client, if not already read.
      * <p>
-     * If the body has not already been read, the header includes
-     * "Expect: 100-continue" and the body has not already been sent by the
+     * If the client is still waiting for 100 Continue and the body has not already been sent by the
      * client, nothing will be done. The body stays unread, so the connection is
      * closed after the response, see {@link #isClientBodyConsumed()}.
      */
     private void removeBodyFromBuffer() throws ReadingBodyException {
         try {
 
-            if (!srcReq.getHeader().is100ContinueExpected() || srcIn.available() > 0) {
+            if (!clientAwaitingContinue || srcIn.available() > 0) {
                 srcReq.discardBody();
             }
         } catch (IOException e) {
@@ -553,7 +577,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * is written, to announce the close, and afterwards, to act on it.
      */
     private boolean canKeepConnectionAlive(Response res) {
-        return exchange.canKeepConnectionAlive() && isClientBodyConsumed() && !res.isRedirect();
+        return clientKeepAlive && exchange.canKeepConnectionAlive() && isClientBodyConsumed() && !res.isRedirect();
     }
 
     /**
@@ -568,7 +592,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     }
 
     protected void writeResponse(Response res) throws IOException {
-        if (!canKeepConnectionAlive(res))
+        final var keepAlive = canKeepConnectionAlive(res);
+        replaceConnectionOptions(res);
+        if (!keepAlive)
             res.getHeader().setConnection(Header.CLOSE);
         if (headRequest)
             res.writeWithoutBody(srcOut);
@@ -577,6 +603,18 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         srcOut.flush();
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
+    }
+
+    /**
+     * Sends the response with Membrane's own options for the client connection instead of the backend's (RFC 9110,
+     * section 7.6.1). A proxy in front of Membrane would otherwise remove the fields the backend named, among them
+     * fields the response flow added. An upgrade the backend accepted is sent on.
+     */
+    private static void replaceConnectionOptions(Response res) {
+        if (res.getStatusCode() == 101 && res.getHeader().getUpgradeProtocol() != null)
+            res.getHeader().replaceConnection(UPGRADE);
+        else
+            res.getHeader().replaceConnection();
     }
 
     @Override
@@ -640,10 +678,11 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         @Override
         public void bodyRequested(AbstractBody body) {
             try {
-                if (request.getHeader().is100ContinueExpected()) {
+                if (clientAwaitingContinue) {
                     log.debug("Sending 100 Continue to client");
                     // request body from client so that interceptors can handle it
                     Response.continue100().build().write(srcOut, false);
+                    clientAwaitingContinue = false;
                     // remove "Expect: 100-continue" since we already sent "100 Continue"
                     request.getHeader().removeFields(Header.EXPECT);
                 }

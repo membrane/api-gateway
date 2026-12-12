@@ -82,6 +82,18 @@ public class Connection implements Closeable, MessageObserver, NonRelevantBodyOb
 	private boolean keepAttachedToExchange;
 
 	/**
+	 * Whether this connection may carry another request once the body of the current response is complete, see
+	 * {@link #setReusable(boolean)}.
+	 */
+	private boolean reusable;
+
+	/**
+	 * Whether this connection is closed once the body of the current response is complete, see
+	 * {@link #closeAfterResponse()}.
+	 */
+	private boolean closingAfterResponse;
+
+	/**
 	 * If the connection is tunneled through a proxy and the connection to the real backend uses TLS
 	 */
 	private boolean tunneled;
@@ -324,7 +336,7 @@ public class Connection implements Closeable, MessageObserver, NonRelevantBodyOb
 
 		try {
 			if (exchange != null) {
-				if (!exchange.canKeepConnectionAlive()) {
+				if (closingAfterResponse || !reusable) {
 					exchange.setTargetConnection(null);
 					exchange = null;
 					close();
@@ -380,6 +392,23 @@ public class Connection implements Closeable, MessageObserver, NonRelevantBodyOb
 
 	public void setExchange(Exchange exchange) {
 		this.exchange = exchange;
+	}
+
+	/**
+	 * Sets whether this connection may carry another request once the body of the current response is complete. It
+	 * is decided when the response arrives: by the time the body is complete, the fields that told may have been
+	 * replaced with the options for the client connection.
+	 */
+	public void setReusable(boolean reusable) {
+		this.reusable = reusable;
+	}
+
+	/**
+	 * Closes this connection once the body of the current response is complete, instead of handing it back for another
+	 * request, also when it is bound to the exchange.
+	 */
+	public void closeAfterResponse() {
+		closingAfterResponse = true;
 	}
 
 	@Override

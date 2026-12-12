@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.List;
 
 import static com.predic8.membrane.annot.Constants.*;
 import static com.predic8.membrane.core.http.ChunkedBodyTransferer.ZERO;
@@ -45,6 +46,11 @@ public class ChunkedBody extends AbstractBody {
     private final ChunkedDecoder decoder;
     private long lengthStreamed;
     private Header trailer;
+
+    /**
+     * Fields the trailer loses when it is read, see {@link #removeFromTrailer(List)}.
+     */
+    private List<String> removedFromTrailer = List.of();
 
     public ChunkedBody(InputStream in) {
         decoder = new ChunkedDecoder(in);
@@ -112,7 +118,7 @@ public class ChunkedBody extends AbstractBody {
             return false;
         }
         chunks.addAll(chunkList);
-        trailer = decoder.getTrailer();
+        trailer = decodedTrailer();
         for (Chunk c : chunkList)
             notifyChunk(c);
         return true;
@@ -131,7 +137,7 @@ public class ChunkedBody extends AbstractBody {
         Chunk chunk;
         while ((chunk = decoder.next()) != null)
             notifyChunk(chunk);
-        trailer = decoder.getTrailer();
+        trailer = decodedTrailer();
         return DropOutcome.DRAINED;
     }
 
@@ -163,7 +169,7 @@ public class ChunkedBody extends AbstractBody {
                         notifyChunk(chunk);
                         return chunk;
                     }
-                    trailer = decoder.getTrailer();
+                    trailer = decodedTrailer();
 
                     // After the trailer(0 + CRLF + CRLF) is read we mark the body read
                     markAsRead();
@@ -193,7 +199,7 @@ public class ChunkedBody extends AbstractBody {
                 notifyChunk(chunk);
                 lengthStreamed += chunk.getLength();
             }
-            trailer = decoder.getTrailer();
+            trailer = decodedTrailer();
         } catch (IOException e) { // note that we only want to catch the IOExceptions associated to *reading* the body
             throw fail(e);
         }
@@ -280,5 +286,23 @@ public class ChunkedBody extends AbstractBody {
     public boolean setTrailer(Header trailer) {
         this.trailer = trailer;
         return true;
+    }
+
+    @Override
+    public void removeFromTrailer(List<String> fieldNames) {
+        removedFromTrailer = List.copyOf(fieldNames);
+        // Read already, e.g. by the message tracer. A trailer set with setTrailer() keeps the fields.
+        if (trailer != null && trailer == decoder.getTrailer())
+            trailer = decodedTrailer();
+    }
+
+    /**
+     * @return the trailer the decoder read, without the fields that apply to the connection it arrived on
+     */
+    private Header decodedTrailer() {
+        final var decoded = decoder.getTrailer();
+        if (decoded != null)
+            removedFromTrailer.forEach(decoded::removeFields);
+        return decoded;
     }
 }

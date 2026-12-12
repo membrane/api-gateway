@@ -139,10 +139,33 @@ class Http1ProtocolHandlerTest {
             verify(ct.con()).close();
         }
 
+        /**
+         * The proxy gets Membrane's own <code>Connection</code> options, not the client's. Otherwise it would remove
+         * the fields the client named, which may have been added by Membrane.
+         */
+        @Test
+        void connectThroughProxySendsOwnConnectionOptions() throws Exception {
+            final var wire = new CollectingOutputStream();
+            final var ct = getConnectionType(
+                    getInputStreamFor("HTTP/1.1 200 Connection established\r\n\r\n"), wire);
+
+            sendConnectThroughProxy(ct, connect("/foo")
+                    .header(CONNECTION, "X-Added")
+                    .header("X-Added", "by Membrane")
+                    .buildExchange());
+
+            final var sent = new String(wire.toByteArray(), ISO_8859_1);
+            assertFalse(sent.contains(CONNECTION + ":"), sent);
+            assertTrue(sent.contains("X-Added: by Membrane"), sent);
+        }
+
         private static Exchange sendConnectThroughProxy(OutgoingConnectionType ct) throws Exception {
+            return sendConnectThroughProxy(ct, connect("/foo").buildExchange());
+        }
+
+        private static Exchange sendConnectThroughProxy(OutgoingConnectionType ct, Exchange exc) throws Exception {
             when(ct.con().getProxyConfiguration()).thenReturn(new ProxyConfiguration());
 
-            Exchange exc = connect("/foo").buildExchange();
             new Http1ProtocolHandler(new HttpClientConfiguration(), null).handle(exc, ct, new HostColonPort("localhost", 8080));
             return exc;
         }

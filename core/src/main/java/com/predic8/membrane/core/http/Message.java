@@ -26,6 +26,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.annot.Constants.CRLF;
 import static com.predic8.membrane.annot.Constants.CRLF_BYTES;
@@ -79,6 +80,19 @@ public abstract class Message {
 
 		if (createBody)
 			createBody(in);
+	}
+
+	/**
+	 * Removes the fields the <code>Connection</code> header names, as RFC 9110, section 7.6.1 asks of an
+	 * intermediary: from the header now, see {@link Header#removeFieldsNamedInConnection()}, and from the trailer of a
+	 * chunked body when it is read, together with the fixed hop-by-hop fields (see {@link Header#HOP_BY_HOP_HEADERS}).
+	 * Call it when the message arrives.
+	 */
+	public void removeFieldsNamedInConnection() {
+		body.removeFromTrailer(Stream.concat(header.getSingleValues(CONNECTION), HOP_BY_HOP_HEADERS.stream())
+				.filter(name -> !name.isEmpty())
+				.toList());
+		header.removeFieldsNamedInConnection();
 	}
 
 	public void readBody() throws IOException {
@@ -523,13 +537,7 @@ public abstract class Message {
 	public boolean isKeepAlive() {
 		if (isHTTP10())
 			return false;
-		if (header.getConnection() == null)
-			return true;
-		if (header.isConnectionClose())
-			return false;
-		if (header.isProxyConnectionClose())
-			return false;
-		return true;
+		return !header.isConnectionClose() && !header.isProxyConnectionClose();
 	}
 
 	public String getErrorMessage() {

@@ -1103,6 +1103,54 @@ public class RequestTest {
         }
     }
 
+    /**
+     * RFC 9112, section 3.2: a server answers 400 to an HTTP/1.1 request without Host, and to any request with more
+     * than one Host line or a Host that is not <code>uri-host [ ":" port ]</code>.
+     */
+    @Nested
+    class RejectInvalidHost {
+
+        @Test
+        void validHost() throws Exception {
+            assertDoesNotThrow(readRequest("GET / HTTP/1.1\nHost: localhost:2000\n\n")::rejectInvalidHost);
+        }
+
+        @Test
+        void invalidHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: user@example.com\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void malformedPercentEncoding() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: a%GG.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void severalHostLines() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: a.example\nHost: b.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void severalHostLinesInHttp10() throws Exception {
+            final var request = readRequest("GET / HTTP/1.0\nHost: a.example\nHost: b.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void http11WithoutHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nAccept: */*\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void http10WithoutHost() throws Exception {
+            assertDoesNotThrow(readRequest("GET / HTTP/1.0\nAccept: */*\n\n")::rejectInvalidHost);
+        }
+    }
+
     @Nested
     class RoutingPath {
 

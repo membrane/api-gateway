@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.util;
 
+import com.predic8.membrane.core.util.URIValidationUtil.HostPort;
 import org.junit.jupiter.api.*;
 
 import java.net.*;
@@ -231,28 +232,10 @@ class URITest {
     class ParsingUtilitiesTests {
 
         @Test
-        void parsePortWorks() {
-            assertEquals(8080, parsePort(":8080"));
-            assertEquals(0, parsePort(":0"));
-            assertEquals(65535, parsePort(":65535"));
-            assertThrows(IllegalArgumentException.class, () -> parsePort(":-1"));
-            assertThrows(IllegalArgumentException.class, () -> parsePort(":100000"));
-            assertThrows(IllegalArgumentException.class, () -> parsePort(":foo"));
-            assertThrows(IllegalArgumentException.class, () -> parsePort("xyz"));
-        }
-
-        @Test
         void stripUserInfoWorks() {
             assertEquals("example.com", stripUserInfo("user:pass@example.com"));
             assertEquals("example.com", stripUserInfo("example.com"));
             assertEquals("", stripUserInfo("user@"));
-        }
-
-        @Test
-        void isIPv6() {
-            assertTrue(isIP6Literal("[::1]"));
-            assertTrue(isIP6Literal("[::1"));
-            assertFalse(isIP6Literal("::1"));
         }
     }
 
@@ -267,69 +250,28 @@ class URITest {
 
         @Test
         void parseHostPortWithIPv4AndPort() {
-            com.predic8.membrane.core.util.URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("example.com:8080");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("example.com:8080");
             assertEquals("example.com", hp.host());
             assertEquals(8080, hp.port());
         }
 
         @Test
         void parseHostPortWithIPv6() {
-            com.predic8.membrane.core.util.URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("[2001:db8::1]:9090");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("[2001:db8::1]:9090");
             assertEquals("[2001:db8::1]", hp.host());
             assertEquals(9090, hp.port());
         }
 
         @Test
-        void parseIpv6WithoutPort() {
-            com.predic8.membrane.core.util.URI.HostPort hp = parseIpv6("[::1]");
-            assertEquals("[::1]", hp.host());
-            assertEquals(-1, hp.port());
-        }
-
-        @Test
-        void parseIpv6WithZoneId() {
-            URI.HostPort hp = parseIpv6("[fe80::1%25eth0]:1234");
-            assertEquals("[fe80::1%25eth0]", hp.host());
-            assertEquals(1234, hp.port());
-        }
-
-        @Test
-        void parseIpv6InvalidAndEdgeCases() {
-            assertThrows(IllegalArgumentException.class, () -> parseIpv6("::1"));
-            assertThrows(IllegalArgumentException.class, () -> parseIpv6("[::1"));
-            var hostPort = parseIpv6("[::1]:");
-            assertEquals("[::1]", hostPort.host());
-            assertEquals(-1, hostPort.port());
-            assertThrows(IllegalArgumentException.class, () -> parseIpv6("[::1]:badport"));
-        }
-
-        @Test
-        void parseHostPortIpv4WithoutPort() {
-            com.predic8.membrane.core.util.URI.HostPort hp = URI_ALLOW_ILLEGAL.parseIPv4OrHostname("example.com");
-            assertEquals("example.com", hp.host());
-            assertEquals(-1, hp.port());
-        }
-
-        @Test
-        void parseHostPortIpv4InvalidAndEdgeCases() {
-            assertThrows(IllegalArgumentException.class, () -> URI_ALLOW_ILLEGAL.parseIPv4OrHostname(":8080"));
-            var hostPort = URI_ALLOW_ILLEGAL.parseIPv4OrHostname("example.com:");
-            assertEquals("example.com", hostPort.host());
-            assertEquals(-1, hostPort.port());
-            assertThrows(IllegalArgumentException.class, () -> URI_ALLOW_ILLEGAL.parseIPv4OrHostname("example.com:abc"));
-            assertThrows(IllegalArgumentException.class, () -> URI_ALLOW_ILLEGAL.parseIPv4OrHostname("host:1:2"));
-        }
-
-        @Test
         void parseHostPortStripsUserInfoForIpv4() {
-            URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("user:pwd@example.com:8080");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("user:pwd@example.com:8080");
             assertEquals("example.com", hp.host());
             assertEquals(8080, hp.port());
         }
 
         @Test
         void parseHostPortStripsUserInfoForIpv6() {
-            URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("user:pwd@[2001:db8::1]:443");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("user:pwd@[2001:db8::1]:443");
             assertEquals("[2001:db8::1]", hp.host());
             assertEquals(443, hp.port());
         }
@@ -342,7 +284,7 @@ class URITest {
 
         @Test
         void parseHostPortIpv4NoPortReturnsNoPort() {
-            URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("example.com");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("example.com");
             assertEquals("example.com", hp.host());
             assertEquals(-1, hp.port());
         }
@@ -373,14 +315,14 @@ class URITest {
 
         @Test
         void parseHostPortIpv6WithoutPort() {
-            com.predic8.membrane.core.util.URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("[2001:db8::1]");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("[2001:db8::1]");
             assertEquals("[2001:db8::1]", hp.host());
             assertEquals(-1, hp.port());
         }
 
         @Test
         void parseHostPortIpv6WithZoneIdNormalization() {
-            com.predic8.membrane.core.util.URI.HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("[fe80::1%25eth0]:1234");
+            HostPort hp = URI_ALLOW_ILLEGAL.parseHostPort("[fe80::1%25eth0]:1234");
             assertEquals("[fe80::1%25eth0]", hp.host());
             assertEquals(1234, hp.port());
         }

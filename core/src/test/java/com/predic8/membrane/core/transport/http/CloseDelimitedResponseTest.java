@@ -92,6 +92,8 @@ class CloseDelimitedResponseTest {
             response.read(connection.in, true);
             Exchange exchange = exchange(response);
             exchange.setTargetConnection(connection);
+            // As Http1ProtocolHandler.cleanup() does
+            connection.setReusable(exchange.canKeepConnectionAlive());
             connection.setExchange(exchange);
             response.addObserver(connection);
 
