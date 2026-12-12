@@ -47,6 +47,8 @@ public class Configuration {
 
     private HttpClientConfiguration httpClientConfig = new HttpClientConfiguration();
 
+    private boolean useSystemProxy;
+
     /**
      * @param hotDeploy If true the hot deploy feature will be activated during init of the Router.
      * @description <p>Whether changes to the router's configuration file should automatically trigger a restart.
@@ -132,6 +134,26 @@ public class Configuration {
 
     public boolean isProduction() {
         return production;
+    }
+
+    /**
+     * @description Routes outgoing requests through the proxy set in the environment variables <code>HTTP_PROXY</code>
+     * and <code>HTTPS_PROXY</code>, or their lowercase variants, as curl does. The scheme of the target selects the
+     * proxy. A proxy URL may contain credentials, e.g. <code>http://user:password&#64;proxy.example.com:3128</code>.
+     * Hosts listed in <code>NO_PROXY</code> are called directly. It applies to every HTTP client of the gateway, such
+     * as targets, <code>call</code>, OAuth2 and the loading of OpenAPI and WSDL documents, unless the client has a
+     * <code>proxy</code> configured in its <code>httpClientConfig</code>. The certificate of an <code>https://</code>
+     * proxy is checked against the default trust store of the JVM.
+     * @default false
+     * @example true
+     */
+    @MCAttribute
+    public void setUseSystemProxy(boolean useSystemProxy) {
+        this.useSystemProxy = useSystemProxy;
+    }
+
+    public boolean isUseSystemProxy() {
+        return useSystemProxy;
     }
 
     /**

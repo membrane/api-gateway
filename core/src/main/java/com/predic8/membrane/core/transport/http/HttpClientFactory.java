@@ -14,6 +14,7 @@
 package com.predic8.membrane.core.transport.http;
 
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http.client.SystemProxy;
 import com.predic8.membrane.core.util.TimerManager;
 
 import javax.annotation.Nullable;
@@ -34,6 +35,7 @@ public class HttpClientFactory {
     private final TimerManager timerManager;
     private final HashMap<Config, HttpClient> clients = new HashMap<>();
     private boolean closed;
+    private @Nullable SystemProxy systemProxy;
 
     public HttpClientFactory(@Nullable TimerManager timerManager) {
         this.timerManager = timerManager;
@@ -42,14 +44,21 @@ public class HttpClientFactory {
     public synchronized HttpClient createClient(@Nullable HttpClientConfiguration hcc) {
         if (closed)
             throw new IllegalStateException("HttpClientFactory is closed");
-        Config config = new Config(hcc, timerManager);
+        Config config = new Config(hcc, timerManager, systemProxy);
         HttpClient hc = clients.get(config);
         if (hc != null)
             return hc;
 
-        hc = new SharedHttpClient(hcc, timerManager);
+        hc = new SharedHttpClient(hcc, timerManager, systemProxy);
         clients.put(config, hc);
         return hc;
+    }
+
+    /**
+     * @param systemProxy used by the clients created afterwards whose configuration has no <code>proxy</code>
+     */
+    public synchronized void setSystemProxy(@Nullable SystemProxy systemProxy) {
+        this.systemProxy = systemProxy;
     }
 
     /** Closes all shared clients when their owning router runtime stops. */
@@ -65,8 +74,8 @@ public class HttpClientFactory {
      * and shared with other consumers.
      */
     private static class SharedHttpClient extends HttpClient {
-        SharedHttpClient(@Nullable HttpClientConfiguration configuration, @Nullable TimerManager timerManager) {
-            super(configuration, timerManager);
+        SharedHttpClient(@Nullable HttpClientConfiguration configuration, @Nullable TimerManager timerManager, @Nullable SystemProxy systemProxy) {
+            super(configuration, timerManager, systemProxy);
         }
 
         @Override
@@ -78,10 +87,13 @@ public class HttpClientFactory {
     private static class Config {
         final HttpClientConfiguration httpClientConfiguration;
         final TimerManager timerManager;
+        // Clients created before the system proxy was set must not be handed out afterwards.
+        final SystemProxy systemProxy;
 
-        public Config(@Nullable HttpClientConfiguration httpClientConfiguration, @Nullable TimerManager timerManager) {
+        public Config(@Nullable HttpClientConfiguration httpClientConfiguration, @Nullable TimerManager timerManager, @Nullable SystemProxy systemProxy) {
             this.httpClientConfiguration = httpClientConfiguration;
             this.timerManager = timerManager;
+            this.systemProxy = systemProxy;
         }
 
         @Override
@@ -90,12 +102,13 @@ public class HttpClientFactory {
             if (o == null || getClass() != o.getClass()) return false;
             Config config = (Config) o;
             return Objects.equals(httpClientConfiguration, config.httpClientConfiguration)
-                   && Objects.equals(timerManager, config.timerManager);
+                   && Objects.equals(timerManager, config.timerManager)
+                   && systemProxy == config.systemProxy;
         }
 
         @Override
         public int hashCode() {
-            return hash(httpClientConfiguration, timerManager);
+            return hash(httpClientConfiguration, timerManager, systemProxy);
         }
     }
 }
