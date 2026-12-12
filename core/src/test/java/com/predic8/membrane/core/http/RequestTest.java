@@ -1145,6 +1145,15 @@ public class RequestTest {
             assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
         }
 
+        /**
+         * RFC 9110, section 6.2: a later minor version is handled like the highest one Membrane implements, 1.1.
+         */
+        @Test
+        void laterHttp1MinorVersionWithoutHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.2\nAccept: */*\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
         @Test
         void http10WithoutHost() throws Exception {
             assertDoesNotThrow(readRequest("GET / HTTP/1.0\nAccept: */*\n\n")::rejectInvalidHost);
