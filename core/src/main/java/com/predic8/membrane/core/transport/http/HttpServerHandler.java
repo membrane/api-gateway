@@ -679,7 +679,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         public void bodyRequested(AbstractBody body) {
             try {
                 if (clientAwaitingContinue) {
-                    log.warn("requesting body");
+                    log.debug("Sending 100 Continue to client");
                     // request body from client so that interceptors can handle it
                     Response.continue100().build().write(srcOut, false);
                     clientAwaitingContinue = false;
