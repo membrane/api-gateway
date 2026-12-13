@@ -14,20 +14,27 @@
 package com.predic8.membrane.core.proxies;
 
 import com.predic8.membrane.*;
+import com.predic8.membrane.annot.yaml.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.flow.*;
 import com.predic8.membrane.core.interceptor.lang.*;
 import com.predic8.membrane.core.openapi.serviceproxy.*;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy.*;
+import com.predic8.membrane.core.router.*;
 import org.jetbrains.annotations.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.io.*;
+import java.nio.file.*;
 
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static io.restassured.RestAssured.*;
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.*;
 
 @SuppressWarnings("UastIncorrectHttpHeaderInspection")
 class AbstractServiceProxyTest extends AbstractTestWithRouter {
@@ -87,5 +94,52 @@ class AbstractServiceProxyTest extends AbstractTestWithRouter {
         final var proxy = new ServiceProxy(key, "backend", 80);
 
         assertEquals("http://[::1]:2000", proxy.buildUrl());
+    }
+
+    @ParameterizedTest(name = "{0} rejects {1}")
+    @CsvSource(delimiter = '|', textBlock = """
+            internal      | port | port: 2000
+            internal      | ip   | ip: 127.0.0.1
+            internal      | host | host: example.com
+            internal      | path | 'path:\\n    uri: /orders'
+            internal      | ssl  | 'ssl:\\n    protocols: TLSv1.3'
+            kafkaConsumer | port | port: 2000
+            kafkaConsumer | ip   | ip: 127.0.0.1
+            kafkaConsumer | host | host: example.com
+            kafkaConsumer | path | 'path:\\n    uri: /orders'
+            kafkaConsumer | ssl  | 'ssl:\\n    protocols: TLSv1.3'
+            jmsConsumer   | port | port: 2000
+            jmsConsumer   | ip   | ip: 127.0.0.1
+            jmsConsumer   | host | host: example.com
+            jmsConsumer   | path | 'path:\\n    uri: /orders'
+            jmsConsumer   | ssl  | 'ssl:\\n    protocols: TLSv1.3'
+            """)
+    @DisplayName("An API without a port does not accept the settings of a port, and the error has the location")
+    void apiWithoutPortRejectsPortSettings(String element, String attribute, String setting, @TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                %s:
+                  name: orders
+                %s  %s
+                """.formatted(element, requiredSettings(element), setting.replace("\\n", "\n")));
+
+        final var defaultRouter = new DefaultRouter();
+        try {
+            final var e = assertThrows(ConfigurationParsingException.class,
+                    () -> loadIntoRouter(defaultRouter, config.toString()));
+            assertEquals("Invalid field '%s' in %s".formatted(attribute, element), e.getMessage());
+            assertNotNull(e.getParsingContext());
+        } finally {
+            defaultRouter.shutdownRuntimeComponents();
+        }
+    }
+
+    private static String requiredSettings(String element) {
+        if (!element.equals("kafkaConsumer"))
+            return "";
+        return """
+                  bootstrapServers: localhost:9092
+                  topic: orders
+                  groupId: membrane
+                """;
     }
 }

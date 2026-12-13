@@ -292,8 +292,7 @@ public class DefaultRouter extends AbstractRouter implements ApplicationContextA
         RuleManager ruleManager = getRuleManager();
 
         if (running && proxy instanceof SSLableProxy sp) {
-            sp.init(this);
-            ruleManager.addProxyAndOpenPortIfNew(sp);
+            ruleManager.initAndAddProxyAndOpenPortIfNew(sp);
         } else {
             ruleManager.addProxy(proxy, MANUAL);
         }
@@ -407,9 +406,6 @@ public class DefaultRouter extends AbstractRouter implements ApplicationContextA
             // should not happen, as handleBeanEvent() is only called for beans passing isActivatable().
             throw new IllegalArgumentException("Bean must be a Proxy instance, but got: " + bean.getClass().getName());
         }
-
-        if (newProxy.getName() == null)
-            newProxy.setName(bdc.bd().getName());
 
         if (bdc.action().isAdded()) {
             add(newProxy);

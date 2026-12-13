@@ -1,0 +1,10 @@
+{
+  "number": 1,
+  "animals": [
+    {
+      "name": "Smaug",
+      "species": "dragon",
+      "legs": -4
+    }
+  ]
+}

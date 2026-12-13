@@ -217,11 +217,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             log.debug("Client connection terminated while reading header line: {}", getLineMaskedAndTruncated(e.getLineSoFar()));
         } catch (RequestLineTooLongException e) {
             // RFC 9112 §3
-            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getLine()));
             respondAndClose(414, "URI Too Long", "uri-too-long", lineTooLongDetail());
+        } catch (TooManyHeaderFieldsException e) {
+            // RFC 6585 §5, logged by Header
+            respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", e.getMessage());
         } catch (LineTooLongException e) {
             // RFC 6585 §5
-            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getLine()));
             respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", lineTooLongDetail());
         } catch (UnsupportedTransferCodingException e) {
             // RFC 9112 §6.1: a transfer coding the server does not understand SHOULD be answered with 501.
@@ -545,7 +548,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     }
 
     private static String lineTooLongDetail() {
-        return "A line is longer than %d characters.".formatted(MAX_LINE_LENGTH);
+        return "A line has %d characters or more.".formatted(MAX_LINE_LENGTH);
     }
 
     /**
@@ -641,7 +644,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         public void bodyRequested(AbstractBody body) {
             try {
                 if (request.getHeader().is100ContinueExpected()) {
-                    log.warn("requesting body");
+                    log.debug("Sending 100 Continue to client");
                     // request body from client so that interceptors can handle it
                     Response.continue100().build().write(srcOut, false);
                     // remove "Expect: 100-continue" since we already sent "100 Continue"
