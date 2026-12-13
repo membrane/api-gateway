@@ -17,6 +17,7 @@ package com.predic8.membrane.core.interceptor.sqlinjection;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -27,6 +28,7 @@ import org.slf4j.LoggerFactory;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.security;
+import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_RESPONSE_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
@@ -114,7 +116,15 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
 
     private Outcome handle(Exchange exc, Flow flow) {
         try {
-            var hit = protection.scan(getMessage(exc, flow));
+            final var message = getMessage(exc, flow);
+            if (carriesContent(exc, flow, message) && message.getHeader().isContentTypeAmbiguous()) {
+                if (onDetect == OnDetect.BLOCK)
+                    return rejectAmbiguousContentType(exc, flow);
+                // warn never blocks: log it and scan as before, by the first Content-Type line.
+                log.info("{} with several Content-Type header fields or one that does not parse, but onDetect=warn, passing through", flow);
+            }
+
+            final var hit = protection.scan(message);
             if (hit.isEmpty())
                 return CONTINUE;
 
@@ -154,6 +164,34 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     }
 
     /**
+     * A response to HEAD may carry the Content-Length of the GET representation, but has no content,
+     * see RFC 9110, section 9.3.2.
+     */
+    private static boolean carriesContent(final Exchange exc, final Flow flow, final Message message) throws ReadingBodyException {
+        if (flow == Flow.RESPONSE && exc.getRequest().isHEADRequest())
+            return false;
+        return !message.isBodyEmpty();
+    }
+
+    /**
+     * The scanner picks JSON, form or text, and the charset, by the Content-Type. With several
+     * Content-Type lines, one whose type and subtype do not parse, or one that declares a charset among
+     * parameters that do not parse, the backend may read the body as another type or with another
+     * charset than the scanner did, so such a body is not scanned but rejected. With
+     * <code>onDetect: warn</code> it is only logged.
+     */
+    private Outcome rejectAmbiguousContentType(Exchange exc, Flow flow) {
+        final var request = flow == Flow.REQUEST;
+        log.info("Rejected {} with several Content-Type header fields or one that does not parse", flow);
+        user(router.getConfiguration().isProduction(), getDisplayName())
+                .title((request ? "Request" : "Response") + " rejected by SQL injection protection")
+                .status(request ? 400 : 502)
+                .detail("The Content-Type is ambiguous: there are several Content-Type header fields, or it does not parse.")
+                .buildAndSetResponse(exc);
+        return ABORT;
+    }
+
+    /**
      * @description CRS paranoia level (1-4). Higher levels enable more rules: more aggressive detection at the
      * cost of more false positives. Level 1 is recommended for most APIs.
      * @default 1
@@ -186,6 +224,8 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     /**
      * @description What to do on detection: <code>block</code> rejects a detected request with HTTP 400 and a
      * detected response with HTTP 502; <code>warn</code> only logs, allowing the message through (useful while tuning).
+     * The same applies to a body with several Content-Type header fields, or with one whose type does not parse
+     * or that declares a charset among parameters that do not parse.
      * @default block
      */
     @MCAttribute

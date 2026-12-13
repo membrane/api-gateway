@@ -25,6 +25,7 @@ import java.util.*;
 import java.util.regex.*;
 
 import static com.predic8.membrane.core.http.Response.ok;
+import static java.time.Duration.ofSeconds;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class LimitedMemoryExchangeStoreTest {
@@ -57,6 +58,12 @@ public class LimitedMemoryExchangeStoreTest {
 		assertStore(0, "1");
 		assertStore(1, "2");
 
+	}
+
+	@Test
+	void waitForModificationEndsAfterTimeLimitWithoutModification() {
+		final var store = new LimitedMemoryExchangeStore();
+		assertTimeoutPreemptively(ofSeconds(10), () -> store.waitForModification(store.getLastModified(), 100));
 	}
 
 	/**

@@ -38,7 +38,6 @@ import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import static com.google.api.client.http.HttpMethods.*;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
@@ -102,15 +101,10 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
     );
 
     /**
-     * Fields that apply to one connection only, and are neither sent to the called resource nor copied from its
-     * response: the hop-by-hop fields of RFC 9110, section 7.6.1, and <code>Trailer</code>, which announces the
-     * trailer fields of a chunked body. Bodies are sent and set with a framing of their own. The fields the
-     * response's <code>Connection</code> header names are not copied either.
+     * The fixed hop-by-hop fields of {@link Header#HOP_BY_HOP_HEADERS} in lower case. They are neither sent to the
+     * called resource nor copied from its response: bodies are sent and set with a framing of their own. The fields
+     * the response's <code>Connection</code> header names are not copied either.
      */
-    private static final List<String> HOP_BY_HOP_HEADERS = List.of(
-            CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE
-    );
-
     private static final Set<String> FIXED_HOP_BY_HOP_HEADERS = HOP_BY_HOP_HEADERS.stream()
             .map(name -> name.toLowerCase(ROOT))
             .collect(toUnmodifiableSet());
@@ -285,7 +279,7 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
      * example, describes its new body and must stay.
      */
     static void copyHeaders(final Response source, final Message target) {
-        final var hopByHopHeaders = getHopByHopHeaders(source.getHeader());
+        final var hopByHopHeaders = source.getHeader().getHopByHopHeaders();
         final var copied = Arrays.stream(source.getHeader().getAllHeaderFields())
                 .filter(field -> !isRemoved(field) && !isHopByHop(field, hopByHopHeaders))
                 .toList();
@@ -324,15 +318,6 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
         final var codings = source.getHeader().getContentCodings();
         if (!codings.isEmpty())
             target.getHeader().setValue(CONTENT_ENCODING, String.join(", ", codings));
-    }
-
-    /**
-     * Lower-case names of the fixed hop-by-hop fields and of the fields the <code>Connection</code> header names.
-     */
-    private static Set<String> getHopByHopHeaders(final Header header) {
-        return Stream.concat(HOP_BY_HOP_HEADERS.stream(), header.getSingleValues(CONNECTION))
-                .map(name -> name.toLowerCase(ROOT))
-                .collect(toUnmodifiableSet());
     }
 
     private static boolean isHopByHop(final HeaderField field, final Set<String> hopByHopHeaders) {

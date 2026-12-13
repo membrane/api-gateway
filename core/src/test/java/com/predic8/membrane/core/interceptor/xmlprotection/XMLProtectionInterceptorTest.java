@@ -17,16 +17,22 @@ package com.predic8.membrane.core.interceptor.xmlprotection;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.DecodingException;
 import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionInterceptor.OtherContentTypes;
 import com.predic8.membrane.core.router.DefaultRouter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.zip.GZIPOutputStream;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_XML;
 import static com.predic8.membrane.core.http.Request.post;
@@ -36,6 +42,7 @@ import static com.predic8.membrane.core.interceptor.protection.AbstractBodyProte
 import static com.predic8.membrane.core.interceptor.xmlprotection.XMLProtectionInterceptor.X_PROTECTION;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -130,6 +137,19 @@ class XMLProtectionInterceptorTest {
         assertEquals(ABORT, interceptor().handleRequest(exc));
         assertRejectedByPolicy(exc);
         assertTrue(bodyOf(exc).contains("invalid or unsupported encoding"), bodyOf(exc));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-real-charset", "bad name"})
+    void unsupportedCharsetInContentTypeIsRejected(String charset) throws Exception {
+        final var exc = post("/")
+                .contentType("application/xml; charset=\"%s\"".formatted(charset))
+                .body("<foo/>")
+                .buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertRejectedByPolicy(exc);
+        assertTrue(bodyOf(exc).contains("Unsupported charset"), bodyOf(exc));
     }
 
     /**
@@ -414,6 +434,131 @@ class XMLProtectionInterceptorTest {
         assertNull(exc.getResponse());
     }
 
+    /**
+     * Recipients may disagree on which Content-Type line counts, so neither is trusted, whatever
+     * otherContentTypes says. Identical lines are no exception.
+     */
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void bodyWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        final var exc = post("/").contentType(APPLICATION_XML).body("<foo/>").buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_XML);
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
+     * Nobody can tell the type of such content, so it is rejected, whatever otherContentTypes says.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/xml", "image/png; charset=utf-8,application/xml"})
+    void bodyWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
+        final var exc = post("/").contentType(contentType).body("<foo/>").buildExchange();
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    @Test
+    void bodyWithUnparsableContentTypeIsRejectedAsClientError() throws Exception {
+        final var exc = post("/").contentType("application/xml; charset").body("<foo/>").buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/xml", "image/png; charset=utf-8,application/xml"})
+    void partWithUnparsableContentTypeIsRejectedWhenSkipping(String contentType) throws Exception {
+        final var exc = multipartExchange(part("data", contentType, "<foo/>"));
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(SKIP)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void partWithSeveralContentTypesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        final var exc = multipartExchange(partWithContentTypes("data", List.of(APPLICATION_XML, APPLICATION_XML), "<foo/>"));
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
+     * SOAP 1.2 with an unquoted action: the parameters don't parse, but the type is XML.
+     */
+    @Test
+    void xmlPartWithBrokenParametersIsInspected() throws Exception {
+        final var exc = multipartExchange(part("soap", "application/soap+xml; action=http://x/y", DTD_DOCUMENT));
+
+        assertEquals(CONTINUE, interceptor().handleRequest(exc));
+        assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("DOCTYPE"));
+    }
+
+    /**
+     * Other parsers may skip the broken parameters and decode the part with the declared charset, as
+     * Spring's does for <code>application/xml;;charset=ISO-8859-1</code>. The type and subtype alone carry
+     * no charset, so the charset is ambiguous.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml;;charset=ISO-8859-1", "application/xml; charset=ISO-8859-1; action=http://x/y"})
+    void xmlPartWithCharsetAndBrokenParametersIsRejected(String contentType) throws Exception {
+        final var exc = multipartExchange(part("soap", contentType, DTD_DOCUMENT));
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
+     * A recipient that ignores quotes reads the charset that this plugin takes for part of a quoted value.
+     */
+    @Test
+    void xmlPartWithUnterminatedQuoteIsRejected() throws Exception {
+        final var exc = multipartExchange(part("soap", "application/xml; a=\"x; charset=ISO-8859-1", DTD_DOCUMENT));
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
+     * A recipient that keeps the first charset decodes the body differently from this plugin, which
+     * keeps the last.
+     */
+    @Test
+    void bodyWithConflictingCharsetsIsRejected() throws Exception {
+        final var exc = post("/")
+                .contentType("application/xml; charset=utf-8; charset=iso-8859-1")
+                .body("<foo/>")
+                .buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
+     * A recipient that keeps the first boundary splits the body into other parts than this plugin,
+     * which keeps the last, and would receive a part that was never inspected.
+     */
+    @ParameterizedTest
+    @EnumSource(OtherContentTypes.class)
+    void multipartWithConflictingBoundariesIsRejected(OtherContentTypes otherContentTypes) throws Exception {
+        final var exc = multipartExchange(part("soap", APPLICATION_XML, DTD_DOCUMENT));
+        exc.getRequest().getHeader().setContentType("multipart/form-data; boundary=other; boundary=" + BOUNDARY);
+
+        assertEquals(ABORT, interceptor(i -> i.setOtherContentTypes(otherContentTypes)).handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
     @Test
     @DisplayName("A part without a Content-Type defaults to text/plain per RFC 2045 and is therefore not XML")
     void partWithoutContentTypeIsNotXml() throws Exception {
@@ -577,6 +722,15 @@ class XMLProtectionInterceptorTest {
     private static String part(String name, String contentType, String body) {
         return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
                + (contentType == null ? "" : "Content-Type: " + contentType + "\r\n")
+               + "\r\n" + body;
+    }
+
+    /**
+     * A part with a Content-Type line for each of {@code contentTypes}.
+     */
+    private static String partWithContentTypes(String name, List<String> contentTypes, String body) {
+        return "Content-Disposition: form-data; name=\"" + name + "\"\r\n"
+               + contentTypes.stream().map(type -> "Content-Type: " + type + "\r\n").collect(joining())
                + "\r\n" + body;
     }
 

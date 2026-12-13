@@ -50,10 +50,10 @@ public final class ScalarValueConverter {
             throw nullValue(ctx, key);
 
         if (wanted.equals(String.class))
-            return node.isTextual() ? spelEvaluator.resolve(node.asText(), String.class) : node.asText();
+            return node.isTextual() ? evaluateSpelForString(ctx, key, node.asText()) : node.asText();
 
         if (wanted.isEnum())
-            return parseEnum(wanted, node);
+            return parseEnum(wanted, node.isTextual() ? evaluateSpelOrThrow(ctx, key, node, wanted) : node.asText(), node.asText());
 
         if (node.isTextual())
             return coerceTextual(ctx, setter, node, key, wanted);
@@ -71,15 +71,24 @@ public final class ScalarValueConverter {
     }
 
     /**
+     * Converts a list item to an enum constant, evaluating SpEL first for textual values.
+     */
+    static Object convertEnumListItem(JsonNode node, Class<?> enumType) {
+        final var text = (String) convertScalarOrSpel(node, String.class);
+        if (text == null)
+            throw new ConfigurationParsingException("SpEL for list item evaluated to null, but the list expects %s.".formatted(enumType.getSimpleName()));
+        try {
+            return parseEnum(enumType, text, node.asText());
+        } catch (WrongEnumConstantException e) {
+            throw new ConfigurationParsingException(e.getMessage());
+        }
+    }
+
+    /**
      * Handles textual YAML values, including SpEL, numbers, references, and maps.
      */
     private Object coerceTextual(ParsingContext<?> ctx, Method setter, JsonNode node, String key, Class<?> wanted) {
-        String evaluated = evaluateSpelForString(key, node.asText());
-        if (evaluated == null) {
-            var e = new ConfigurationParsingException("SpEL for '%s' evaluated to null, but '%s' expects %s.".formatted(key, key, wanted.getSimpleName()));
-            e.setParsingContext(ctx);
-            throw e;
-        }
+        String evaluated = evaluateSpelOrThrow(ctx, key, node, wanted);
         String value = evaluated.trim();
 
         if (isBoolean(wanted))
@@ -128,7 +137,7 @@ public final class ScalarValueConverter {
         }
         if (valueType == String.class) {
             if (node.isTextual())
-                return evaluateSpelForString(key, node.asText());
+                return evaluateSpelForString(ctx, key, node.asText());
             if (node.isObject() || node.isArray())
                 throw unsupported(valueType, key, node);
             return SCALAR_MAPPER.convertValue(node, valueType);
@@ -167,11 +176,28 @@ public final class ScalarValueConverter {
         return ctx.getRegistry().resolve(ref);
     }
 
-    private String evaluateSpelForString(String key, String value) {
+    /**
+     * Evaluates SpEL in a textual value and reports a {@code null} result as a configuration error.
+     */
+    private String evaluateSpelOrThrow(ParsingContext<?> ctx, String key, JsonNode node, Class<?> wanted) {
+        final var evaluated = evaluateSpelForString(ctx, key, node.asText());
+        if (evaluated == null) {
+            final var e = new ConfigurationParsingException("SpEL for '%s' evaluated to null, but '%s' expects %s.".formatted(key, key, wanted.getSimpleName()));
+            if (ctx != null)
+                e.setParsingContext(ctx.key(key));
+            throw e;
+        }
+        return evaluated;
+    }
+
+    private String evaluateSpelForString(ParsingContext<?> ctx, String key, String value) {
         try {
             return (String) spelEvaluator.resolve(value, String.class);
         } catch (ConfigurationParsingException pe) {
-            throw new ConfigurationParsingException("Invalid SpEL in '%s': %s".formatted(key, pe.getMessage()));
+            final var e = new ConfigurationParsingException("Invalid SpEL in '%s': %s".formatted(key, pe.getMessage()));
+            if (ctx != null)
+                e.setParsingContext(ctx.key(key));
+            throw e;
         }
     }
 
@@ -187,7 +213,7 @@ public final class ScalarValueConverter {
             if (isDouble(wanted))
                 return parseDouble(value);
         } catch (NumberFormatException nfe) {
-            var e = new ConfigurationParsingException("Invalid value for '%s': expected %s, but got '%s'. If you meant SpEL, use \"#{...}\" (e.g. \"#{env('PORT')}\").".formatted(key, wanted.getSimpleName(), value));
+            var e = new ConfigurationParsingException("Invalid value for '%s': expected %s, but got '%s'. If you meant SpEL, use \"#{...}\" (e.g. \"#{env('PORT')}\").".formatted(key, wanted.getSimpleName(), node.asText()));
             if (ctx != null)
                 e.setParsingContext(ctx.key(key));
             throw e;
@@ -205,15 +231,21 @@ public final class ScalarValueConverter {
     }
 
     /**
-     * Parses enum values case-insensitively.
+     * Parses enum values: the exact constant name first, then case-insensitively for upper-case constants.
+     * An error quotes {@code written}, the value as configured, so that the result of an expression such as
+     * {@code #{props.password}} does not end up in the log.
      */
     @SuppressWarnings("unchecked")
-    private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, JsonNode node) throws WrongEnumConstantException {
-        String value = node.asText().toUpperCase(ROOT);
+    private static <E extends Enum<E>> E parseEnum(Class<?> enumClass, String text, String written) throws WrongEnumConstantException {
+        final var value = text.trim();
         try {
             return Enum.valueOf((Class<E>) enumClass, value);
+        } catch (IllegalArgumentException ignored) {
+        }
+        try {
+            return Enum.valueOf((Class<E>) enumClass, value.toUpperCase(ROOT));
         } catch (IllegalArgumentException e) {
-            throw new WrongEnumConstantException(enumClass, value);
+            throw new WrongEnumConstantException(enumClass, written.trim());
         }
     }
 
