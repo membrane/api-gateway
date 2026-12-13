@@ -45,11 +45,6 @@ api:
     - return:
         status: 200
 
-# Troubleshooting:
-#   A location in schemaMappings is resolved against the directory Membrane is
-#   started from, not against this file. Start Membrane from this folder, or it
-#   stops with: Failed to load json schema from urn:zoo:animal
-#
 # NOTE: A mapping is only needed when a $ref uses an id that is not a location
 #       the validator can load, such as a URN or an https:// id you don't want
 #       fetched at runtime. A relative $ref like "animal.schema.json" needs none,
