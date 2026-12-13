@@ -22,7 +22,9 @@ import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.openapi.OpenAPIParsingException;
 import com.predic8.membrane.core.util.URIFactory;
+import io.swagger.v3.oas.models.responses.ApiResponse;
 import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.ParseException;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ import java.math.BigDecimal;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.zip.GZIPOutputStream;
 
 import static com.predic8.membrane.core.http.Header.*;
@@ -391,6 +394,12 @@ class UtilsTest {
         response.getHeader().add(TRANSFER_ENCODING, CHUNKED);
         response.setBody(new ChunkedBody(new ByteArrayInputStream(chunkedBody.getBytes(StandardCharsets.UTF_8))));
         return response;
+    }
+
+    @Test
+    void resolveRefUnresolvable() {
+        final var e = assertThrows(OpenAPIParsingException.class, () -> Utils.resolveRef(new ApiResponse().$ref("#/components/responses/Missing"), ApiResponse::get$ref, () -> Map.<String, ApiResponse>of()));
+        assertEquals("Reference #/components/responses/Missing cannot be resolved.", e.getMessage());
     }
 
     @Test

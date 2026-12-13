@@ -17,10 +17,11 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.Request;
-import com.predic8.membrane.core.openapi.util.Utils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.parameters.RequestBody;
+
+import static com.predic8.membrane.core.openapi.util.Utils.resolveRef;
 
 public class RequestBodyValidator extends AbstractBodyValidator {
 
@@ -57,23 +58,11 @@ public class RequestBodyValidator extends AbstractBodyValidator {
                 return errors.add(ctx.statusCode(400),"Request has a body although it shouldn't.");
         }
 
-        final var requestBody = resolveRequestBody(operation.getRequestBody());
+        final var requestBody = resolveRef(operation.getRequestBody(), RequestBody::get$ref, () -> api.getComponents().getRequestBodies());
         // Checked first: whether the body is empty is only read where the result depends on it
         if (Boolean.TRUE.equals(requestBody.getRequired()) && !request.hasBody())
             return errors.add(ctx.statusCode(400), "Request body is required.");
 
         return errors.add(validateBodyInternal(ctx, request, requestBody.getContent()));
-    }
-
-    private RequestBody resolveRequestBody(RequestBody requestBody) {
-        if (requestBody.getContent() != null)
-            return requestBody;
-        if (requestBody.get$ref() != null)
-            return getRequestBodyFromSchema(requestBody.get$ref());
-        throw new RuntimeException("Should not happen!");
-    }
-
-    private RequestBody getRequestBodyFromSchema(String ref) {
-        return api.getComponents().getRequestBodies().get(Utils.getComponentLocalNameFromRef(ref));
     }
 }

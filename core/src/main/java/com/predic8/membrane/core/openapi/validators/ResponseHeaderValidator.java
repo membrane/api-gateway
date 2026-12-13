@@ -72,16 +72,10 @@ public class ResponseHeaderValidator {
     }
 
     private Header resolveHeaderRef(Header h) {
-        if (h.get$ref() != null) {
-            return api.getComponents().getHeaders().get(getComponentLocalNameFromRef(h.get$ref()));
-        }
-        return h;
+        return resolveRef(h, Header::get$ref, () -> api.getComponents().getHeaders());
     }
 
     private ApiResponse resolveResponseRef(ApiResponse p) {
-        if (p.get$ref() != null) {
-            return api.getComponents().getResponses().get(getComponentLocalNameFromRef(p.get$ref()));
-        }
-        return p;
+        return resolveRef(p, ApiResponse::get$ref, () -> api.getComponents().getResponses());
     }
 }

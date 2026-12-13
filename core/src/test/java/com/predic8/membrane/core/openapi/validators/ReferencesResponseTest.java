@@ -16,6 +16,7 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import com.predic8.membrane.core.openapi.OpenAPIParsingException;
 import com.predic8.membrane.core.openapi.model.*;
 import jakarta.mail.internet.*;
 import org.junit.jupiter.api.*;
@@ -50,5 +51,32 @@ protected String getOpenAPIFileName() {
         assertEquals("string",e.getContext().getSchemaType());
         assertEquals(500,e.getContext().getStatusCode());
         assertEquals("RESPONSE/BODY#/name", e.getContext().getLocationForResponse());
+    }
+
+    @Test
+    void chainedRefResponseInvalid() throws ParseException {
+        final var errors = validator.validateResponse(Request.get().path("/chained-ref-response"), Response.statusCode(200).mediaType(APPLICATION_JSON).body(getResourceAsStream("/openapi/messages/references-requests-responses-customer-invalid.json")));
+        assertEquals(1, errors.size());
+        assertEquals("RESPONSE/BODY#/name", errors.getFirst().getContext().getLocationForResponse());
+    }
+
+    @Test
+    void chainedRefResponseHeaderMissing() {
+        final var errors = validator.validateResponse(Request.get().path("/chained-header-ref-response"), Response.statusCode(200));
+        assertEquals(1, errors.size());
+        assertEquals("Missing required header X-Trace-Id.", errors.getFirst().getMessage());
+    }
+
+    @Test
+    void chainedRefResponseHeaderPresent() {
+        final var response = Response.statusCode(200);
+        response.getHeaders().put("X-Trace-Id", "abc");
+        assertTrue(validator.validateResponse(Request.get().path("/chained-header-ref-response"), response).isEmpty());
+    }
+
+    @Test
+    void circularRefResponse() {
+        final var e = assertThrows(OpenAPIParsingException.class, () -> validator.validateResponse(Request.get().path("/circular-ref-response"), Response.statusCode(200)));
+        assertEquals("Circular reference #/components/responses/CircularA.", e.getMessage());
     }
 }

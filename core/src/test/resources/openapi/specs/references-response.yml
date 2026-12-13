@@ -10,15 +10,51 @@ paths:
       responses:
         200:
           $ref: "#/components/responses/CustomerResponse"
+  /chained-ref-response:
+    get:
+      responses:
+        200:
+          $ref: "#/components/responses/ChainedCustomerResponse"
+  /chained-header-ref-response:
+    get:
+      responses:
+        200:
+          $ref: "#/components/responses/ChainedTracedResponse"
+  /circular-ref-response:
+    get:
+      responses:
+        200:
+          $ref: "#/components/responses/CircularA"
 
 components:
   responses:
+    ChainedCustomerResponse:
+      $ref: "#/components/responses/CustomerResponse"
+    ChainedTracedResponse:
+      $ref: "#/components/responses/TracedResponse"
+    TracedResponse:
+      description: Ok
+      headers:
+        X-Trace-Id:
+          $ref: "#/components/headers/ChainedTraceId"
+    CircularA:
+      $ref: "#/components/responses/CircularB"
+    CircularB:
+      $ref: "#/components/responses/CircularA"
     CustomerResponse:
         description: Ok
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/Customer"
+
+  headers:
+    ChainedTraceId:
+      $ref: "#/components/headers/TraceId"
+    TraceId:
+      required: true
+      schema:
+        type: string
 
   schemas:
     Customer:

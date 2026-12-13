@@ -21,6 +21,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.HeaderField;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.openapi.OpenAPIParsingException;
 import com.predic8.membrane.core.openapi.model.Body;
 import com.predic8.membrane.core.openapi.model.InputStreamBody;
 import com.predic8.membrane.core.openapi.model.Request;
@@ -40,9 +41,12 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.exchange.Exchange.SECURITY_SCHEMES;
@@ -95,6 +99,27 @@ public class Utils {
     static final DateTimeFormatter dateTimeFormat = DateTimeFormatter.ISO_DATE_TIME;
 
     private Utils() {}
+
+    /**
+     * Follows {@code $ref}s, also chained ones, to the object that is not a reference.
+     *
+     * @param getRef     the {@code $ref} of an object, or null if it is not a reference
+     * @param components the components the references point into, e.g. {@code components.responses}
+     * @throws OpenAPIParsingException if a reference is circular or cannot be resolved
+     */
+    public static <T> T resolveRef(T object, Function<T, String> getRef, Supplier<Map<String, T>> components) {
+        final var visited = new HashSet<String>();
+        var current = object;
+        for (var ref = getRef.apply(current); ref != null; ref = getRef.apply(current)) {
+            if (!visited.add(ref))
+                throw new OpenAPIParsingException("Circular reference %s.".formatted(ref));
+            final var named = components.get();
+            current = named == null ? null : named.get(getComponentLocalNameFromRef(ref));
+            if (current == null)
+                throw new OpenAPIParsingException("Reference %s cannot be resolved.".formatted(ref));
+        }
+        return current;
+    }
 
     public static String getComponentLocalNameFromRef(String ref) {
         try {

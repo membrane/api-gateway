@@ -24,7 +24,7 @@ import io.swagger.v3.oas.models.responses.ApiResponse;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static com.predic8.membrane.core.openapi.util.Utils.getComponentLocalNameFromRef;
+import static com.predic8.membrane.core.openapi.util.Utils.resolveRef;
 import static com.predic8.membrane.core.openapi.util.Utils.joinByComma;
 import static io.swagger.v3.oas.models.responses.ApiResponses.DEFAULT;
 import static java.lang.String.format;
@@ -123,13 +123,9 @@ public class ResponseBodyValidator extends AbstractBodyValidator {
      * <a href="https://spec.openapis.org/oas/v3.2.0#response-object">OpenAPI 3.2.0, Response Object</a>
      */
     private ValidationErrors validateBody(ValidationContext ctx, ApiResponse responseSpec, Response<?> response) {
-        if (responseSpec.getContent() != null) {
-            return validateBodyInternal(ctx, response, responseSpec.getContent());
-        }
-
-        String ref = responseSpec.get$ref();
-        if (ref != null) {
-            return validateBodyInternal(ctx, response, api.getComponents().getResponses().get(getComponentLocalNameFromRef(ref)).getContent());
+        final var content = resolveRef(responseSpec, ApiResponse::get$ref, () -> api.getComponents().getResponses()).getContent();
+        if (content != null) {
+            return validateBodyInternal(ctx, response, content);
         }
 
         if (response.hasBody()) {
