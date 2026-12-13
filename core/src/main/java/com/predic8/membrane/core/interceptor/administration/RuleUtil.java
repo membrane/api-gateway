@@ -30,13 +30,17 @@ public class RuleUtil {
 		record Found(Proxy proxy) implements Resolution {}
 
 		/**
-		 * Several proxies have the name and port the identifier gives, either all without id or all with id.
+		 * Several proxies have the name and port the identifier gives.
 		 */
 		record Ambiguous(List<Proxy> proxies) implements Resolution {}
 
 		record NotFound() implements Resolution {}
 	}
 
+	/**
+	 * The id of a proxy or, for a proxy without id, its name and port. The port is '*' for a proxy without port, so
+	 * the identifier of a proxy without id always contains a ':' and never equals an id, see {@link Proxy#checkId}.
+	 */
 	public static String getRuleIdentifier(Proxy proxy) {
 		if (proxy.getId() != null)
 			return proxy.getId();
@@ -44,10 +48,16 @@ public class RuleUtil {
 	}
 
 	/**
-	 * For pages that only show a proxy: if the identifier is ambiguous, the first of its proxies.
+	 * For pages that only show a proxy. Besides the identifiers {@link #resolveRuleIdentifier(Router, String)}
+	 * resolves, takes the name and port of a proxy with id, because exchanges from a persistent store know only name
+	 * and port, see {@link FakeProxy}. If the identifier is ambiguous, the first of its proxies.
 	 */
 	public static Proxy findRuleByIdentifier(Router router, String identifier) {
-		return switch (resolveRuleIdentifier(router, identifier)) {
+		final var current = resolveRuleIdentifier(router, identifier);
+		final var resolution = current instanceof NotFound && identifier != null
+				? proxiesWithNameAndPort(router.getRuleManager().getRules(), identifier, true)
+				: current;
+		return switch (resolution) {
 			case Found(var proxy) -> proxy;
 			case Ambiguous(var proxies) -> proxies.getFirst();
 			case NotFound() -> null;
@@ -55,23 +65,17 @@ public class RuleUtil {
 	}
 
 	/**
-	 * Resolves an identifier from {@link #getRuleIdentifier(Proxy)}: the id of a proxy or, for a proxy without id,
-	 * its name and port. Only if no proxy has the identifier, it is taken as the name and port of a proxy with id,
-	 * because exchanges from a persistent store know only name and port, see {@link FakeProxy}. As names are not
-	 * unique, several proxies can match in either step.
+	 * Resolves an identifier from {@link #getRuleIdentifier(Proxy)}, for actions that change a proxy. As names are
+	 * not unique, several proxies without id can have the same name and port.
 	 */
 	public static Resolution resolveRuleIdentifier(Router router, String identifier) {
 		if (identifier == null)
 			return new NotFound();
 		final var proxies = router.getRuleManager().getRules();
-		// An id wins over the name:port identifier of a proxy without id
 		for (Proxy proxy : proxies) {
 			if (identifier.equals(proxy.getId())) return new Found(proxy);
 		}
-		final var withoutId = proxiesWithNameAndPort(proxies, identifier, false);
-		if (!(withoutId instanceof NotFound))
-			return withoutId;
-		return proxiesWithNameAndPort(proxies, identifier, true);
+		return proxiesWithNameAndPort(proxies, identifier, false);
 	}
 
 	private static Resolution proxiesWithNameAndPort(List<Proxy> proxies, String identifier, boolean withId) {
@@ -86,6 +90,7 @@ public class RuleUtil {
 	}
 
 	private static String nameAndPort(Proxy proxy) {
-		return proxy.toString() + (proxy.getKey().getPort() == -1 ? "" : ":" + proxy.getKey().getPort());
+		final var port = proxy.getKey().getPort();
+		return proxy + ":" + (port == -1 ? "*" : port);
 	}
 }

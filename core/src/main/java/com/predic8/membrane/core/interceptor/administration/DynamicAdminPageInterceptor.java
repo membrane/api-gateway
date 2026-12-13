@@ -1004,6 +1004,6 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	 * Does not echo the identifier: {@link Response#fromStatusCode(int, String)} does not escape the message.
 	 */
 	private static Response createAmbiguousIdentifierResponse() {
-		return fromStatusCode(409, "Several proxies have this name and port. Use the id of the proxy, or give the proxies ids.").build();
+		return fromStatusCode(409, "Several proxies have this name and port. Give the proxies ids.").build();
 	}
 }

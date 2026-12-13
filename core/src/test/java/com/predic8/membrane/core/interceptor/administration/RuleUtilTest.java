@@ -29,9 +29,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class RuleUtilTest {
 
     @Test
-    void idWinsOverTheIdentifierOfAProxyWithoutId() {
+    void proxyWithoutPortDoesNotShareItsIdentifierWithProxyWhoseIdIsItsName() {
         final var router = new TestRouter();
-        // Without a port, the identifier is just the name. Ids cannot contain the ':' of "name:port".
         final var withoutId = new ServiceProxy(new ServiceProxyKey(-1), null, 0);
         withoutId.setName("Orders");
         router.getRuleManager().addProxy(withoutId, SPRING);
@@ -39,7 +38,9 @@ class RuleUtilTest {
         withId.setId("Orders");
         router.getRuleManager().addProxy(withId, SPRING);
 
-        assertSame(withId, RuleUtil.findRuleByIdentifier(router, "Orders"));
+        assertEquals("Orders:*", RuleUtil.getRuleIdentifier(withoutId));
+        assertEquals(new Found(withoutId), RuleUtil.resolveRuleIdentifier(router, RuleUtil.getRuleIdentifier(withoutId)));
+        assertEquals(new Found(withId), RuleUtil.resolveRuleIdentifier(router, RuleUtil.getRuleIdentifier(withId)));
     }
 
     /**
@@ -61,7 +62,7 @@ class RuleUtilTest {
     }
 
     @Test
-    void nameAndPortOfSeveralProxiesWithIdIsAmbiguous() {
+    void nameAndPortOfSeveralProxiesWithIdOnlyShowsTheFirst() {
         final var router = new TestRouter();
         final var first = new ServiceProxy(new ServiceProxyKey("*", "*", "/v1", 2001), null, 0);
         first.setId("orders-v1");
@@ -72,7 +73,7 @@ class RuleUtilTest {
         second.setName("Orders");
         router.getRuleManager().addProxy(second, SPRING);
 
-        assertEquals(new Ambiguous(List.of(first, second)), RuleUtil.resolveRuleIdentifier(router, "Orders:2001"));
+        assertEquals(new NotFound(), RuleUtil.resolveRuleIdentifier(router, "Orders:2001"));
         assertSame(first, RuleUtil.findRuleByIdentifier(router, "Orders:2001"));
     }
 
@@ -93,14 +94,28 @@ class RuleUtilTest {
      * Persistent exchange stores keep only the name and port of a proxy, see {@link FakeProxy}.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"Orders", ""})
-    void proxyWithIdIsFoundFromAStoredExchange(String name) {
+    @CsvSource({"Orders, 2001", "'', 2001", "Orders, -1"})
+    void proxyWithIdIsFoundFromAStoredExchange(String name, int port) {
         final var router = new TestRouter();
-        final var proxy = new ServiceProxy(new ServiceProxyKey(2001), null, 0);
+        final var proxy = new ServiceProxy(new ServiceProxyKey(port), null, 0);
         proxy.setId("order-api");
         proxy.setName(name);
         router.getRuleManager().addProxy(proxy, SPRING);
 
         assertSame(proxy, RuleUtil.findRuleByIdentifier(router, RuleUtil.getRuleIdentifier(new FakeProxy(proxy))));
+    }
+
+    /**
+     * Links to change a proxy are built from the proxies of the router, never from stored exchanges.
+     */
+    @Test
+    void nameAndPortOfProxyWithIdIsNotResolvedForChanges() {
+        final var router = new TestRouter();
+        final var proxy = new ServiceProxy(new ServiceProxyKey(2001), null, 0);
+        proxy.setId("order-api");
+        proxy.setName("Orders");
+        router.getRuleManager().addProxy(proxy, SPRING);
+
+        assertEquals(new NotFound(), RuleUtil.resolveRuleIdentifier(router, "Orders:2001"));
     }
 }

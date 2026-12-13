@@ -30,12 +30,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.URLEncoder;
 import java.util.List;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.balancer.Balancer.DEFAULT_NAME;
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.UP;
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.MANUAL;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DynamicAdminPageInterceptorTest {
@@ -157,18 +159,41 @@ class DynamicAdminPageInterceptorTest {
         assertFalse(router.getRuleManager().getRules().contains(withoutId));
     }
 
+    @Test
+    void deleteOfProxyWithoutPortKeepsProxyWhoseIdIsItsName() throws Exception {
+        final var withId = addOrdersProxy("/v1", 3994, "Orders");
+        final var withoutPort = addOrdersProxy("/v2", -1, null);
+
+        dispatch(Request.post("/admin/service-proxy/delete?name=" + URLEncoder.encode(RuleUtil.getRuleIdentifier(withoutPort), UTF_8)));
+
+        assertTrue(router.getRuleManager().getRules().contains(withId));
+        assertFalse(router.getRuleManager().getRules().contains(withoutPort));
+    }
+
+    @Test
+    void repeatedDeleteOfProxyWithoutIdKeepsProxyWithIdOfSameNameAndPort() throws Exception {
+        final var withId = addOrdersProxy("/v1", 3994, "orders-v1");
+        final var withoutId = addOrdersProxy("/v2", 3994, null);
+
+        dispatch(Request.post("/admin/service-proxy/delete?name=Orders%3A3994"));
+        dispatch(Request.post("/admin/service-proxy/delete?name=Orders%3A3994"));
+
+        assertTrue(router.getRuleManager().getRules().contains(withId));
+        assertFalse(router.getRuleManager().getRules().contains(withoutId));
+    }
+
     /**
-     * Name and port identify a proxy with id only in links from stored exchanges, see {@link RuleUtil#resolveRuleIdentifier}.
+     * Name and port identify a proxy with id only in links from stored exchanges, which only show a proxy, see
+     * {@link RuleUtil#findRuleByIdentifier}.
      */
     @ParameterizedTest
     @ValueSource(strings = {"/admin/service-proxy/delete", "/admin/service-proxy/start", "/admin/proxy/delete"})
-    void stateChangingActionsRejectNameAndPortOfSeveralProxiesWithId(String path) throws Exception {
+    void stateChangingActionsIgnoreNameAndPortOfProxiesWithId(String path) throws Exception {
         final var first = addOrdersProxy("/v1", 3994, "orders-v1");
         final var second = addOrdersProxy("/v2", 3994, "orders-v2");
 
-        final var exc = dispatch(Request.post(path + "?name=Orders%3A3994"));
+        dispatch(Request.post(path + "?name=Orders%3A3994"));
 
-        assertEquals(409, exc.getResponse().getStatusCode());
         assertTrue(router.getRuleManager().getRules().containsAll(List.of(first, second)));
     }
 
@@ -193,12 +218,12 @@ class DynamicAdminPageInterceptorTest {
     }
 
     @Test
-    void proxyWithIdIsDeletedByItsNameAndPort() throws Exception {
+    void proxyWithIdIsNotDeletedByItsNameAndPort() throws Exception {
         final var proxy = addOrdersProxy("/", 3993, "order-api");
 
         dispatch(Request.post("/admin/service-proxy/delete?name=Orders%3A3993"));
 
-        assertFalse(router.getRuleManager().getRules().contains(proxy));
+        assertTrue(router.getRuleManager().getRules().contains(proxy));
     }
 
     @ParameterizedTest
