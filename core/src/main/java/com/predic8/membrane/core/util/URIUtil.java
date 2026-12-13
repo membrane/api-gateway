@@ -39,6 +39,11 @@ public class URIUtil {
     private static final Pattern MULTIPLE_SLASHES = Pattern.compile("/{2,}");
 
     /**
+     * A URI scheme of at least two characters, so that a Windows drive letter does not count as one.
+     */
+    private static final Pattern URI_SCHEME_NOT_DRIVE_LETTER = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]+:");
+
+    /**
      * One slash of a routing path as it may appear in a request target: further slashes and empty segments with
      * path parameters may follow it, like in "/;x//".
      * <p>
@@ -58,6 +63,14 @@ public class URIUtil {
      */
     public static java.net.URI convertPath2FileURI(String path) throws URISyntaxException {
         return new URI(addFilePrefix(encodePathCharactersForUri(path)));
+    }
+
+    /**
+     * Decodes the percent-encoded characters of a URI path. Unlike {@link java.net.URLDecoder}, which decodes
+     * form data, it keeps {@code +} as a plus.
+     */
+    public static String decodePath(String path) {
+        return decode(path.replace("+", "%2B"), UTF_8);
     }
 
     public static String encodePathCharactersForUri(String s) {
@@ -94,6 +107,23 @@ public class URIUtil {
      */
     public static String pathFromFileURI(String uri) {
         return decode(processDecodedPart(stripFilePrefix(uri)), UTF_8);
+    }
+
+    /**
+     * Whether the location starts with a URI scheme, like {@code http:}, {@code classpath:} or
+     * {@code catalog:animal}. A Windows drive letter like {@code C:} is not a scheme.
+     */
+    public static boolean startsWithUriScheme(String location) {
+        return URI_SCHEME_NOT_DRIVE_LETTER.matcher(location).find();
+    }
+
+    /**
+     * The path of a file URI with its escapes kept, except {@code %20}, which becomes a space. Readers like
+     * {@code FileSchemaResolver} decode a location with {@link #pathFromFileURI(String)} when they open it,
+     * so decoding here as well would decode it twice.
+     */
+    public static String escapedPathFromFileURI(URI uri) {
+        return processDecodedPart(uri.getRawPath()).replace("%20", " ");
     }
 
     private static String processDecodedPart(String path) {

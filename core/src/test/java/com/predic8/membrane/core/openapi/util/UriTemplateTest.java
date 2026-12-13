@@ -40,6 +40,15 @@ class UriTemplateTest {
         assertEquals(Map.of("name", "a b/c"), UriTemplate.of("/users/{name}").match("/users/a%20b%2Fc").orElseThrow());
     }
 
+    /**
+     * A percent-encoded delimiter of a simple-style value stays distinguishable from a literal one.
+     */
+    @Test
+    void undecodedParameters() {
+        assertEquals(Map.of("ids", "a%2Cb,c%20"), UriTemplate.of("/items/{ids}").matchUndecoded("/items/a%2Cb,c%20").orElseThrow());
+        assertTrue(UriTemplate.of("/items/{ids}").matchUndecoded("/other/a").isEmpty());
+    }
+
     @Test
     void queryStringAndTrailingSlashAreIgnored() {
         final var template = UriTemplate.of("/foo/{id}");

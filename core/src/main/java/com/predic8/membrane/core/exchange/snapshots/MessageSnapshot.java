@@ -17,11 +17,11 @@ package com.predic8.membrane.core.exchange.snapshots;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingConsumer;
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.input.CountingInputStream;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -46,27 +46,28 @@ public class MessageSnapshot {
             header.merge(key, headerField.getValue(), (a, b) -> a + ", " + b);
         });
         if (bodyCopiedCallback == null) {
-            try (final var in = new CountingInputStream(msg.getBodyAsStreamDecoded()) {
-                @Override
-                public int read(byte[] b) throws IOException {
-                    if (limit != -1 && getCount() > limit)
-                        switch (strategy) {
-                            case TRUNCATE:
-                                return -1;
-                            case ERROR:
-                                throw new IOException("Body too large. (limit = " + limit + ")");
-                        }
-                    return super.read(b);
-                }
-            }) {
-                body = IOUtils.toByteArray(in);
-            }
+            body = readBody(msg, strategy, limit);
         } else {
             msg.addObserver(new SnapshottingObserver(strategy, limit, bodyCopiedCallback, aes));
         }
     }
 
     public MessageSnapshot() {
+    }
+
+    private static byte[] readBody(Message msg, BodyCollectingMessageObserver.Strategy strategy, long limit) throws IOException {
+        try (final var in = msg.getBodyAsStreamDecoded()) {
+            if (limit == -1)
+                return in.readAllBytes();
+            // One byte more than the limit tells an over-limit body apart from one of exactly the limit.
+            final var read = in.readNBytes((int) Math.min(limit + 1, Integer.MAX_VALUE - 8));
+            if (read.length <= limit)
+                return read;
+            return switch (strategy) {
+                case TRUNCATE -> Arrays.copyOf(read, (int) limit);
+                case ERROR -> throw new IOException("Body too large. (limit = " + limit + ")");
+            };
+        }
     }
 
     public Map<String, String> getHeader() {

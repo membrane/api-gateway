@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
+import static com.predic8.membrane.core.http.Header.MAX_HEADER_FIELDS;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
@@ -312,6 +313,39 @@ class HttpServerHandlerTest {
                 line.write(b);
             final var statusLine = line.toString(US_ASCII);
             assertTrue(statusLine.startsWith("HTTP/1.1 200 "), statusLine);
+        }
+    }
+
+    /**
+     * RFC 6585, section 5: a request with more header fields than Membrane accepts gets 431.
+     */
+    @Nested
+    class TooManyHeaderFields {
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        @Test
+        void requestIsRejected() throws Exception {
+            final var port = freePort();
+            gateway.add(HeadRequest.responding(port, "*", exc -> Response.ok("hello").build()));
+            gateway.start();
+
+            final var request = new StringBuilder("GET / HTTP/1.1\r\nHost: localhost\r\n");
+            for (var i = 0; i < MAX_HEADER_FIELDS; i++)
+                request.append("X-%d: v\r\n".formatted(i));
+
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(5000);
+                client.getOutputStream().write(request.append("\r\n").toString().getBytes(US_ASCII));
+                final var response = new String(client.getInputStream().readAllBytes(), US_ASCII);
+                assertTrue(response.startsWith("HTTP/1.1 431 "), response);
+                assertTrue(response.contains("header-fields-too-large"), response);
+            }
         }
     }
 
