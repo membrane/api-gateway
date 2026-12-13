@@ -22,8 +22,10 @@ import java.io.File;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.util.URIUtil.*;
 import static java.util.Optional.empty;
@@ -57,6 +59,17 @@ public class URIUtilTest {
                 throw new RuntimeException(e);
             }
         };
+    }
+
+    @Test
+    void uriSchemeButNotDriveLetter() {
+        assertTrue(startsWithUriScheme("catalog:animal"));
+        assertTrue(startsWithUriScheme("classpath:/schemas/a.json"));
+        assertTrue(startsWithUriScheme("http://example.com/a.json"));
+        assertFalse(startsWithUriScheme("C:\\schemas\\a.json"));
+        assertFalse(startsWithUriScheme("C:/schemas/a.json"));
+        assertFalse(startsWithUriScheme("schemas/a.json"));
+        assertFalse(startsWithUriScheme("/schemas/a.json"));
     }
 
     @Test
@@ -266,6 +279,46 @@ public class URIUtilTest {
     }
 
     @Test
+    void routingPathPrefixRegexMatchesWhatRoutingMatches() {
+        for (var configured : List.of("/eu/soap", "/eu//soap", "/eu;v=1/soap", "//eu/soap/", "/eu/soap?q=/", "/eu/soap/?q")) {
+            var regex = Pattern.compile(routingPathPrefixRegex(configured));
+            for (var target : List.of("/eu/soap", "/eu//soap", "//eu/soap", "/eu;x=1/soap", "/eu/;x/soap",
+                    "/eu/soap/", "/eu/soap//orders", "/eu/soap;j=1/", "/eu/soap?q", "/eu/soa", "/eu/so;x/ap",
+                    "/eux/soap", "/x/eu/soap", "/eu/soap%2f", "/EU/soap", "/eu/soap?q=//orders", "/eu/soap?q=;a/",
+                    "/eu/soap;j=1?q=/x", "/eu/soap?q", "/eu/soap//?q", "/eu/soap/;x?q")) {
+                assertEquals(toRoutingPath(target).startsWith(toRoutingPath(configured)), regex.matcher(target).find(),
+                        "configured %s, request %s".formatted(configured, target));
+            }
+        }
+    }
+
+    @Test
+    void routingPathPrefixRegexReplacesOnlyTheRoutingPrefix() {
+        var regex = Pattern.compile(routingPathPrefixRegex("/eu/soap"));
+        assertEquals("/b", regex.matcher("/eu//soap").replaceFirst("/b"));
+        assertEquals("/b", regex.matcher("/eu;x=1/soap").replaceFirst("/b"));
+        assertEquals("/b;jsessionid=1?q", regex.matcher("/eu/soap;jsessionid=1?q").replaceFirst("/b"));
+        assertEquals("/b//orders", regex.matcher("/eu/soap//orders").replaceFirst("/b"));
+        assertEquals("/b/orders", Pattern.compile(routingPathPrefixRegex("/eu/soap?q=/")).matcher("/eu/soap?q=//orders").replaceFirst("/b"));
+        assertEquals("/b/;x", Pattern.compile(routingPathPrefixRegex("/eu/soap/")).matcher("/eu//soap//;x").replaceFirst("/b/"));
+    }
+
+    @Test
+    void routingPathPrefixRegexQuotesSpecialCharacters() {
+        var regex = Pattern.compile(routingPathPrefixRegex("/a.b/(c)"));
+        assertTrue(regex.matcher("/a.b//(c)").find());
+        assertFalse(regex.matcher("/axb/(c)").find());
+    }
+
+    @Test
+    void routingPathPrefixRegexMatchesLongRunsWithoutRecursion() {
+        final var regex = Pattern.compile(routingPathPrefixRegex("/eu/soap"));
+        assertEquals("/b", regex.matcher("/eu" + "/".repeat(100_000) + "soap").replaceFirst("/b"));
+        assertEquals("/b", regex.matcher("/eu" + "/;".repeat(100_000) + "/soap").replaceFirst("/b"));
+        assertEquals("/b", regex.matcher("/eu" + "/;x".repeat(100_000) + "/soap").replaceFirst("/b"));
+    }
+
+    @Test
     void toDecodedDelimiterRoutingPathTest() {
         assertEquals(Set.of("/api/admin"), toDecodedDelimiterRoutingPaths("/api%3bx=1/admin"));
         assertEquals(Set.of("/api/admin"), toDecodedDelimiterRoutingPaths("/api%3Bx=1/admin"));
@@ -457,5 +510,11 @@ public class URIUtilTest {
         void keepsSchemeRelativeReference() {
             assertEquals("//example.com/schema.xsd?version=1", getNormalizedAbsolutePathOrUri("//example.com/schema.xsd?version=1"));
         }
+    }
+
+    @Test
+    void decodePathKeepsPlus() {
+        assertEquals("a+b c%41", decodePath("a+b%20c%2541"));
+        assertEquals("a+b", decodePath("a%2Bb"));
     }
 }

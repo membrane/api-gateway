@@ -33,7 +33,7 @@ public final class SpELContextFactory {
             throw new EvaluationException("Type references are not allowed in SpEL.");
         });
 
-        ctx.setPropertyAccessors(List.of(new EnvPropertyAccessor()));
+        ctx.setPropertyAccessors(List.of(new EnvPropertyAccessor(), new PropsPropertyAccessor()));
 
         ctx.setMethodResolvers(List.of(new RootOnlyMethodResolver(SpELContext.class)));
 

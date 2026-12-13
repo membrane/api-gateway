@@ -36,8 +36,7 @@
 - Tutorial: Replace httpbin and catfact TB
 - Rate-limiting tutorial: rateLimiter behind a proxy or load balancer (X-Forwarded-For)
   - Next step in `distribution/tutorials/rate-limiting`, e.g. `50-Behind-a-Load-Balancer.yaml`: `trustForwardedFor` with `trustedProxyList` or `trustedProxyCount`, testable with `curl -H "X-Forwarded-For: ..."`
-  - Wait for #3744, which changes how `trustedProxyList` is evaluated
-  - Check `trustedProxyCount` first: it takes the entry N+1 from the right of `X-Forwarded-For`, so with one load balancer it has to be 0, not 1
+  - #3744 changed how `trustedProxyList` and `trustedProxyCount` are evaluated: both include the proxy that connects to Membrane, so the count is 1 for one load balancer
 - Replace the deprecated Jedis API
   - Story: since the upgrade to Jedis 8.0.2, `JedisPool` and `JedisSentinelPool` (`RedisConnector`) and `Jedis.setex` (`RedisSessionManager`, `RedisOriginalExchangeStore`) are deprecated. They still work, but may be removed in a later major version.
   - Move to the client API Jedis recommends now (`RedisClient`, and `RedisSentinelClient` for sentinels; `set` with `SetParams.ex` instead of `setex`).
@@ -142,6 +141,11 @@
 - Remove deprecated finalize blocks
   - Remove `Header.getContentEncoding()` (deprecated in #3819): it reads only the first `Content-Encoding` field line. Callers, including scripts, use `getContentCodings()`.
 - Remove XML configuration
+- Remove the XML-only deprecation mechanism `excludeFromJson` from `@MCAttribute` and `@MCChildElement`
+  - Story: `excludeFromJson = true` keeps a deprecated attribute or child element in the XSD, but hides it from the JSON Schema and from the YAML parser (`McYamlIntrospector`). The only user is `return`'s `statusCode`, the deprecated alias for `status` (`ReturnInterceptor.setStatusCode`). Once the XML configuration is gone, the mechanism has nothing left to do.
+  - Remove `setStatusCode`/`getStatusCode`, then the annotation attribute and everything that reads it: `AttributeInfo.excludedFromJsonSchema()`, `ChildElementInfo.excludedFromJsonSchema()`, the filters in `JsonSchemaGenerator` and `McYamlIntrospector`, the `excludeFromJson` attribute written by `HelpReference` (check whether the membrane-api.io doc generator reads it), `HelpReferenceTest` and the two rows in `docs/DEVELOPING.md`.
+  - Not breaking on its own: YAML never accepted `statusCode`.
+  - Related: `@MCElement(mixed = true)` only switches on mixed content in the XSD and has to match `@MCTextContent`. Without XML it can be derived from `@MCTextContent`.
 - configure log4j with YAML
 - Remove SOAP2REST XSLT Interceptor (?):
   - rm HTTP2XMLInterceptor
@@ -230,6 +234,35 @@
   - Idea: one engine abstraction (compile, find, matches, replace with groups) used by all of them, selected globally in the configuration (e.g. `re2` default, `java` opt-in), maybe overridable per element.
   - **Breaking**: RE2 has no lookarounds, backreferences or possessive quantifiers. Configurations using them fail at startup with RE2 and need the `java` engine. Replacement syntax (`$1`) and flags (`(?i)`, Unicode case folding) differ in details.
   - To decide: whether an invalid pattern under RE2 fails at startup or falls back to `java` with a warning; how OpenAPI/JSON Schema `pattern` (ECMA-262) maps onto the engines; the performance of RE2/J for short inputs compared with `java.util.regex`.
+- To discuss: make name, id and key of proxies simple and consistent
+  - Story: a proxy has three ways to be told apart, and each place picks its own mix:
+    - `key`: host, port, method, path and `test`. Used for routing. `APIProxy` only completes it in `init()`. Proxies with the same key are all kept at startup (with a warning), but one added at runtime is dropped.
+    - `id`: optional and configured. Unique and restricted to `[A-Za-z0-9._~-]` since #3871. Used by `internal://`, the admin console, the admin API and the `apis.json` catalog.
+    - `name`: for display. Taken from `name`, the OpenAPI title, the WSDL service or the Kafka/JMS topic or queue, else the id, else generated from the key. Shown in logs, the Prometheus `rule` label and traces, and used as a fallback reference.
+  - Problems: every lookup needs a fallback for proxies without id, and each fallback differs:
+    - the admin console uses `name:port`, `name:*` without port, and the `name:port` of proxies with id for links from stored exchanges (#3868 adds `name:port#n`);
+    - `internal://`, resources and the admin API use id, then name (`getRuleByIdOrName`);
+    - the catalog uses a slug of the key.
+
+    Two proxies without id that share name and port can't be told apart. Persistent exchange stores keep only name and port (`FakeProxy`), so their links can't find a proxy by id.
+  - Idea: every proxy always has an id, generated from the key when none is configured. The id is used for every reference, the name only for display, the key only for routing. Then remove the fallbacks.
+  - To decide:
+    - How generated ids stay stable: changing host, port or path changes them, and a `-2` suffix for collisions depends on config order.
+    - Whether `getName()` falls back to a generated id or only to a configured one, so that logs and metrics keep today's names.
+    - When the id is generated: after `init()`, before the proxy is registered, also for proxies added at runtime (admin console, Kubernetes). What happens when a configured id added later equals a generated one.
+    - Storing the id in persistent exchange stores, so that the `name:port` alias can go.
+    - Whether runtime and startup handle duplicate keys the same way (keep both, or reject).
+    - Admin API route `/apis/<id>` (#3922).
+  - **Breaking**: admin console URLs, `internal://` references by name, and catalog ids of proxies without id change.
+- To discuss: remove `authentication` from the global `httpClientConfig`
+  - Story: `authentication` under `configuration: httpClientConfig:` sets HTTP Basic credentials on every outgoing request of the clients that fall back to the global configuration: the target of every API, and `call`, `shadowing` and `oauth2Client` without a local `httpClientConfig` (`HttpClient.setAuthorizationHeader`, called on every attempt). It is only reasonable when every outgoing call uses the same identity, e.g. a gateway in front of a single backend.
+  - Why it is a poor fit:
+    - **The credentials go to every host.** Besides the target of every API, `call` and `shadowing` without a local `httpClientConfig` and the token requests of `oauth2Client` use the global configuration. Adding a third-party API, a shadow target or an OAuth2 token endpoint later sends them the backend password without any warning.
+    - **It overwrites every other `Authorization` header.** `Header.setAuthorization` replaces the field. A client's own credentials, a `Bearer` token set by `oauth2Client`, or a header set in the flow never reach the backend. `oauth2Client` cannot be used together with it at all: the token request gets the global credentials instead of the client's (with `clientAuthentication: client_secret_post` from PR #3905, it sends both methods), and the backend request loses its token.
+    - **There are scoped alternatives.** Setting the `Authorization` header in the API's request flow (e.g. with `setHeader`) sends the credentials to that API's backend, and to any later `call` or `shadowing` step that has no `authentication` of its own. Set it after those steps. `call` and `shadowing` accept a local `httpClientConfig` with `authentication`.
+  - Idea: reject `authentication` in the global `httpClientConfig` (and in the transport's `httpClient`, which also applies to every API) with a `ConfigurationException` that names the alternatives. Keep it in the local `httpClientConfig` of `call` and `shadowing`.
+  - To decide: whether targets need a way to set Basic credentials without writing the header by hand.
+  - **Breaking**: configurations that rely on global Basic credentials have to set them per API.
 - To discuss:
   - validator/ValidatorInterceptor is for WSDL, XSD, Schematron, JSON Schema?
   - Maybe we should split that to wsdlValidator, xmlSchemaValidator, jsonSchemaValidator?

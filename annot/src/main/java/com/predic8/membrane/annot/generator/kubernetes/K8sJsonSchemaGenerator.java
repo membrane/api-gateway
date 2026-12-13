@@ -73,7 +73,6 @@ public class K8sJsonSchemaGenerator extends AbstractGrammar {
 
     private void collectAttributes(ElementInfo i, SchemaObject so) {
         i.getAis().stream()
-                .filter(ai -> !ai.getXMLName().equals("id"))
                 .forEach(ai -> {
                     AbstractSchema<?> schema = SchemaFactory.from(ai.getSchemaType(processingEnv.getTypeUtils()));
                     schema.name(ai.getXMLName());

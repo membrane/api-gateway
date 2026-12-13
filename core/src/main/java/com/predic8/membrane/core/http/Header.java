@@ -32,6 +32,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.InvalidParameterException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -52,6 +53,7 @@ import static java.util.regex.Pattern.CASE_INSENSITIVE;
 import static java.util.regex.Pattern.compile;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toSet;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 import static org.apache.commons.codec.binary.Base64.encodeBase64;
 
 /**
@@ -60,6 +62,14 @@ import static org.apache.commons.codec.binary.Base64.encodeBase64;
 public class Header {
 
     private static final Logger log = LoggerFactory.getLogger(Header.class.getName());
+
+    /**
+     * The most fields an HTTP/1 header section read from a stream may have, see {@link #Header(InputStream, boolean)},
+     * and the most fields the trailer section of a chunked body may have. Each line is already limited by
+     * {@link com.predic8.membrane.core.util.HttpUtil#MAX_LINE_LENGTH}, so this bounds the memory such a section takes.
+     * Set with the system property <code>membrane.core.http.header.maxfields</code>; zero or less means no limit.
+     */
+    public static final int MAX_HEADER_FIELDS = Integer.getInteger("membrane.core.http.header.maxfields", 100);
 
     public static final String TRANSFER_ENCODING = "Transfer-Encoding";
 
@@ -150,6 +160,30 @@ public class Header {
      */
     public static final String HTTP2_SETTINGS = "HTTP2-Settings";
 
+    /**
+     * Fields that apply to one connection only: the hop-by-hop fields of RFC 9110, section 7.6.1, and
+     * <code>Trailer</code>, which announces the trailer fields of a chunked body.
+     */
+    public static final List<String> HOP_BY_HOP_HEADERS = List.of(
+            CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE
+    );
+
+    /**
+     * Lower-case names of the fields {@link #removeFieldsNamedInConnection()} keeps: the fixed hop-by-hop fields
+     * describe Membrane's own connections, <code>Content-Length</code> and <code>Transfer-Encoding</code> frame the
+     * body that was already read, and <code>Host</code> routes the request.
+     * <p>
+     * The forwarding fields are kept too, a deliberate deviation from RFC 9110, section 7.6.1: Membrane and the
+     * backend base trust decisions on them, and a front proxy that passes the client's <code>Connection</code> on
+     * unchanged would otherwise let the client remove the fields the proxy added.
+     */
+    private static final Set<String> KEPT_WHEN_NAMED_IN_CONNECTION = Stream.concat(
+                    HOP_BY_HOP_HEADERS.stream(),
+                    Stream.of(CONTENT_LENGTH, TRANSFER_ENCODING, HOST,
+                            X_FORWARDED_FOR, X_FORWARDED_HOST, X_FORWARDED_PROTO, "Forwarded"))
+            .map(name -> name.toLowerCase(ROOT))
+            .collect(toUnmodifiableSet());
+
     // Header field values
     public static final String CHUNKED = "chunked";
 
@@ -177,6 +211,7 @@ public class Header {
      * @throws IOException              if an I/O error occurs while reading the stream
      * @throws EndOfStreamException     if the stream ends unexpectedly before a complete header is read
      * @throws MalformedHeaderException if a line is not a valid field line
+     * @throws TooManyHeaderFieldsException if there are more than {@link #MAX_HEADER_FIELDS} fields
      */
     public Header(InputStream in) throws IOException, EndOfStreamException {
         this(in, false);
@@ -190,9 +225,25 @@ public class Header {
      * @param stripWhitespaceBeforeColon true when parsing a response, false when parsing a request
      */
     public Header(InputStream in, boolean stripWhitespaceBeforeColon) throws IOException, EndOfStreamException {
+        this(in, stripWhitespaceBeforeColon, MAX_HEADER_FIELDS);
+    }
+
+    /**
+     * @param maxFields the most fields the header section may have; zero or less means no limit
+     * @see #Header(InputStream, boolean)
+     */
+    Header(final InputStream in, final boolean stripWhitespaceBeforeColon, final int maxFields) throws IOException, EndOfStreamException {
         String line;
-        while (!(line = readLine(in)).isEmpty())
+        while (!(line = readLine(in)).isEmpty()) {
+            if (maxFields > 0 && fields.size() >= maxFields)
+                throw tooManyFields(maxFields);
             add(parseFieldLine(line, stripWhitespaceBeforeColon));
+        }
+    }
+
+    private static TooManyHeaderFieldsException tooManyFields(final int maxFields) {
+        log.info("Header section with more than {} fields. Rejecting the message.", maxFields);
+        return new TooManyHeaderFieldsException("More than %d header fields.".formatted(maxFields));
     }
 
     /**
@@ -219,8 +270,12 @@ public class Header {
      * recognized the field, so trimming it could make Membrane read a different body length than
      * that proxy did. A backend at the end of the chain leaves nobody to disagree with.
      *
-     * @throws MalformedHeaderException if the line carries no field name followed by a colon, or
-     *                                  if the field name is not a token
+     * <p>
+     * A field value with NUL is rejected as RFC 9110 &sect;5.5 allows: a backend that reads the value
+     * as a C string ends it there. Other control characters are kept, which that section permits.
+     *
+     * @throws MalformedHeaderException if the line carries no field name followed by a colon, if
+     *                                  the field name is not a token, or if the value carries NUL
      */
     static HeaderField parseFieldLine(String line, boolean stripWhitespaceBeforeColon) {
         final int colon = line.indexOf(':');
@@ -234,6 +289,8 @@ public class Header {
                 end--;
         if (!isToken(line, end))
             throw malformedFieldLine(line.substring(0, colon), "its field name carries a character a field name must not contain, such as whitespace or a control character. Rejecting the message rather than forwarding it, because a parser that trims or ignores the character reads a different header than Membrane does.");
+        if (line.indexOf('\0', colon + 1) >= 0)
+            throw malformedFieldLine(line.substring(0, colon), "its field value carries a NUL character. Rejecting the message, because a parser that ends the value at the NUL reads a different value than Membrane does.");
         if (end == colon)
             return new HeaderField(line);
         log.debug("Stripping whitespace between field name and colon in header line \"{}\".", maskNonPrintableCharacters(truncateAfter(line.substring(0, colon), 80)));
@@ -335,6 +392,18 @@ public class Header {
 
     public void removeFields(String name) {
         fields.removeIf(hf -> hf.getHeaderName().hasName(name));
+    }
+
+    /**
+     * Removes the fields with any of the given names, ignoring case, in one pass over the fields.
+     *
+     * @param names names of the fields; repeated names count once
+     */
+    public void removeFields(Collection<String> names) {
+        if (names.isEmpty())
+            return;
+        final var lowerCaseNames = names.stream().map(name -> name.toLowerCase(ROOT)).collect(toSet());
+        fields.removeIf(hf -> lowerCaseNames.contains(hf.getHeaderName().toString().toLowerCase(ROOT)));
     }
 
     /**
@@ -581,22 +650,19 @@ public class Header {
         setValue(WWW_AUTHENTICATE, "Basic realm=\""+realm +"\"");
     }
 
-    public String getProxyConnection() {
-        return getFirstValue(PROXY_CONNECTION);
-    }
-
+    /**
+     * Whether any <code>Proxy-Connection</code> field line lists the option <code>close</code>.
+     */
     public boolean isProxyConnectionClose() {
-        if (getProxyConnection() == null)
-            return false;
-
-        return CLOSE.equalsIgnoreCase(getProxyConnection());
+        return getSingleValues(PROXY_CONNECTION).anyMatch(CLOSE::equalsIgnoreCase);
     }
 
+    /**
+     * Whether any <code>Connection</code> field line lists the option <code>close</code>. The field value is a
+     * comma-separated list of options (RFC 9110, section 7.6.1), e.g. <code>close, X-Foo</code>.
+     */
     public boolean isConnectionClose() {
-        if (getConnection() == null)
-            return false;
-
-        return CLOSE.equalsIgnoreCase(getConnection());
+        return getSingleValues(CONNECTION).anyMatch(CLOSE::equalsIgnoreCase);
     }
 
     public boolean hasContentLength() {
@@ -711,6 +777,21 @@ public class Header {
         return 10 + fields.stream()
                 .map(f -> 4 + f.estimateHeapSize())
                 .reduce(0, Integer::sum);
+    }
+
+    /**
+     * Whether recipients may disagree on the Content-Type: there are several Content-Type lines
+     * (a sender must not generate them, RFC 9110, section 5.3), or the only line does not parse, so each
+     * recipient's parser decides what it means, e.g. <code>image/png,application/json</code>. Parameters
+     * that do not parse don't count unless the line declares a charset or a multipart type, see
+     * {@link MimeType#isParsable(String)}.
+     */
+    public boolean isContentTypeAmbiguous() {
+        return switch (getNumberOf(CONTENT_TYPE)) {
+            case 0 -> false;
+            case 1 -> !MimeType.isParsable(getContentType());
+            default -> true;
+        };
     }
 
     public int getNumberOf(String headerName) {
@@ -849,6 +930,53 @@ public class Header {
         if (getSingleValues(CONNECTION).noneMatch(v -> v.equalsIgnoreCase(UPGRADE)))
             return null;
         return getFirstValue(UPGRADE);
+    }
+
+    /**
+     * Removes the fields the <code>Connection</code> header names, as RFC 9110, section 7.6.1 asks of an
+     * intermediary: they apply to the connection the message arrived on. Call it when the message arrives, before
+     * Membrane adds fields of its own, so that a sender can only remove fields it sent itself.
+     * <p>
+     * <code>Connection</code> itself stays, as do the other fields Membrane reads itself and the forwarding fields
+     * (see {@link #KEPT_WHEN_NAMED_IN_CONNECTION}).
+     */
+    public void removeFieldsNamedInConnection() {
+        removeFields(getSingleValues(CONNECTION)
+                .filter(name -> !name.isEmpty() && !KEPT_WHEN_NAMED_IN_CONNECTION.contains(name.toLowerCase(ROOT)))
+                .toList());
+    }
+
+    /**
+     * Removes the fixed hop-by-hop fields (see {@link #HOP_BY_HOP_HEADERS}) except the given ones. Call it when a
+     * message arrives: the fields describe the connection it arrived on, while those a plugin sets later are meant
+     * for the next one. <code>Connection</code> is usually kept until the connection's fate is decided, and then
+     * replaced with {@link #replaceConnection(String...)}.
+     *
+     * @param kept names of fields to keep, ignoring case
+     */
+    public void removeHopByHopFieldsExcept(String... kept) {
+        HOP_BY_HOP_HEADERS.stream()
+                .filter(name -> stream(kept).noneMatch(name::equalsIgnoreCase))
+                .forEach(this::removeFields);
+    }
+
+    /**
+     * Replaces every <code>Connection</code> field with one that lists the given options, or removes them if there
+     * are none: an HTTP/1.1 connection without <code>Connection</code> is persistent.
+     */
+    public void replaceConnection(String... options) {
+        removeFields(CONNECTION);
+        if (options.length > 0)
+            add(CONNECTION, String.join(", ", options));
+    }
+
+    /**
+     * Lower-case names of the fixed hop-by-hop fields and of the fields the <code>Connection</code> header names.
+     */
+    public Set<String> getHopByHopHeaders() {
+        return Stream.concat(HOP_BY_HOP_HEADERS.stream(), getSingleValues(CONNECTION))
+                .map(name -> name.toLowerCase(ROOT))
+                .collect(toUnmodifiableSet());
     }
 
     public int size() {

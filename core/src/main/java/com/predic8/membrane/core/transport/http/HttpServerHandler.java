@@ -38,8 +38,7 @@ import java.net.SocketTimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
-import static com.predic8.membrane.core.http.Header.CONNECTION;
-import static com.predic8.membrane.core.http.Header.PROXY_CONNECTION;
+import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Response.notImplemented;
 import static com.predic8.membrane.core.transport.http.ByteStreamLogging.*;
 import static com.predic8.membrane.core.transport.http.HttpServerHandler.RequestProcessingResult.*;
@@ -51,6 +50,8 @@ import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCha
 import static com.predic8.membrane.core.util.text.StringUtil.truncateAfter;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.lang.Thread.currentThread;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 
 public class HttpServerHandler extends AbstractHttpHandler implements Runnable, TwoWayStreaming {
 
@@ -58,7 +59,17 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
 
     private static final int BUFFER_SIZE = 2048;
 
-    private static final long LINGER_MILLIS = 2000;
+    /**
+     * How long the server reads and discards input before it closes a connection, see
+     * {@link #halfCloseAndDrainInput()}. Kept short, because a server thread is held meanwhile.
+     */
+    static final int DRAIN_TIME_LIMIT_MILLIS = 2_000;
+
+    /**
+     * How many bytes of input the server reads and discards at most before it closes a connection, see
+     * {@link #halfCloseAndDrainInput()}.
+     */
+    static final int DRAIN_BYTE_LIMIT = 1024 * 1024;
 
     private static final AtomicInteger counter = new AtomicInteger();
 
@@ -79,6 +90,22 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * backend, but the client still ends the response after its header fields.
      */
     private boolean headRequest;
+
+    /**
+     * Whether the client's request allows the connection to stay open, read when it arrived: the request is sent on
+     * with Membrane's own options for the backend connection instead of the client's.
+     */
+    private boolean clientKeepAlive;
+
+    // The client may still be waiting even when Connection names Expect and removes it from the request.
+    private boolean clientAwaitingContinue;
+
+    /**
+     * Whether the client may still be sending the request when the connection is closed, because the response was
+     * sent before the request was read to its end. The input is then drained before the close, see
+     * {@link #halfCloseAndDrainInput()}.
+     */
+    private boolean drainInputBeforeClose;
 
     private boolean showSSLExceptions = false;
     private Http2ServerHandler http2ServerHandler;
@@ -198,11 +225,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             log.debug("Client connection terminated while reading header line: {}", getLineMaskedAndTruncated(e.getLineSoFar()));
         } catch (RequestLineTooLongException e) {
             // RFC 9112 §3
-            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            log.debug("Rejecting request with a too long request line: {}", getLineMaskedAndTruncated(e.getLine()));
             respondAndClose(414, "URI Too Long", "uri-too-long", lineTooLongDetail());
+        } catch (TooManyHeaderFieldsException e) {
+            // RFC 6585 §5, logged by Header
+            respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", e.getMessage());
         } catch (LineTooLongException e) {
             // RFC 6585 §5
-            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getMessage()));
+            log.debug("Rejecting request with a too long header line: {}", getLineMaskedAndTruncated(e.getLine()));
             respondAndClose(431, "Request Header Fields Too Large", "header-fields-too-large", lineTooLongDetail());
         } catch (UnsupportedTransferCodingException e) {
             // RFC 9112 §6.1: a transfer coding the server does not understand SHOULD be answered with 501.
@@ -212,6 +242,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             // RFC 9110 §15.6.6
             log.debug("Rejecting request with unsupported HTTP version.");
             respondAndClose(505, "HTTP Version Not Supported", "unsupported-http-version", e.getMessage());
+        } catch (InvalidHostException e) {
+            // RFC 9112 §3.2, logged by Request.rejectInvalidHost()
+            respondAndClose(400, "Bad Request", "invalid-host", e.getMessage());
         } catch (MalformedHeaderException e) {
             // Invalid message framing (e.g. conflicting Content-Length), RFC 9112 §6.3:
             // respond 400 and close the connection to avoid request smuggling.
@@ -224,8 +257,6 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         } catch (Exception e) {
             log.error("", e);
         } finally {
-            endpointListener.setOpenStatus(rawSourceSocket);
-
             if (boundConnection != null)
                 try {
                     boundConnection.close();
@@ -233,7 +264,12 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
                     log.debug("Closing bound connection.", e);
                 }
 
-            closeConnections();
+            try {
+                closeConnections();
+            } finally {
+                // after the close, so a connection that drains its input still counts toward the limit per client
+                endpointListener.setOpenStatus(rawSourceSocket);
+            }
 
             // the target connection is orphaned when an exception skipped determineConnectionContinuation()
             exchange.closeTargetConnection();
@@ -319,22 +355,39 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         // Write directly: the request was not routed yet, so no proxy/statistics are available.
         response.write(srcOut, false);
         srcOut.flush();
+        drainInputBeforeClose = true; // a body may follow
         return terminate();
     }
 
     private void readAndParseRequest() throws IOException, EndOfStreamException {
         srcReq.read(srcIn, true);
+        srcReq.rejectInvalidHost();
         clientBody = srcReq.getBody();
         headRequest = srcReq.isHEADRequest();
         exchange.received();
 
         log.debug("Requested URI: {}", srcReq.getUri());
 
-        if (srcReq.getHeader().getProxyConnection() != null) {
-            srcReq.getHeader().add(CONNECTION,
-                    srcReq.getHeader().getProxyConnection());
+        final var proxyConnection = srcReq.getHeader().getSingleValues(PROXY_CONNECTION).toList();
+        if (!proxyConnection.isEmpty()) {
+            srcReq.getHeader().add(CONNECTION, String.join(", ", proxyConnection));
             srcReq.getHeader().removeFields(PROXY_CONNECTION);
         }
+        clientAwaitingContinue = srcReq.getHeader().is100ContinueExpected();
+        srcReq.removeFieldsNamedInConnection();
+        clientKeepAlive = srcReq.isKeepAlive();
+        removeClientHopByHopFields(srcReq.getHeader());
+    }
+
+    /**
+     * The client's hop-by-hop fields describe its own connection. <code>Connection</code> stays until the request is
+     * sent on, see <code>Http1ProtocolHandler</code>, and so does <code>Upgrade</code> when the client asks for one.
+     */
+    private static void removeClientHopByHopFields(Header header) {
+        if (header.getUpgradeProtocol() != null)
+            header.removeHopByHopFieldsExcept(CONNECTION, UPGRADE);
+        else
+            header.removeHopByHopFieldsExcept(CONNECTION);
     }
 
     private @NotNull RequestProcessingResult determineConnectionContinuation() {
@@ -345,8 +398,10 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         }
         Connection con = exchange.getTargetConnection();
         exchange.setTargetConnection(null);
-        if (!canKeepConnectionAlive(exchange.getResponse()))
+        if (!canKeepConnectionAlive(exchange.getResponse())) {
+            drainInputBeforeClose = !isClientBodyConsumed();
             return terminateWithConnection(con);
+        }
         // Release the request before the connection waits for the next one, so an idle connection does not keep it.
         srcReq = null;
         clientBody = null;
@@ -359,7 +414,9 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     private void closeConnections() {
         try {
             if (!sourceSocket.isClosed()) {
-                if (!(sourceSocket instanceof SSLSocket) && !sourceSocket.isOutputShutdown())
+                if (drainInputBeforeClose)
+                    halfCloseAndDrainInput();
+                else if (!(sourceSocket instanceof SSLSocket) && !sourceSocket.isOutputShutdown())
                     sourceSocket.shutdownOutput();
                 sourceSocket.close();
             }
@@ -367,6 +424,52 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             if (e2.getMessage().contains("Socket closed"))
                 return;
             log.error("problems closing socket on remote port: {} on remote host: {}", sourceSocket.getPort(), sourceSocket.getInetAddress(), e2);
+        }
+    }
+
+    /**
+     * Reads and discards what the client still sends before the connection is closed (RFC 9112 9.6). Closing a
+     * socket with unread input makes the TCP stack reset the connection, and the reset can discard the response
+     * before the client has read it.
+     * <p>
+     * Shuts down the output first, which tells the client that the response is complete, so it can close its side.
+     * Over TLS, too, unlike a close without draining: the client sees the <code>close_notify</code> alert as the end
+     * of a response that has neither <code>Content-Length</code> nor chunked framing, instead of waiting for the
+     * drain to end.
+     * <p>
+     * Stops at the end of the input, after {@link #DRAIN_TIME_LIMIT_MILLIS} or after {@link #DRAIN_BYTE_LIMIT}
+     * bytes. Over TLS, a read returns only once a whole TLS record has arrived, so the time limit bounds each read
+     * from the socket, not the whole drain, as when the request is read. The connection counts as idle meanwhile, so
+     * a reload or shutdown closes it instead of waiting.
+     */
+    private void halfCloseAndDrainInput() {
+        try {
+            sourceSocket.shutdownOutput();
+            endpointListener.setIdleStatus(sourceSocket, true);
+            try {
+                readAndDiscardInput();
+            } finally {
+                endpointListener.setIdleStatus(sourceSocket, false);
+            }
+        } catch (IOException e) {
+            // e.g. the time limit, a reset by the client, or a reload or shutdown closing the connection
+            log.debug("Stopped draining the client connection: {}", e.getMessage());
+        }
+    }
+
+    private void readAndDiscardInput() throws IOException {
+        final var deadline = System.nanoTime() + MILLISECONDS.toNanos(DRAIN_TIME_LIMIT_MILLIS);
+        final var buffer = new byte[BUFFER_SIZE];
+        var drained = 0L;
+        while (drained < DRAIN_BYTE_LIMIT) {
+            final var remainingMillis = NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remainingMillis <= 0)
+                return;
+            sourceSocket.setSoTimeout((int) remainingMillis); // never 0, which would wait forever
+            final var read = srcIn.read(buffer);
+            if (read == -1)
+                return;
+            drained += read;
         }
     }
 
@@ -382,10 +485,8 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             exchange.setRequest(srcReq);
             exchange.setOriginalRequestUri(srcReq.getUri());
 
-            if (exchange.getRequest().getHeader().is100ContinueExpected()) {
-                final Request request = exchange.getRequest();
-                request.addObserver(new Expect100ContinueObserver(request));
-            }
+            if (clientAwaitingContinue)
+                srcReq.addObserver(new Expect100ContinueObserver(srcReq));
             invokeHandlers();
         } catch (AbortException e) {
             log.debug("Aborted");
@@ -418,15 +519,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     /**
      * Read the body from the client, if not already read.
      * <p>
-     * If the body has not already been read, the header includes
-     * "Expect: 100-continue" and the body has not already been sent by the
+     * If the client is still waiting for 100 Continue and the body has not already been sent by the
      * client, nothing will be done. The body stays unread, so the connection is
      * closed after the response, see {@link #isClientBodyConsumed()}.
      */
     private void removeBodyFromBuffer() throws ReadingBodyException {
         try {
 
-            if (!srcReq.getHeader().is100ContinueExpected() || srcIn.available() > 0) {
+            if (!clientAwaitingContinue || srcIn.available() > 0) {
                 srcReq.discardBody();
             }
         } catch (IOException e) {
@@ -465,35 +565,14 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
             else
                 response.write(srcOut, false);
             srcOut.flush();
-            discardRemainingInput();
+            drainInputBeforeClose = true;
         } catch (Exception e) {
             log.debug("Could not send {} response ({}).", status, subSee, e);
         }
     }
 
-    /**
-     * Reads and discards the client's input until it closes the connection, but at most for {@link #LINGER_MILLIS}.
-     * Closing with unread input resets the connection, so a client still sending its request would fail to send
-     * and might not read the response.
-     */
-    private void discardRemainingInput() {
-        try {
-            if (!(sourceSocket instanceof SSLSocket))
-                sourceSocket.shutdownOutput();
-            final var deadline = System.currentTimeMillis() + LINGER_MILLIS;
-            final var buffer = new byte[BUFFER_SIZE];
-            for (var remaining = LINGER_MILLIS; remaining > 0; remaining = deadline - System.currentTimeMillis()) {
-                sourceSocket.setSoTimeout((int) remaining);
-                if (srcIn.read(buffer) == -1)
-                    return;
-            }
-        } catch (IOException e) {
-            log.debug("Stopped discarding the input of a rejected request.", e);
-        }
-    }
-
     private static String lineTooLongDetail() {
-        return "A line is longer than %d characters.".formatted(MAX_LINE_LENGTH);
+        return "A line has %d characters or more.".formatted(MAX_LINE_LENGTH);
     }
 
     /**
@@ -501,7 +580,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
      * is written, to announce the close, and afterwards, to act on it.
      */
     private boolean canKeepConnectionAlive(Response res) {
-        return exchange.canKeepConnectionAlive() && isClientBodyConsumed() && !res.isRedirect();
+        return clientKeepAlive && exchange.canKeepConnectionAlive() && isClientBodyConsumed() && !res.isRedirect();
     }
 
     /**
@@ -516,7 +595,10 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     }
 
     protected void writeResponse(Response res) throws IOException {
-        if (!canKeepConnectionAlive(res))
+        final var keepAlive = canKeepConnectionAlive(res);
+        replaceConnectionOptions(res);
+        // An accepted upgrade must list it in Connection (RFC 9110 7.8); the connection is closed after the tunnel
+        if (!keepAlive && !isAcceptedUpgrade(res))
             res.getHeader().setConnection(Header.CLOSE);
         if (headRequest)
             res.writeWithoutBody(srcOut);
@@ -525,6 +607,22 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         srcOut.flush();
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
+    }
+
+    /**
+     * Sends the response with Membrane's own options for the client connection instead of the backend's (RFC 9110,
+     * section 7.6.1). A proxy in front of Membrane would otherwise remove the fields the backend named, among them
+     * fields the response flow added. An upgrade the backend accepted is sent on.
+     */
+    private static void replaceConnectionOptions(Response res) {
+        if (isAcceptedUpgrade(res))
+            res.getHeader().replaceConnection(UPGRADE);
+        else
+            res.getHeader().replaceConnection();
+    }
+
+    private static boolean isAcceptedUpgrade(Response res) {
+        return res.getStatusCode() == 101 && res.getHeader().getUpgradeProtocol() != null;
     }
 
     @Override
@@ -588,10 +686,11 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
         @Override
         public void bodyRequested(AbstractBody body) {
             try {
-                if (request.getHeader().is100ContinueExpected()) {
-                    log.warn("requesting body");
+                if (clientAwaitingContinue) {
+                    log.debug("Sending 100 Continue to client");
                     // request body from client so that interceptors can handle it
                     Response.continue100().build().write(srcOut, false);
+                    clientAwaitingContinue = false;
                     // remove "Expect: 100-continue" since we already sent "100 Continue"
                     request.getHeader().removeFields(Header.EXPECT);
                 }

@@ -37,6 +37,22 @@ public class URIUtil {
     private static final Pattern driveLetterPattern = Pattern.compile("^(\\w)[/:|].*");
     private static final Pattern URI_SCHEME_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");
     private static final Pattern MULTIPLE_SLASHES = Pattern.compile("/{2,}");
+
+    /**
+     * A URI scheme of at least two characters, so that a Windows drive letter does not count as one.
+     */
+    private static final Pattern URI_SCHEME_NOT_DRIVE_LETTER = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]+:");
+
+    /**
+     * One slash of a routing path as it may appear in a request target: further slashes and empty segments with
+     * path parameters may follow it, like in "/;x//".
+     * <p>
+     * The quantifiers are possessive, so the matcher does not recurse once per repetition and long runs within the
+     * request line limit can't overflow the stack. Giving back never helps a match: what follows is a segment, which
+     * starts with neither "/" nor ";", a query or the end of the regex.
+     */
+    private static final String ROUTING_PATH_SLASH = "/+(?:;[^/?]*+/+)*+";
+    private static final String OPTIONAL_PATH_PARAMETERS = "(?:;[^/?]*)?";
     private static final Pattern ENCODED_DELIMITER = Pattern.compile("%(3[bB]|2[fF]|5[cC])");
 
     /**
@@ -47,6 +63,14 @@ public class URIUtil {
      */
     public static java.net.URI convertPath2FileURI(String path) throws URISyntaxException {
         return new URI(addFilePrefix(encodePathCharactersForUri(path)));
+    }
+
+    /**
+     * Decodes the percent-encoded characters of a URI path. Unlike {@link java.net.URLDecoder}, which decodes
+     * form data, it keeps {@code +} as a plus.
+     */
+    public static String decodePath(String path) {
+        return decode(path.replace("+", "%2B"), UTF_8);
     }
 
     public static String encodePathCharactersForUri(String s) {
@@ -83,6 +107,23 @@ public class URIUtil {
      */
     public static String pathFromFileURI(String uri) {
         return decode(processDecodedPart(stripFilePrefix(uri)), UTF_8);
+    }
+
+    /**
+     * Whether the location starts with a URI scheme, like {@code http:}, {@code classpath:} or
+     * {@code catalog:animal}. A Windows drive letter like {@code C:} is not a scheme.
+     */
+    public static boolean startsWithUriScheme(String location) {
+        return URI_SCHEME_NOT_DRIVE_LETTER.matcher(location).find();
+    }
+
+    /**
+     * The path of a file URI with its escapes kept, except {@code %20}, which becomes a space. Readers like
+     * {@code FileSchemaResolver} decode a location with {@link #pathFromFileURI(String)} when they open it,
+     * so decoding here as well would decode it twice.
+     */
+    public static String escapedPathFromFileURI(URI uri) {
+        return processDecodedPart(uri.getRawPath()).replace("%20", " ");
     }
 
     private static String processDecodedPart(String path) {
@@ -192,6 +233,42 @@ public class URIUtil {
      */
     public static String toRoutingPath(String uri) {
         return mergeSlashes(removePathParameters(uri));
+    }
+
+    /**
+     * Returns a regular expression that matches the start of a request target whose routing path, see
+     * {@link #toRoutingPath(String)}, starts with the routing path of <code>path</code>. E.g. for "/eu//soap" it
+     * matches "/eu/soap", "//eu/soap" and "/eu;x=1/soap". So a rewrite of that prefix covers every request target
+     * that routing sends to an API with this path.
+     * Path parameters of the last segment are not part of the match, so they stay in a request target whose matched
+     * part is replaced: "/eu/soap;jsessionid=1" matches up to "soap".
+     * A query in <code>path</code> is matched literally, like routing compares it.
+     * For other forms than origin-form, <code>path</code> is matched literally.
+     */
+    public static String routingPathPrefixRegex(String path) {
+        final var routingPath = toRoutingPath(path);
+        if (!routingPath.startsWith("/"))
+            return "^" + Pattern.quote(routingPath);
+
+        // Routing leaves the query as it is, so only the path is split into segments
+        final var queryStart = routingPath.indexOf('?');
+        final var hasQuery = queryStart != -1;
+        final var routingPathWithoutQuery = hasQuery ? routingPath.substring(0, queryStart) : routingPath;
+
+        // A routing path has no empty segments, only the last one is empty if it ends with a slash
+        final var segments = routingPathWithoutQuery.substring(1).split("/", -1);
+        final var regex = new StringBuilder("^");
+        for (var i = 0; i < segments.length; i++) {
+            regex.append(ROUTING_PATH_SLASH);
+            if (!segments[i].isEmpty())
+                regex.append(Pattern.quote(segments[i]));
+            // Before a configured query, path parameters of the last segment are part of the match too
+            if (i < segments.length - 1 || hasQuery)
+                regex.append(OPTIONAL_PATH_PARAMETERS);
+        }
+        if (hasQuery)
+            regex.append(Pattern.quote(routingPath.substring(queryStart)));
+        return regex.toString();
     }
 
     /**

@@ -46,6 +46,9 @@ import static com.predic8.membrane.core.util.StompUtil.COMMAND_STOMP;
 import static com.predic8.membrane.core.util.StompUtil.STOMP_VERSION;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.URIValidationUtil.isDigit;
+import static com.predic8.membrane.core.util.URIValidationUtil.isValidHostFieldValue;
+import static com.predic8.membrane.core.util.text.StringUtil.truncateAfter;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class Request extends Message {
@@ -109,7 +112,7 @@ public class Request extends Message {
                 throw new NoMoreRequestsException(); // happens regularly at the end of a keep-alive connection
             throw new EOFWhileReadingFirstLineException(e.getLineSoFar());
         } catch (LineTooLongException e) {
-            throw new RequestLineTooLongException(e.getMessage());
+            throw new RequestLineTooLongException(e.getLine());
         }
     }
 
@@ -293,6 +296,33 @@ public class Request extends Message {
     }
 
     /**
+     * RFC 9112, section 3.2: a server answers 400 to an HTTP/1.1 (or later 1.x) request without <code>Host</code>, and to any request
+     * with more than one <code>Host</code> line or a value that is not <code>uri-host [ ":" port ]</code>. An empty
+     * value is valid. A STOMP frame is not an HTTP request and is not checked.
+     *
+     * @throws InvalidHostException if the request has to be rejected
+     */
+    public void rejectInvalidHost() throws InvalidHostException {
+        if (STOMP_VERSION.equals(version))
+            return;
+        final var count = header.getNumberOf(HOST);
+        // RFC 9110, section 6.2: a later 1.x minor version is handled like 1.1
+        if (count == 0 && !isHTTP10()) {
+            log.info("HTTP/{} request without Host header. Rejecting it.", version);
+            throw new InvalidHostException("HTTP/1.1 or later request without Host header.");
+        }
+        if (count > 1) {
+            log.info("Request with {} Host headers. Rejecting it.", count);
+            throw new InvalidHostException("Request with more than one Host header.");
+        }
+        if (count == 1 && !isValidHostFieldValue(header.getHost())) {
+            log.info("Host \"{}\" is not host[:port]. Rejecting the request.",
+                    escapeControlCharsForLog(truncateAfter(header.getHost(), 80)));
+            throw new InvalidHostException("Request with an invalid Host header.");
+        }
+    }
+
+    /**
      * The next hop finds the end of the body only through Content-Length or chunked Transfer-Encoding: without them,
      * an HTTP/1.1 request has no body (RFC 9112 6.3), and the body would be read as the next request. A request that
      * has a body but neither field, e.g. because a headerFilter removed them or an HTTP/2 request had no
@@ -379,7 +409,8 @@ public class Request extends Message {
         method = command;
         uri = "";
         version = STOMP_VERSION;
-        header = new Header(in);
+        // The header field limit is an HTTP/1 limit; a STOMP frame is already bounded by its WebSocket message.
+        header = new Header(in, false, 0);
     }
 
     public final void writeSTOMP(OutputStream out, boolean retainBody) throws IOException {

@@ -159,6 +159,18 @@ public class HttpUtilTest {
             assertThrows(LineTooLongException.class, () -> readLine(new ByteArrayInputStream(("a".repeat(8_192) + "\r\n").getBytes(ISO_8859_1))));
         }
 
+        /**
+         * The line can hold a secret, e.g. a cookie in a backend response. Callers log the message of an exception from
+         * an HTTP call, so the message leaves the line out.
+         */
+        @Test
+        void messageLeavesLineOut() {
+            final var line = "Set-Cookie: SESSION=secret" + "a".repeat(9_000);
+            final var e = assertThrows(LineTooLongException.class, () -> readLine(new ByteArrayInputStream((line + "\r\n").getBytes(ISO_8859_1))));
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+            assertEquals(line.substring(0, 8_192), e.getLine());
+        }
+
         @ParameterizedTest
         @ValueSource(ints = {-1, 0})
         void nonPositiveLimitMeansNoLimit(int maxLineLength) throws IOException {
@@ -182,7 +194,7 @@ public class HttpUtilTest {
             } catch (EOFWhileReadingLineException e) {
                 events.add("eof:" + e.getLineSoFar());
             } catch (LineTooLongException e) {
-                events.add("tooLong:" + e.getMessage());
+                events.add("tooLong:" + e.getLine());
             } catch (MalformedHeaderException e) {
                 events.add("bareCr");
             }

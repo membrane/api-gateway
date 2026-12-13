@@ -99,4 +99,19 @@ public @interface MCElement {
      *  </code></pre>
      */
     boolean collapsed() default false;
+
+    /**
+     * Keys that the element inherits from a superclass but does not accept, e.g. the port settings of an API that
+     * opens no port:
+     * <pre><code>
+     * &#64;MCElement(name = "internal", excludeInherited = {"port", "ip", "host", "path", "ssl"})
+     * </code></pre>
+     * A key is named as it appears in the configuration: the name of an attribute, the property name of a list
+     * child element, or the element name of a single child element (e.g. <code>ssl</code> for a setter that takes
+     * an <code>@MCElement(name = "ssl")</code>). The schemas, the reference documentation and the parsers leave the
+     * excluded keys out, so a configuration that sets one is rejected.
+     * <p>
+     * Naming a key that the element does not inherit, or that it declares itself, fails the build.
+     */
+    String[] excludeInherited() default {};
 }

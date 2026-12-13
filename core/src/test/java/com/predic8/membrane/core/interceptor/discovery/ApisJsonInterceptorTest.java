@@ -15,8 +15,11 @@ package com.predic8.membrane.core.interceptor.discovery;
 
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.nio.file.*;
 import java.util.*;
@@ -91,17 +94,139 @@ class ApisJsonInterceptorTest {
         assertNull(interceptor.getKind());
     }
 
-    /**
-     * APIs.json is a standard format, so it answers with its JSON even in a browser.
-     */
     @Test
-    void answersEveryClientWithTheSameJson() throws Exception {
-        final var exc = browserRequest();
-        exc.setProxy(shop());
+    void aClientWithoutAcceptGetsTheJson() throws Exception {
+        final var exc = request("GET");
         interceptor().handleRequest(exc);
 
         assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
-        assertNull(header(exc, VARY));
+        assertEquals(ACCEPT, header(exc, VARY));
+    }
+
+    @Test
+    void aBrowserGetsTheOverview() throws Exception {
+        final var exc = browserRequest();
+        interceptor().handleRequest(exc);
+
+        assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+        assertEquals(ACCEPT, header(exc, VARY));
+        assertEquals(ApisJsonHtmlRenderer.CONTENT_SECURITY_POLICY, header(exc, CONTENT_SECURITY_POLICY));
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("<h1>Gateway APIs</h1>"));
+    }
+
+    @Test
+    void everyOtherClientStillGetsTheJson() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "*/*");
+        interceptor().handleRequest(exc);
+
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+        assertEquals(ACCEPT, header(exc, VARY));
+        assertNull(header(exc, CONTENT_SECURITY_POLICY));
+    }
+
+    @Test
+    void aBrowserGetsTheJsonWhenItAsksForIt() throws Exception {
+        final var exc = browserRequest();
+        exc.getRequest().setUri("/apis.json?format=json");
+        interceptor().handleRequest(exc);
+
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+        assertEquals("Gateway APIs", body(exc).path("name").asText());
+    }
+
+    // Spring validates only a lowercase q while parsing, an uppercase Q fails later when it is read.
+    @Test
+    void aMalformedQualityValueGetsTheJson() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=bogus");
+
+        assertEquals(RETURN, interceptor().handleRequest(exc));
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+    }
+
+    @Test
+    void aQualityValueOutOfRangeGetsTheJson() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=1.5, application/json");
+        interceptor().handleRequest(exc);
+
+        assertEquals(APPLICATION_JSON, exc.getResponse().getHeader().getContentType());
+    }
+
+    @Test
+    void aValidUppercaseQualityValueStillCounts() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, "text/html;Q=0.9, application/json;q=0.5");
+        interceptor().handleRequest(exc);
+
+        assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "image/webp, text/html;q=0.9, application/json;q=0.5",
+            "text/*",
+            "*/*, application/json;q=0.1, text/html;q=0.5",
+    })
+    void theRepresentationWithTheHigherEffectiveQualityWins(String accept) throws Exception {
+        assertEquals(TEXT_HTML_UTF8, contentTypeFor(accept));
+    }
+
+    // On a tie JSON wins, as it is the canonical representation.
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "text/html, application/json",
+            "text/html;q=0.5, */*;q=0.5",
+            "text/html;q=0.5, application/*;q=0.9",
+    })
+    void jsonWinsWhenItIsAtLeastAsAcceptable(String accept) throws Exception {
+        assertEquals(APPLICATION_JSON, contentTypeFor(accept));
+    }
+
+    // The page is always UTF-8, so a range asking for another charset does not match it.
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "text/html;charset=iso-8859-1, application/json;q=0.5",
+            "text/html;level=1, application/json;q=0.5",
+            "text/html;charset=iso-8859-1, */*;q=0.5",
+    })
+    void aRangeWithParametersTheHtmlLacksDoesNotSelectIt(String accept) throws Exception {
+        assertEquals(APPLICATION_JSON, contentTypeFor(accept));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "text/html;charset=UTF-8, application/json;q=0.5",
+            "text/html;charset=\"utf-8\", application/json;q=0.5",
+            "text/html;q=0.9, application/json;charset=iso-8859-1",
+    })
+    void aRangeWithMatchingParametersStillCounts(String accept) throws Exception {
+        assertEquals(TEXT_HTML_UTF8, contentTypeFor(accept));
+    }
+
+    // RFC 9110 §5.3: several Accept field lines count as one, joined with commas.
+    @Test
+    void allAcceptFieldLinesCount() throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().add(ACCEPT, "application/json;q=0.1");
+        exc.getRequest().getHeader().add(ACCEPT, "text/html");
+        interceptor().handleRequest(exc);
+
+        assertEquals(TEXT_HTML_UTF8, exc.getResponse().getHeader().getContentType());
+    }
+
+    private String contentTypeFor(String accept) throws Exception {
+        final var exc = request("GET");
+        exc.getRequest().getHeader().setValue(ACCEPT, accept);
+        interceptor().handleRequest(exc);
+        return exc.getResponse().getHeader().getContentType();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"logo.svg", "/logo.svg", "ftp://example.com/logo.svg", "javascript:alert(1)", "https:///logo.svg"})
+    void theImageMustBeAnAbsoluteHttpUrl(String image) {
+        assertThrows(ConfigurationException.class, () -> new ApisJsonInterceptor().setImage(image));
     }
 
     @Test
@@ -124,6 +249,7 @@ class ApisJsonInterceptorTest {
                     - apisJson:
                         type: collection
                         kind: company
+                        image: https://example.com/logo.svg
                 """);
         final var yamlRouter = new DefaultRouter();
         try {
@@ -136,6 +262,7 @@ class ApisJsonInterceptorTest {
 
             assertEquals("Collection", document.path("type").asText());
             assertEquals("company", document.path("kind").asText());
+            assertEquals("https://example.com/logo.svg", document.path("image").asText());
             final var orders = document.path("apis").get(0);
             assertEquals("Orders", orders.path("name").asText());
             assertEquals("2025-03-01", orders.path("created").asText());

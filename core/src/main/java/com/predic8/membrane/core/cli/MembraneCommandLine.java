@@ -30,7 +30,8 @@ public class MembraneCommandLine {
 
     private static Options getRootOptions() {
         return new Options().addOption(builder("c").longOpt("config").argName("apis.yaml or proxies.xml").hasArg().desc("Location of the configuration file").build())
-                .addOption(builder("t").longOpt("test").argName("apis.yaml or proxies.xml").hasArg().desc("Verifies configuration file and terminates").build());
+                .addOption(builder("t").longOpt("test").argName("apis.yaml or proxies.xml").hasArg().desc("Verifies configuration file and terminates").build())
+                .addOption(builder().longOpt("properties").argName("file").hasArg().desc("Properties file whose entries the configuration can use as #{props.name}. Can be repeated; later files override earlier ones").build());
     }
 
     private static @NotNull CliCommand getRootNamespace(Options rootOptions) {
@@ -40,6 +41,8 @@ public class MembraneCommandLine {
 
             addExample("Start gateway with its default configuration file in conf/apis.yaml",
                 "membrane." + ext)
+                    .addExample("Start gateway with values from properties files, used as #{props.name} in the configuration",
+                            "membrane." + ext + " --properties conf/app.properties --properties conf/secrets.properties")
                     .addExample("Start gateway configured from OpenAPI",
                             "membrane." + ext + " oas -l conf/fruitshop-api.yml")
                     .addExample("Start with configuration from OpenAPI URL and validate requests",

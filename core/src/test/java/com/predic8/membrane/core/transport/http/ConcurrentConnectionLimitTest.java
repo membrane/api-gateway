@@ -18,12 +18,15 @@ import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import org.junit.jupiter.api.*;
 
+import java.io.*;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.*;
 
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
+import static java.lang.Thread.sleep;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class ConcurrentConnectionLimitTest {
@@ -125,5 +128,39 @@ public class ConcurrentConnectionLimitTest {
         // under genuine concurrent load, not just for sequential requests.
         assertEquals(concurrency - concurrentLimit, bad.size(), "Number of bad responses");
         assertEquals(concurrentLimit, good.size(), "Number of good responses");
+    }
+
+    /**
+     * A connection that reads and discards unread request input before it closes still holds a socket and a thread,
+     * so it counts toward the limit until it is closed.
+     */
+    @Test
+    void connectionCountsTowardLimitWhileInputIsDrained() throws Exception {
+        router.getTransport().setConcurrentConnectionLimitPerIp(1);
+        try (var rejected = new Socket("localhost", port)) {
+            rejected.setSoTimeout(5000);
+            final var out = rejected.getOutputStream();
+            out.write("POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: gzip, chunked\r\n\r\n".getBytes(ISO_8859_1));
+            out.flush();
+            final var rejectedStatus = readStatusLine(rejected);
+            assertTrue(rejectedStatus.startsWith("HTTP/1.1 501 "), rejectedStatus);
+            sleep(200); // the server is draining now, which takes up to 2 s as nothing more is sent
+
+            try (var next = new Socket("localhost", port)) {
+                // Sends nothing: the server answers 429 on accept, and a request that it does not read would make
+                // the close reset the connection.
+                next.setSoTimeout(1000);
+                final var nextStatus = readStatusLine(next);
+                assertTrue(nextStatus.startsWith("HTTP/1.1 429 "), nextStatus);
+            }
+        }
+    }
+
+    private static String readStatusLine(Socket socket) throws IOException {
+        try {
+            return new BufferedReader(new InputStreamReader(socket.getInputStream(), ISO_8859_1)).readLine();
+        } catch (SocketTimeoutException e) {
+            return "no response within %d ms".formatted(socket.getSoTimeout());
+        }
     }
 }

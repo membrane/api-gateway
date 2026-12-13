@@ -86,5 +86,103 @@ class HeaderParameterTest extends AbstractValidatorTest {
         assertEquals(400, ve.getContext().getStatusCode());
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "/header-arrays|X-Ids|1,2,3",
+            "/header-arrays|X-Ids|1, 2",
+            "/header-arrays|X-Names|123,abc",
+            "/header-objects|X-Color|R,100,G,200",
+            "/header-objects|X-Exploded-Color|R=100,G=200"
+    })
+    void structuredHeader(String path, String name, String value) throws Exception {
+        final var errors = validateHeader(path, name, value);
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
 
+    @Test
+    void repeatedHeaderFieldIsValidatedAsAWhole() throws Exception {
+        final var header = new Header();
+        header.add("X-Token", "foo"); // Should be Integer
+        header.add("X-Token", "1");
+        request.setHeader(header);
+        exc.setRequest(request);
+
+        final var errors = validator.validate(getOpenapiValidatorRequest(exc));
+
+        assertEquals(1, errors.size());
+        assertEquals("X-Token", errors.getFirst().getContext().getValidatedEntity());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Ids|1,a",
+            "X-Ids|1,2,3,4",
+            "X-Names|abcd"
+    })
+    void invalidArrayHeader(String name, String value) throws Exception {
+        final var errors = validateHeader("/header-arrays", name, value);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Color|R,red",
+            "X-Color|G,1",
+            "X-Color|R,1,G",
+            "X-Exploded-Color|R=1,B=2",
+            "X-Exploded-Color|R=1,G"
+    })
+    void invalidObjectHeader(String name, String value) throws Exception {
+        final var errors = validateHeader("/header-objects", name, value);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    @Test
+    void repeatedArrayHeaderFieldsAreOneList() throws Exception {
+        assertTrue(validateHeaderLines("/header-arrays", "X-Ids", "1", "2").isEmpty()); // minItems: 2
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "a|1",     // item type
+            "1,2|3,4"  // maxItems
+    })
+    void invalidRepeatedArrayHeaderFields(String first, String second) throws Exception {
+        final var errors = validateHeaderLines("/header-arrays", "X-Ids", first, second);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    /**
+     * A property in two field lines is rejected rather than validating only the value of the last line.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "X-Color|R,x|R,1",
+            "X-Exploded-Color|R=x|R=1"
+    })
+    void duplicatePropertyInRepeatedObjectHeaderFields(String name, String first, String second) throws Exception {
+        final var errors = validateHeaderLines("/header-objects", name, first, second);
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals(400, errors.getFirst().getContext().getStatusCode());
+    }
+
+    private ValidationErrors validateHeaderLines(String path, String name, String... values) throws Exception {
+        final var builder = Request.get(path);
+        for (final var value : values)
+            builder.header(name, value);
+        exc.setOriginalRequestUri(path);
+        exc.setRequest(builder.build());
+        return validator.validate(getOpenapiValidatorRequest(exc));
+    }
+
+    private ValidationErrors validateHeader(String path, String name, String value) throws Exception {
+        final var req = Request.get(path).header(name, value).build();
+        exc.setOriginalRequestUri(path);
+        exc.setRequest(req);
+        return validator.validate(getOpenapiValidatorRequest(exc));
+    }
 }
