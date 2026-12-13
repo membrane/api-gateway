@@ -358,6 +358,9 @@ $(function() {
 		return $.map(s.match(/.{1,80}/g), membrane.escapeHtml).join("<wbr/>");
 	}
 
+	// The one pending refresh of the Calls table. Every load clears it, so an old timer cannot replace a newer load.
+	var refreshTimer = null;
+
 	membrane.messageTable = $('#message-stat-table').dataTable({
 		  "aaSorting": [[0,'desc']],
 		  "bFilter": false,		  
@@ -410,7 +413,7 @@ $(function() {
 		                { "mDataProp": "respContentLength" },
 		                { "mDataProp": "duration" }
 		              ],
-          "fnServerData": function ( sSource, aoData, fnCallback ) {
+          "fnServerData": function ( sSource, aoData, fnCallback, oSettings ) {
         	  var queryData = [{name:'offset', value:getParam('iDisplayStart')}, 
                           {name:'max', value:getParam('iDisplayLength')},
                           {name:'sort', value:getParam('mDataProp_'+getParam('iSortCol_0'))},
@@ -436,15 +439,23 @@ $(function() {
         	  addFilterProps('server');
         	  addFilterProps('reqcontenttype');
         	  addFilterProps('respcontenttype');
-			  addFilterProps('search');
+			  if ($("#message-filter-search").val() !== '') {
+			      addFilterProps('search');
+			  }
 
         	  var queryKey = JSON.stringify(queryData)
         	  if (membrane.lastQuery && queryKey !== membrane.lastQuery) {
         	      membrane.lastMod = 0; // if the queryKey changed, we need to reload the page immediately
         	  }
         	  membrane.lastQuery = queryKey;
+        	  var waitsForModification = membrane.lastMod !== 0;
+        	  if (waitsForModification) {
+        	      // this request waits for the next change on the server; nothing is being loaded yet
+        	      this.oApi._fnProcessingDisplay(oSettings, false);
+        	  }
         	  queryData.push({name:'waitForModification', value:membrane.lastMod});
 
+        	  window.clearTimeout(refreshTimer);
         	  if (runningDataLoadCall != null) {
         	      runningDataLoadCall.abort();
         	  }
@@ -458,10 +469,24 @@ $(function() {
                 	data.iTotalRecords = data.total;
                 	data.iTotalDisplayRecords = data.total;
                 	membrane.lastMod = data.lastModified;
+                	addNewFilterOptions(data.exchanges);
                 	fnCallback(data);
-                	window.setTimeout(updateCallsTablePeriodically, 1000);
+                	if (getParam('iDisplayStart') > 0 && getParam('iDisplayStart') >= data.total) {
+                		// the calls of this page are gone, e.g. after a restart: load the last page that has calls,
+                		// whose request schedules the next update itself
+                		oSettings.oInstance.fnPageChange('last');
+                		return;
+                	}
+                	scheduleRefresh(1000);
+                },
+                "error": function(xhr, textStatus) {
+                	if (textStatus !== 'abort') { // a newer request replaced this one and schedules the next update itself
+                		oSettings.oInstance.oApi._fnProcessingDisplay(oSettings, false); // nothing is loading until the retry
+                		scheduleRefresh(5000);
+                	}
                 }
               } );
+			  runningDataLoadCall.waitsForModification = waitsForModification;
             }		              
 	});
 			
@@ -477,21 +502,66 @@ $(function() {
     $('.mb-button').button();
 
 	$('#reload-data-button').on('click', function() {
+		membrane.lastMod = 0; // load now instead of waiting for the next change
 		updateCallsTable();
 	});
 
 	$('#reload-data-checkbox').on('change', function() {
-		if ($('#reload-data-checkbox').attr('checked')) {
+		if ($('#reload-data-checkbox').prop('checked')) {
 			updateCallsTablePeriodically();
+		} else if (runningDataLoadCall != null && runningDataLoadCall.waitsForModification) {
+			// a request waiting for the next change would redraw the table; a load that is running finishes
+			runningDataLoadCall.abort();
 		}
 	});
+
+	// The options of the filter selects are rendered with the page. Add the values of the calls on the current page of
+	// results; calls hidden by the filters or on other pages are only picked up when the page is reloaded.
+	function addNewFilterOptions(exchanges) {
+		$.each(exchanges, function(i, exc) {
+			addFilterOption('method', exc.method);
+			addFilterOption('statuscode', exc.statusCode);
+			addFilterOption('proxy', exc.proxy);
+			addFilterOption('client', exc.client);
+			addFilterOption('server', exc.server === null ? '' : exc.server);
+			addFilterOption('reqcontenttype', exc.reqContentType === null ? '' : exc.reqContentType);
+			if (exc.statusCode !== null) { // no response yet while the call is in progress
+				addFilterOption('respcontenttype', exc.respContentType === null ? '' : exc.respContentType);
+			}
+		});
+	}
+
+	function addFilterOption(name, value) {
+		var select = document.getElementById('message-filter-' + name);
+		if (!select || value === null || value === undefined) {
+			return;
+		}
+		value = String(value);
+		var before = null;
+		for (var i = 1; i < select.options.length; i++) { // options[0] is '*'
+			var existing = select.options[i].value;
+			if (existing === value) {
+				return;
+			}
+			if (before === null && (name === 'statuscode' ? Number(existing) > Number(value) : existing > value)) {
+				before = select.options[i];
+			}
+		}
+		// new Option() sets the label as text: values come from the calls and must not be parsed as HTML
+		select.add(new Option(value === '' ? 'undefined' : value, value), before);
+	}
 
 	function updateCallsTable() {
 		$('#message-stat-table').dataTable()._fnAjaxUpdate();
 	}
 
+	function scheduleRefresh(delay) {
+		window.clearTimeout(refreshTimer);
+		refreshTimer = window.setTimeout(updateCallsTablePeriodically, delay);
+	}
+
 	function updateCallsTablePeriodically() {
-		if ($('#reload-data-checkbox').attr('checked')) {
+		if ($('#reload-data-checkbox').prop('checked')) {
 			updateCallsTable();
 		}
 	}
