@@ -46,6 +46,8 @@ api:
 # Troubleshooting:
 #   A property is null: keys are case-sensitive, and a key with dots needs brackets:
 #   #{props['backend.url']}, not #{props.backend.url}.
+#   A value is empty: quote every expression. Unquoted, YAML reads # after a space as the
+#   start of a comment, so url: #{props.url} is empty, url: "#{props.url}" is not.
 #
 # NOTE: Properties files are read as UTF-8 when Membrane starts. After changing one, restart Membrane.
 #       Relative paths are resolved against the directory Membrane is started from.
