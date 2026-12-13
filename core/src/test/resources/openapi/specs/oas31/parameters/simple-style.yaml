@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info:
+  title: Simple Style Parameters API
+  version: "1.0.0"
+
+paths:
+  /object-or-string/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ColorOrName"
+    get:
+      parameters:
+        - name: X-Color
+          in: header
+          explode: true
+          schema:
+            $ref: "#/components/schemas/ColorOrName"
+      responses:
+        "200":
+          description: OK
+  /array-or-string/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/IdsOrName"
+    get:
+      parameters:
+        - name: X-Ids
+          in: header
+          schema:
+            $ref: "#/components/schemas/IdsOrName"
+      responses:
+        "200":
+          description: OK
+  /object/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/Color"
+    get:
+      responses:
+        "200":
+          description: OK
+  /pattern-object/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/PatternColor"
+    get:
+      parameters:
+        - name: X-Color
+          in: header
+          explode: true
+          schema:
+            $ref: "#/components/schemas/PatternColor"
+      responses:
+        "200":
+          description: OK
+  /overlapping-pattern/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/OverlappingPattern"
+    get:
+      responses:
+        "200":
+          description: OK
+  /short-items/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ShortItems"
+    get:
+      responses:
+        "200":
+          description: OK
+  /short-values/{value}:
+    parameters:
+      - name: value
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ShortValues"
+    get:
+      parameters:
+        - name: X-Values
+          in: header
+          explode: true
+          schema:
+            $ref: "#/components/schemas/ShortValues"
+      responses:
+        "200":
+          description: OK
+
+components:
+  schemas:
+    Color:
+      type: object
+      properties:
+        R:
+          type: integer
+    ColorOrName:
+      type: [object, string]
+      maxLength: 5
+      properties:
+        R:
+          type: integer
+    IdsOrName:
+      type: [array, string]
+      maxLength: 5
+      items:
+        type: integer
+    PatternColor:
+      type: object
+      properties:
+        G:
+          type: [integer, string]
+      patternProperties:
+        "^[RG]$":
+          type: integer
+      additionalProperties:
+        type: string
+    OverlappingPattern:
+      type: object
+      patternProperties:
+        "^R":
+          type: [string, number]
+        "^R$":
+          type: integer
+        "^N":
+          type: [string, "null"]
+        "^N$":
+          type: [integer, "null"]
+    ShortItems:
+      type: array
+      items:
+        type: [string, integer]
+        maxLength: 1
+    ShortValues:
+      type: object
+      properties:
+        c:
+          type: [string, integer]
+          maxLength: 1
+      patternProperties:
+        "^c$":
+          type: [string, integer]
+          maxLength: 1
+      additionalProperties:
+        type: [string, integer]
+        maxLength: 1
