@@ -8,6 +8,8 @@
 #
 # Note: The environment variables are case-sensitive
 #
+# To read values from properties files instead, see 105-Property-Files.yaml
+#
 # 1) Set PORT
 #     Linux/Mac:
 #       export PORT=3000

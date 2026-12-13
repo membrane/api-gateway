@@ -28,7 +28,6 @@ import static com.predic8.membrane.annot.yaml.McYamlIntrospector.isNoEnvelope;
 import static com.predic8.membrane.annot.yaml.NodeValidationUtils.ensureArray;
 import static com.predic8.membrane.annot.yaml.NodeValidationUtils.ensureSingleKey;
 import static java.lang.reflect.Modifier.isAbstract;
-import static java.util.Locale.ROOT;
 
 public final class CollectionBinder {
 
@@ -122,21 +121,9 @@ public final class CollectionBinder {
                || type.isEnum();
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private static Object coerceScalarListItem(JsonNode node, Class<?> elemType) {
-        if (elemType.isEnum()) {
-            String raw = node.asText();
-            try {
-                return Enum.valueOf((Class<? extends Enum>) elemType, raw);
-            } catch (IllegalArgumentException ignored) {
-            }
-            try {
-                return Enum.valueOf((Class<? extends Enum>) elemType, raw.toUpperCase(ROOT));
-            } catch (IllegalArgumentException e) {
-                throw new ConfigurationParsingException(
-                        "Invalid value '%s' for enum type %s.".formatted(raw, elemType.getSimpleName()));
-            }
-        }
+        if (elemType.isEnum())
+            return ScalarValueConverter.convertEnumListItem(node, elemType);
         return ScalarValueConverter.convertScalarOrSpel(node, elemType);
     }
 }
