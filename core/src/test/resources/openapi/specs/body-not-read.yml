@@ -1,0 +1,20 @@
+openapi: 3.0.3
+info:
+  title: Body not read
+  version: '1'
+paths:
+  /events:
+    get:
+      responses:
+        '200':
+          description: Event stream
+          content:
+            text/event-stream: {}
+  /notes:
+    post:
+      requestBody:
+        content:
+          text/plain: {}
+      responses:
+        '204':
+          description: Stored

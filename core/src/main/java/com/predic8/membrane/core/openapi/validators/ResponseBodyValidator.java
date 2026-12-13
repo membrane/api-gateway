@@ -123,9 +123,6 @@ public class ResponseBodyValidator extends AbstractBodyValidator {
      * <a href="https://spec.openapis.org/oas/v3.2.0#response-object">OpenAPI 3.2.0, Response Object</a>
      */
     private ValidationErrors validateBody(ValidationContext ctx, ApiResponse responseSpec, Response<?> response) {
-        if (!response.hasBody())
-            return new ValidationErrors();
-
         if (responseSpec.getContent() != null) {
             return validateBodyInternal(ctx, response, responseSpec.getContent());
         }
@@ -135,6 +132,9 @@ public class ResponseBodyValidator extends AbstractBodyValidator {
             return validateBodyInternal(ctx, response, api.getComponents().getResponses().get(getComponentLocalNameFromRef(ref)).getContent());
         }
 
-        return ValidationErrors.error(ctx, "Response shouldn't have a body. There is no content described in the API specification.");
+        if (response.hasBody()) {
+            return ValidationErrors.error(ctx, "Response shouldn't have a body. There is no content described in the API specification.");
+        }
+        return new ValidationErrors();
     }
 }

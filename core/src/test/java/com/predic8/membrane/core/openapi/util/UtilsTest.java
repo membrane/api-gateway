@@ -335,7 +335,7 @@ class UtilsTest {
         exc.setResponse(responseWith(body));
         exc.getResponse().getHeader().add(CONTENT_ENCODING, "deflate");
 
-        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc));
+        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc).hasBody());
         assertTrue(body.closed);
     }
 
@@ -350,7 +350,7 @@ class UtilsTest {
         final var exc = new Exchange(null);
         exc.setResponse(responseWith(body));
 
-        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc));
+        assertThrows(ReadingBodyException.class, () -> Utils.getOpenapiValidatorResponse(exc).hasBody());
         assertTrue(body.closed);
     }
 

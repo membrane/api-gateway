@@ -29,6 +29,13 @@ public interface Body {
 
     String asString() throws IOException;
 
+    /**
+     * @return true if the body has no bytes
+     */
+    default boolean isEmpty() {
+        return false;
+    }
+
     JsonNode getJson() throws IOException;
 
     byte[] asBytes() throws IOException;

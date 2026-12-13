@@ -58,11 +58,9 @@ public class RequestBodyValidator extends AbstractBodyValidator {
         }
 
         final var requestBody = resolveRequestBody(operation.getRequestBody());
-        if (!request.hasBody()) {
-            if (Boolean.TRUE.equals(requestBody.getRequired()))
-                return errors.add(ctx.statusCode(400), "Request body is required.");
-            return errors;
-        }
+        // Checked first: whether the body is empty is only read where the result depends on it
+        if (Boolean.TRUE.equals(requestBody.getRequired()) && !request.hasBody())
+            return errors.add(ctx.statusCode(400), "Request body is required.");
 
         return errors.add(validateBodyInternal(ctx, request, requestBody.getContent()));
     }
