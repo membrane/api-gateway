@@ -1047,6 +1047,21 @@ public class RequestTest {
             assertEquals("hello", new String(in.readAllBytes(), UTF_8));
         }
 
+        /**
+         * The header field limit is an HTTP/1 limit, not a STOMP one.
+         */
+        @Test
+        void moreHeadersThanTheHttpFieldLimitAreRead() throws Exception {
+            final var fieldCount = Header.MAX_HEADER_FIELDS + 1;
+            final var frame = new StringBuilder("SEND\n");
+            for (var i = 0; i < fieldCount; i++)
+                frame.append("x-%d:%d\n".formatted(i, i));
+            frame.append('\n');
+            final var req = new Request();
+            req.readSTOMP(new ByteArrayInputStream(frame.toString().getBytes(UTF_8)));
+            assertEquals(fieldCount, req.getHeader().getAllHeaderFields().length);
+        }
+
         @Test
         void emptyCommandIsRejected() {
             assertThrows(IOException.class, () -> new Request().readSTOMP(new ByteArrayInputStream("\ndestination:/a\n\n".getBytes(UTF_8))));
@@ -1100,6 +1115,63 @@ public class RequestTest {
                 closeable.close();
             } catch (Exception ignore) {
             }
+        }
+    }
+
+    /**
+     * RFC 9112, section 3.2: a server answers 400 to an HTTP/1.1 request without Host, and to any request with more
+     * than one Host line or a Host that is not <code>uri-host [ ":" port ]</code>.
+     */
+    @Nested
+    class RejectInvalidHost {
+
+        @Test
+        void validHost() throws Exception {
+            assertDoesNotThrow(readRequest("GET / HTTP/1.1\nHost: localhost:2000\n\n")::rejectInvalidHost);
+        }
+
+        @Test
+        void invalidHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: user@example.com\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void malformedPercentEncoding() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: a%GG.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void severalHostLines() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nHost: a.example\nHost: b.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void severalHostLinesInHttp10() throws Exception {
+            final var request = readRequest("GET / HTTP/1.0\nHost: a.example\nHost: b.example\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void http11WithoutHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.1\nAccept: */*\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        /**
+         * RFC 9110, section 6.2: a later minor version is handled like the highest one Membrane implements, 1.1.
+         */
+        @Test
+        void laterHttp1MinorVersionWithoutHost() throws Exception {
+            final var request = readRequest("GET / HTTP/1.2\nAccept: */*\n\n");
+            assertThrowsExactly(InvalidHostException.class, request::rejectInvalidHost);
+        }
+
+        @Test
+        void http10WithoutHost() throws Exception {
+            assertDoesNotThrow(readRequest("GET / HTTP/1.0\nAccept: */*\n\n")::rejectInvalidHost);
         }
     }
 

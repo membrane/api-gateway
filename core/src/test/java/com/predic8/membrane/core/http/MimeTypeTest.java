@@ -130,4 +130,160 @@ public class MimeTypeTest {
     void noMediaRange(String mediaType) {
         assertFalse(isMediaRange(mediaType));
     }
+
+    /**
+     * Parameters that do not parse don't hide the type: the type and subtype before the first ';' decide.
+     */
+    @Test
+    void typeWithBrokenParametersIsRecognized() {
+        assertTrue(MimeType.isXML("application/soap+xml; action=http://x/y"));
+        assertTrue(MimeType.isJson("application/json;;foo=bar"));
+        assertTrue(MimeType.isXML("application/xml; utf-8"));
+        assertTrue(MimeType.isImage("image/png; x=a/b"));
+        assertTrue(MimeType.isParsable("application/soap+xml; action=http://x/y"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png,application/json", "json", "application/;charset=utf-8",
+            "image/png; charset=utf-8,application/json", "image/png;;a=b, application/json"})
+    void typeThatDoesNotParseIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isJson(mediaType));
+    }
+
+    /**
+     * A comma inside a quoted parameter value does not separate media types.
+     */
+    @Test
+    void commaInQuotedParameterIsParsable() {
+        assertTrue(MimeType.isParsable("application/soap+xml; action=\"urn:a,b\""));
+        assertTrue(MimeType.isParsable("application/soap+xml; x=a/b; action=\"urn:a,b\""));
+    }
+
+    /**
+     * Other parsers may skip the broken parameters and keep the charset, which the type and subtype alone
+     * do not carry, as Spring's does for <code>application/json;;charset=utf-8</code>.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y",
+            "application/xml; utf-8; CHARSET = ISO-8859-1"})
+    void charsetAmongBrokenParametersIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isXML(mediaType) || MimeType.isJson(mediaType));
+    }
+
+    /**
+     * Only a parameter named charset with a value counts: not one without '=', which those parsers ignore
+     * as well, one inside a quoted value, or one whose name merely starts with charset.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json; charset", "application/soap+xml; x=a/b; action=\"urn:a;charset=b\"",
+            "application/json;;charsets=a"})
+    void parameterThatIsNoCharsetDoesNotCount(String mediaType) {
+        assertTrue(MimeType.isParsable(mediaType));
+    }
+
+    /**
+     * Without its parameters a multipart body cannot be split, so the type alone does not count.
+     */
+    @Test
+    void multipartWithBrokenParametersIsNotParsable() {
+        assertFalse(MimeType.isParsable("multipart/form-data;;boundary=abc"));
+    }
+
+    /**
+     * Where a quoted string never closes, nobody can tell whether a later comma or charset belongs to it.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; a=\"x; charset=ISO-8859-1", "application/xml; a=\"x, application/json",
+            "image/png; a=\"x", "application/xml; a=\"x\\"})
+    void unterminatedQuoteIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isXML(mediaType) || MimeType.isImage(mediaType));
+    }
+
+    /**
+     * The parser keeps the last of repeated parameters; others keep the first and would decode or split
+     * the content differently.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; charset=utf-8; charset=iso-8859-1",
+            "application/json; CHARSET=utf-8; charset=\"utf-16\"",
+            "multipart/form-data; boundary=a; boundary=b",
+            "multipart/related; boundary=abc; type=\"application/xop+xml\"; boundary=ABC",
+            "application/soap+xml; action=\"urn:a\"; action=\"urn:b\"",
+            "application/soap+xml; action=\"urn:a\"; action=\"urn:b\"; x=a/b",
+            "application/soap+xml; action=\"urn:a\"; action=http://x/y",
+            "application/soap+xml; action=http://x/y; action=http://x/z"})
+    void conflictingParametersAreNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"image/png; version=1; version=2", "application/octet-stream; a=1; a=2",
+            "application/zip; charset=utf-8; charset=iso-8859-1"})
+    void conflictingParametersKeepBinary(String mediaType) {
+        assertTrue(isBinary(mediaType));
+    }
+
+    /**
+     * Jakarta Mail, which reads the boundary, the charset, and start and type of multipart/related,
+     * decodes the RFC 2231 forms of a parameter and prefers them; most other parsers read only the plain
+     * name. None of these values ever needs those forms.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/related; boundary=a; boundary*=''b",
+            "multipart/related; boundary*=''b; boundary=a",
+            "multipart/form-data; boundary=a; boundary*0=b; boundary*1=c",
+            "multipart/form-data; boundary*0=b; boundary*1=c",
+            "multipart/form-data; BOUNDARY*0*=''b",
+            "application/xml; charset=utf-8; charset*=utf-8''iso-8859-1",
+            "application/xml; charset=utf-8; charset*0=iso-8859; charset*1=-1",
+            "application/xml; Charset*=utf-8''iso-8859-1",
+            "application/soap+xml; action=http://x/y; charset*=utf-8''iso-8859-1",
+            "multipart/related; boundary=a; start=\"<root>\"; start*=''%3Cother%3E",
+            "multipart/related; boundary=a; start*0=\"<ro\"; start*1=\"ot>\"",
+            "multipart/related; boundary=a; type=\"application/xop+xml\"; type*=''text%2Fplain",
+            "multipart/related; boundary=a; TYPE*0=text; type*1=\"/xml\""})
+    void extendedFormOfParameterReadByJakartaMailIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+    }
+
+    /**
+     * Only boundary, charset, start and type count, and only their RFC 2231 forms.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; title*=utf-8''Gr%C3%BC%C3%9Fe",
+            "multipart/form-data; boundary=a; boundary2=b",
+            "application/xml; charsets*=x",
+            "multipart/related; boundary=a; start-info*=''x; types*=y",
+            "application/soap+xml; action=\"urn:a;charset*=b\""})
+    void otherExtendedParameterIsParsable(String mediaType) {
+        assertTrue(MimeType.isParsable(mediaType));
+    }
+
+    /**
+     * A repeated parameter with the same value means the same to every parser; charset names ignore case
+     * and quotes.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/xml; charset=utf-8; charset=\"UTF-8\"",
+            "multipart/form-data; boundary=abc; boundary=\"abc\"",
+            "application/soap+xml; action=\"urn:a;action=urn:b\"",
+            "application/soap+xml; action=http://x/y; action=http://x/y"})
+    void repeatedParameterWithSameValueIsParsable(String mediaType) {
+        assertTrue(MimeType.isParsable(mediaType));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json", "application/json; charset=utf-8", "application/problem+json", "application/vnd.api+json", "APPLICATION/MERGE-PATCH+JSON"})
+    void jsonDocument(String mediaType) {
+        assertTrue(MimeType.isJsonDocument(mediaType));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json-seq", "application/x-ndjson", "application/jsonl", "application/xml", "text/plain", "json"})
+    void notAJsonDocument(String mediaType) {
+        assertFalse(MimeType.isJsonDocument(mediaType));
+    }
 }

@@ -150,7 +150,7 @@ class HttpClientConfigurationTest {
     }
 
     private @NotNull Proxy getApi1() {
-        Proxy api1 = router.getRuleManager().getRuleByName("API1", Proxy.class);
+        Proxy api1 = router.getRuleManager().getRuleByIdOrName("API1", Proxy.class);
         assertNotNull(api1);
         return api1;
     }

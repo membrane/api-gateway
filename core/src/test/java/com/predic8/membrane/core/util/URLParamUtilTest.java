@@ -17,6 +17,8 @@ package com.predic8.membrane.core.util;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.*;
 import java.net.*;
@@ -91,6 +93,16 @@ public class URLParamUtilTest {
         var x = parseQueryString("");
         assertNotNull(x);
         assertEquals(0, x.size());
+    }
+
+    /**
+     * A form body may carry a raw CR or LF in a value. The WHATWG form parser keeps it, so the pair must not be lost.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"a\nb", "a\rb", "a\r\nb"})
+    void valueWithLineBreakIsKept(String value) {
+        assertEquals(List.of(value), parseQueryString("x=1&q=" + value).get("q"));
+        assertEquals(value, parseQueryString("x=1&q=" + value, ERROR).get("q"));
     }
 
     @Test

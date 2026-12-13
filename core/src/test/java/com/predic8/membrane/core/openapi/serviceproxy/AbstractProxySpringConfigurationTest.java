@@ -42,6 +42,6 @@ abstract class AbstractProxySpringConfigurationTest {
     }
 
     protected static APIProxy getApiProxy(DefaultRouter router) {
-        return router.getRuleManager().getRuleByName("bool-api",APIProxy.class);
+        return router.getRuleManager().getRuleByIdOrName("bool-api",APIProxy.class);
     }
 }

@@ -62,6 +62,17 @@ public class URIUtilTest {
     }
 
     @Test
+    void uriSchemeButNotDriveLetter() {
+        assertTrue(startsWithUriScheme("catalog:animal"));
+        assertTrue(startsWithUriScheme("classpath:/schemas/a.json"));
+        assertTrue(startsWithUriScheme("http://example.com/a.json"));
+        assertFalse(startsWithUriScheme("C:\\schemas\\a.json"));
+        assertFalse(startsWithUriScheme("C:/schemas/a.json"));
+        assertFalse(startsWithUriScheme("schemas/a.json"));
+        assertFalse(startsWithUriScheme("/schemas/a.json"));
+    }
+
+    @Test
     void plain() {
         assertEquals("foo", converter.apply("foo"));
     }
@@ -499,5 +510,11 @@ public class URIUtilTest {
         void keepsSchemeRelativeReference() {
             assertEquals("//example.com/schema.xsd?version=1", getNormalizedAbsolutePathOrUri("//example.com/schema.xsd?version=1"));
         }
+    }
+
+    @Test
+    void decodePathKeepsPlus() {
+        assertEquals("a+b c%41", decodePath("a+b%20c%2541"));
+        assertEquals("a+b", decodePath("a%2Bb"));
     }
 }

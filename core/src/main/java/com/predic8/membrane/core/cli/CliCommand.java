@@ -196,6 +196,15 @@ public class CliCommand {
     }
 
     /**
+     * Returns the values of all occurrences of a repeatable option, in command line order.
+     */
+    public List<String> getOptionValues(String opt) {
+        if (commandLine == null || !commandLine.hasOption(opt))
+            return List.of();
+        return List.of(commandLine.getOptionValues(opt));
+    }
+
+    /**
      * Returns the value of an option with surrounding whitespace removed. Only for file locations
      * and the like; values carrying a secret must be read with {@link #getOptionValue(String)},
      * byte-for-byte.

@@ -107,7 +107,7 @@ public class SchemaValidator implements JsonSchemaValidator {
             return errors.add(new ValidationError(ctx.entityType(BODY), e.getMessage()));
         } catch (SAXException | XmlParseException e) {
             log.info("Cannot parse XML body. " + e);
-            return errors.add(new ValidationError(ctx.entityType(BODY), "Request body cannot be parsed as XML"));
+            return errors.add(new ValidationError(ctx.entityType(BODY), "Body cannot be parsed as XML"));
         } catch (StreamConstraintsException e) {
             // The context already carries the status and entity of the message: 400 for a request, 500 for a response
             log.info("Body exceeds the JSON limits. {}", e.getOriginalMessage());

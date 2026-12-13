@@ -25,8 +25,8 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `ContentTypeDetector` | Effective content type of a `Message` |
 | `http/SSEParser` | Incremental Server-Sent Events parser (`SSEEvent` with `json()`) |
 | `URI`, `URIFactory` | Membrane's own URI type and its configurable factory (illegal characters, backslashes); use instead of `java.net.URI` where lenient parsing is needed |
-| `URIUtil` | File path ↔ file URI conversion, path-char encoding, normalization |
-| `URIValidationUtil` | RFC 3986 character classes and host/port validation |
+| `URIUtil` | File path ↔ file URI conversion, path-char encoding, path decoding that keeps `+` (`decodePath`), normalization, scheme check that ignores drive letters (`startsWithUriScheme`) |
+| `URIValidationUtil` | RFC 3986 character classes, percent-encoding check, host/port validation and `host[:port]` parsing |
 | `URLUtil` | Authority, path+query, name component, port of a URL; scheme and authority of a URL reference as a browser reads it (`getSchemeAndAuthority`, for open-redirect checks) |
 | `URLParamUtil` | Query/form parameters from an `Exchange`; build, parse and encode query strings; mask query values for logging |
 | `UrlNormalizer` | Normalize a base URL |
@@ -100,7 +100,7 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `UriUtil` | Trim/ensure slashes, strip query, rewrite URL parts (not the same as `util/URIUtil`) |
 | `Utils` | Format validators (UUID, e-mail, date, IP, ISO codes, ...), stream/string conversion, exact decimal conversion and divisibility, validator request/response builders |
 | `UriTemplateMatcher` | Match request paths against OpenAPI URI templates |
-| `UriTemplate` | Precompiled URI template (OpenAPI path templating, optionally regex literal parts); non-throwing match for hot paths (routing, validation) |
+| `UriTemplate` | Precompiled URI template (OpenAPI path templating, optionally regex literal parts); non-throwing match for hot paths (routing, validation), decoded or undecoded parameter values |
 | `OpenAPI32Parser` | OpenAPI 3.2 parsing shim |
 | `ObjectHolder` | Mutable holder for lambdas |
 
@@ -112,6 +112,7 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `util/StringTestUtil` | `InputStream` from string, CRLF normalization |
 | `util/ProblemDetailsTestUtil` | Parse a `Response` into `ProblemDetails` |
 | `util/RecordingServerTestUtil` | Throw-away server that records whether it was called |
+| `transport/http/RecordingBackend` | Raw backend that answers with a fixed response and records the connection each request arrived on, to test connection reuse |
 | `util/NetworkTestUtil` | `freePort()`: an OS-assigned free port for tests that cannot bind `new ServerSocket(0)` themselves |
 | `util/ThreadTestUtil` | `liveTimerThreads()`: the live `Timer-N` threads, for diffing before/after to detect leaked timers |
 | `openapi/util/JsonTestUtil` | Build `JsonNode`/bytes from maps in tests |
