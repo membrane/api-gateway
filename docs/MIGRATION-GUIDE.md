@@ -104,6 +104,10 @@ rateLimiter:
 
 Otherwise requests counted by client address are all counted by the address of that proxy.
 
+The list may contain IP addresses only. Before, a host name in the list could match an entry of
+`X-Forwarded-For`; now it never matches, and Membrane logs a warning at startup. Replace host names
+with the addresses of the proxies.
+
 ## `rateLimiter`: `trustedProxyCount` includes the connecting proxy
 
 `trustedProxyCount` counts every trusted proxy, including the one that connects to Membrane, so it

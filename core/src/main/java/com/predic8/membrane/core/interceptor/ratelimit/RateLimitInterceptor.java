@@ -390,7 +390,7 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
 
     /**
      * @description Comma separated list of the IP addresses of trusted proxy servers and load balancers, including the
-     * one that connects to Membrane. Used to evaluate the X-Forwarded-For header: starting with the address of the
+     * one that connects to Membrane. Host names are not resolved and never match. Used to evaluate the X-Forwarded-For header: starting with the address of the
      * connection, trusted addresses are skipped from the end of the header, and the first untrusted address is the
      * client. If the connection does not come from a trusted address, its address is used and the header is ignored.
      * Each trusted proxy must append the address it received the request from to X-Forwarded-For (or replace the
@@ -402,6 +402,16 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
     @MCAttribute
     public void setTrustedProxyList(String trustedProxyList) {
         this.trustedProxyList = Arrays.stream(trustedProxyList.split(",")).map(RateLimitInterceptor::normalizeAddress).toList();
+        final var notAddresses = entriesThatAreNoIpAddress(this.trustedProxyList);
+        if (!notAddresses.isEmpty())
+            log.warn("trustedProxyList contains entries that are not IP addresses: {}. They never match, as host names are not resolved.", notAddresses);
+    }
+
+    /**
+     * The peer address is always an IP literal, so an entry like a host name never matches it.
+     */
+    static List<String> entriesThatAreNoIpAddress(List<String> entries) {
+        return entries.stream().filter(entry -> !InetAddresses.isInetAddress(entry)).toList();
     }
 
     @SuppressWarnings("unused")

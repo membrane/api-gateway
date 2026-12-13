@@ -778,6 +778,23 @@ public class RateLimitInterceptorTest {
 	}
 
 	@Test
+	void entriesThatAreNoIpAddressAreReported() {
+		assertEquals(List.of("lb.internal", "198.51.100.7:4711"), RateLimitInterceptor.entriesThatAreNoIpAddress(List.of("10.0.0.2", "lb.internal", "::1", "198.51.100.7:4711")));
+	}
+
+	@Test
+	void hostNameInTrustedProxyListDoesNotMatchThePeer() {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustedProxyList("lb.internal");
+		interceptor.setTrustForwardedFor(true);
+
+		final var exc = new Request.Builder().header(X_FORWARDED_FOR, "198.51.100.7").buildExchange();
+		exc.setRemoteAddrIp("10.0.0.2");
+
+		assertEquals("10.0.0.2", interceptor.getClientIp(exc));
+	}
+
+	@Test
 	void getClientIpTrustedProxyListWithOnlyTrustedAddressesUsesThePeer() {
 		final var interceptor = new RateLimitInterceptor();
 		interceptor.setTrustedProxyList("10.0.0.1,10.0.0.2");
