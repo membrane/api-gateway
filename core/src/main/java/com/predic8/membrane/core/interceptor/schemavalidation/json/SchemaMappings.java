@@ -20,20 +20,12 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.annot.Required;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 @MCElement(name = "schemaMappings")
 public class SchemaMappings {
 
     private List<Schema> schemas = new ArrayList<>();
-
-    public Map<String, String> getSchemaMap() {
-        Map<String, String > referenceSchemas = new HashMap<>();
-        schemas.forEach(schema ->  referenceSchemas.put(schema.getId(), schema.getLocation()));
-        return referenceSchemas;
-    }
 
     @Required
     @MCChildElement
@@ -51,6 +43,11 @@ public class SchemaMappings {
 
         private String location;
 
+        /**
+         * @description The URI under which the main schema references this schema, e.g. in a <code>$ref</code>.
+         * The schema is then loaded from <code>location</code> instead.
+         * @example https://example.com/schemas/address.json
+         */
         @MCAttribute
         public void setId(String id) {
             this.id = id;

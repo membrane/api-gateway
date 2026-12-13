@@ -155,7 +155,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
     }
 
     private AbstractServiceProxy getRuleByDest(Exchange exchange) {
-        Proxy proxy = router.getRuleManager().getRuleByName(getAuthority(exchange.getDestinations().getFirst()), Proxy.class);
+        Proxy proxy = router.getRuleManager().getRuleByIdOrName(getAuthority(exchange.getDestinations().getFirst()), Proxy.class);
         if (proxy == null)
             throw new RuntimeException("No api found for destination " + exchange.getDestinations().getFirst());
         if (proxy instanceof AbstractServiceProxy sp)

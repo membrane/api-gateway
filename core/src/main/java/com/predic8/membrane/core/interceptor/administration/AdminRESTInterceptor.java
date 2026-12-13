@@ -123,6 +123,7 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 				gen.writeStartObject();
 				gen.writeNumberField("order", i += params.getString("order", "asc").equals("desc") ? -1 : 1);
 				gen.writeStringField("name", p.toString());
+				gen.writeStringField("identifier", RuleUtil.getRuleIdentifier(p));
 				gen.writeBooleanField("active", p.isActive());
 				if (!p.isActive())
 					gen.writeStringField("error", p.getErrorState());
@@ -289,9 +290,11 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 		gen.writeStringField("time", ExchangesUtil.getTime(exc));
 		if (exc.getProxy() != null) {
 			gen.writeStringField("proxy", exc.getProxy().toString());
+			gen.writeStringField("identifier", RuleUtil.getRuleIdentifier(exc.getProxy()));
 			gen.writeNumberField("listenPort", exc.getProxy().getKey().getPort());
 		} else {
 			gen.writeStringField("proxy", "UNKNOWN");
+			gen.writeNullField("identifier");
 			gen.writeNullField("listenPort");
 		}
 

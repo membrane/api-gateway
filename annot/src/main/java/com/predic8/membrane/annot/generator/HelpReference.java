@@ -70,6 +70,13 @@ public class HelpReference {
 
 	}
 
+	/**
+	 * @return The reference written by the last {@link #writeHelp(Model)}, for tests
+	 */
+	String getXml() {
+		return sw.toString();
+	}
+
 	private void writeFiles(Model m, String path) throws TransformerException, IOException {
 		// indent
 		TransformerFactory factory = TransformerFactory.newInstance();
@@ -140,7 +147,6 @@ public class HelpReference {
 		handleDoc(ei);
 
 		List<AttributeInfo> ais = ei.getAis().stream()
-				.filter(ai -> !ai.getXMLName().equals("id"))
 				.sorted(comparing(AttributeInfo::getXMLName))
 				.toList();
 		OtherAttributesInfo oai = ei.getOai();
@@ -230,9 +236,6 @@ public class HelpReference {
 	}
 
 	private void handle(AttributeInfo ai) throws XMLStreamException {
-		if (ai.getXMLName().equals("id"))
-			return;
-
 		xew.writeStartElement("attribute");
 		xew.writeAttribute("name", ai.getXMLName());
 		xew.writeAttribute("required", Boolean.toString(ai.isRequired()));

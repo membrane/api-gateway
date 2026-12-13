@@ -19,6 +19,7 @@ import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.administration.RuleUtil.Resolution.*;
 import com.predic8.membrane.core.interceptor.balancer.Balancer;
 import com.predic8.membrane.core.interceptor.balancer.BalancerUtil;
 import com.predic8.membrane.core.interceptor.balancer.Node;
@@ -43,6 +44,7 @@ import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.http.Header.ALLOW;
 import static com.predic8.membrane.core.http.MimeType.TEXT_HTML_UTF8;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
+import static com.predic8.membrane.core.http.Response.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.interceptor.administration.AdminPageBuilder.createHRef;
 import static com.predic8.membrane.core.interceptor.rest.RESTInterceptor.getRelativeRootPath;
@@ -104,7 +106,8 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	public Response handleServiceProxyShowRequest(final Map<String, String> params, final String relativeRootPath) {
 		final StringWriter writer = new StringWriter();
 
-		final AbstractServiceProxy rule = (AbstractServiceProxy) RuleUtil.findRuleByIdentifier(router,params.get("name"));
+		if (!(RuleUtil.findRuleByIdentifier(router, params.get("name")) instanceof AbstractServiceProxy rule))
+			return notFound().build();
 
 		return respond(new AdminPageBuilder(writer, router, relativeRootPath, params, readOnly) {
 			@Override
@@ -149,7 +152,8 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	public Response handlePruleShowRequest(final Map<String, String> params, String relativeRootPath) {
 		StringWriter writer = new StringWriter();
 
-		final ProxyRule rule = (ProxyRule) RuleUtil.findRuleByIdentifier(router,params.get("name"));
+		if (!(RuleUtil.findRuleByIdentifier(router, params.get("name")) instanceof ProxyRule rule))
+			return notFound().build();
 
 		return respond(new AdminPageBuilder(writer, router, relativeRootPath, params, readOnly) {
 			@Override
@@ -224,9 +228,14 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		Proxy proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		if (proxy != null)
-			router.getRuleManager().removeRule(proxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().removeRule(proxy);
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+			}
+		}
 		return respond(getServiceProxyPage(params, relativeRootPath));
 	}
 
@@ -237,9 +246,15 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		Proxy proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		Proxy newProxy = proxy.clone();
-		router.getRuleManager().replaceRule(proxy, newProxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().replaceRule(proxy, proxy.clone());
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+				return notFound().build();
+			}
+		}
 		return respond(getServiceProxyPage(params, relativeRootPath));
 	}
 
@@ -249,8 +264,15 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		router.getRuleManager().removeRule(
-				RuleUtil.findRuleByIdentifier(router, params.get("name")));
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().removeRule(proxy);
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+				return notFound().build();
+			}
+		}
 		return respond(getProxyPage(params, relativeRootPath));
 	}
 
@@ -900,7 +922,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 				}
 				if (a.modifiesState() && isCrossOrigin(exc)) {
 					log.info("Rejected cross-origin request to {}", pathQuery);
-					exc.setResponse(Response.forbidden("Cross-origin requests may not change the router's state.").build());
+					exc.setResponse(forbidden("Cross-origin requests may not change the router's state.").build());
 					return RETURN;
 				}
 				exc.setResponse((Response)m.invoke(this, new Object[] { getParams(exc), getRelativeRootPath(pathQuery) }));
@@ -971,10 +993,17 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	}
 
 	private Response createUnknownNodeResponse() {
-		return Response.notFound().body("Unknown node.").build();
+		return notFound().body("Unknown node.").build();
 	}
 
 	public Response createReadOnlyErrorResponse() {
-		return Response.forbidden("The admin console is configured to be readOnly.").build();
+		return forbidden("The admin console is configured to be readOnly.").build();
+	}
+
+	/**
+	 * Does not echo the identifier: {@link Response#fromStatusCode(int, String)} does not escape the message.
+	 */
+	private static Response createAmbiguousIdentifierResponse() {
+		return fromStatusCode(409, "Several proxies have this name and port. Give the proxies ids.").build();
 	}
 }
