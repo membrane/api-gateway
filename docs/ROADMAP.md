@@ -127,6 +127,17 @@
   - Story: nothing in Membrane calls it since #3353 removed the last caller, a test. All stores still implement it: `MemoryExchangeStore`, `LimitedMemoryExchangeStore`, `FileExchangeStore`, `MongoDBExchangeStore`, `ElasticSearchExchangeStore`, `LokiExchangeStore` and `ForgetfulExchangeStore`.
   - Remove it from the interface and from all stores. `removeAllExchanges(Proxy)` stays: `RuleManager.removeRule()` and `replaceRule()` use it.
   - **Breaking** for code outside Membrane that calls it, and for custom stores that implement it with `@Override`.
+- Remove `maxDays` from `fileExchangeStore`
+  - Story: `maxDays` is documented to delete exchange folders older than the given number of days, but it has never worked when set in a configuration:
+    - From 4.1.0, where it was added, nothing called `initializeTimer()`, the method that schedules the cleanup.
+    - Since 7.0.0 (#2068) the constructor calls it. The configuration sets `maxDays` only after the constructor has run, so `initializeTimer()` still sees the default `-1` and schedules nothing.
+
+    The exchange directory grows without limit, whatever `maxDays` says.
+  - Making it work, as PR #3867 does for #3826, takes lifecycle code in the gateway: a daily timer task, a worker thread so that deleting many files does not hold up the router's shared timer (health checks, idle connections, JWKS refreshes), and waiting for a running cleanup on stop and reload, so that a replaced store does not keep deleting with its old `maxDays`.
+  - Idea: remove the attribute and the cleanup instead. Deleting old files is the job of the operating system or the platform, not of the gateway: a cron job, e.g. `find logs -mindepth 3 -maxdepth 3 -type d -mtime +30 -exec rm -rf {} +` for the `<year>/<month>/<day>` folders, `logrotate`, a Kubernetes CronJob, or a volume with a retention policy. That keeps the gateway simple.
+  - Name the alternative in the `fileExchangeStore` reference docs and in the release notes.
+  - **Breaking**: configurations that set `maxDays` fail at startup. No behavior is lost, as the attribute never had an effect.
+  - Related: if this is decided, close #3826 and PR #3867.
 - Remove Interceptors:
   - StatisticsCSVInterceptor, StatisticsJDBCInterceptor: They are obsolete; use Prometheus metrics or the access log instead.
 - change all maven packages to membrane-api.io
