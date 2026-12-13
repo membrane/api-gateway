@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.interceptor.ratelimit;
 
+import com.google.common.net.InetAddresses;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
@@ -29,7 +30,6 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.http.Header.RETRY_AFTER;
@@ -269,34 +269,62 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
 
     private String getClientIPFromTrustedProxyCount(Exchange exc, List<String> xForwardedFor) {
         log.debug("Using trustedProxyCount of {}", trustedProxyCount);
-        if (xForwardedFor.size() <= trustedProxyCount) {
-            log.info("Forwarded-For entries {} do not match trusted proxy count {}", xForwardedFor, trustedProxyCount);
+        // The connecting proxy is one of the trusted proxies, but its address is not in the list.
+        final var entriesOfTrustedProxies = trustedProxyCount - 1;
+        if (entriesOfTrustedProxies < 0 || xForwardedFor.size() <= entriesOfTrustedProxies) {
+            log.debug("Forwarded-For entries {} do not match trusted proxy count {}", xForwardedFor, trustedProxyCount);
             return useRemoteIpAddress(exc);
         }
         // e.g.:
-        // 3 entries in X-Forwarded-For = a.b.c
-        // trustedProxyCount = 2
-        // 3 - 2 - 1 = 0 = First entry from the left
+        // X-Forwarded-For = a, b, c (the address of the connecting proxy is already removed)
+        // trustedProxyCount = 2: the connecting proxy and the one that added c
+        // 3 - 1 - 1 = 1 = b
         // See tests
-        return getOneBeforeTrustworthyProxy(xForwardedFor, trustedProxyCount);
+        return getOneBeforeTrustworthyProxy(xForwardedFor, entriesOfTrustedProxies);
     }
 
+    /**
+     * Walks from the connection peer towards the client: as long as the address is a trusted proxy, the X-Forwarded-For
+     * entry it added is followed. The first address that is not a trusted proxy is the client. Entries left of it were
+     * written by the client and are ignored.
+     */
     private String getClientIPfromTrustedProxyList(Exchange exc, List<String> xForwardedFor) {
-        log.debug("Checking list of trusted proxies");
-        if (xForwardedFor.size() <= trustedProxyList.size()) {
-            log.info("Forwarded-For entries {} leave no client entry before the trusted proxies {}", xForwardedFor, trustedProxyList);
-            return useRemoteIpAddress(exc);
+        final var peer = exc.getRemoteAddrIp();
+        if (peer == null || !isTrustedProxy(peer)) {
+            log.debug("Peer {} is not a trusted proxy, ignoring X-Forwarded-For.", peer);
+            return peer;
         }
-        for (int i = 1; i <= trustedProxyList.size(); i++) {
-            String trustedProxy = trustedProxyList.get(trustedProxyList.size() - i);
-            String forwardedFor = xForwardedFor.get(xForwardedFor.size() - i);
-            log.debug("Checking proxy {} against {}", trustedProxy, forwardedFor);
-            if (!Objects.equals(trustedProxy, forwardedFor)) {
-                log.info("Trusted proxy {} is not in X-Forwarded-For list {}, or not on the right position.", trustedProxy, xForwardedFor);
-                return useRemoteIpAddress(exc);
-            }
+        for (final var address : xForwardedFor.reversed()) {
+            if (!isTrustedProxy(address))
+                return address;
         }
-        return getOneBeforeTrustworthyProxy(xForwardedFor, trustedProxyList.size());
+        log.debug("All addresses in X-Forwarded-For {} are trusted proxies, using the peer address.", xForwardedFor);
+        return peer;
+    }
+
+    /**
+     * Compares IP addresses by value, so that e.g. <code>::1</code> in the list matches the peer address
+     * <code>0:0:0:0:0:0:0:1</code>. Only IP addresses are trusted: a host name never matches, also not in
+     * <code>X-Forwarded-For</code>.
+     */
+    private boolean isTrustedProxy(String address) {
+        final var trimmed = address.trim();
+        return InetAddresses.isInetAddress(trimmed) && trustedProxyList.contains(normalizeAddress(trimmed));
+    }
+
+    /**
+     * @return an IP address literal in its canonical form, anything else as it is, e.g. an IPv6 address with a scope
+     * that does not exist on this host. Never resolves a host name.
+     */
+    static String normalizeAddress(String address) {
+        final var trimmed = address.trim();
+        if (!InetAddresses.isInetAddress(trimmed))
+            return trimmed;
+        try {
+            return InetAddresses.toAddrString(InetAddresses.forString(trimmed));
+        } catch (IllegalArgumentException e) {
+            return trimmed;
+        }
     }
 
     private static String useRemoteIpAddress(Exchange exc) {
@@ -363,14 +391,29 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
     }
 
     /**
-     * @description Comma separated list of trusted proxy servers and load balancers. Used to evaluate the X-Forwarded-For header.
+     * @description Comma separated list of the IP addresses of trusted proxy servers and load balancers, including the
+     * one that connects to Membrane. Host names are not resolved and never match. Used to evaluate the X-Forwarded-For header: starting with the address of the
+     * connection, trusted addresses are skipped from the end of the header, and the first untrusted address is the
+     * client. If the connection does not come from a trusted address, its address is used and the header is ignored.
+     * Each trusted proxy must append the address it received the request from to X-Forwarded-For (or replace the
+     * header with it); a proxy that only passes on the client's header lets the client choose its address.
      * If both <b>trustedProxyList</b> and <b>trustedProxyCount</b> are specified, the trustedProxyList is used to
      * determine the client IP address. Applies only when <b>trustForwardedFor</b> is true.
      * @default not set
      */
     @MCAttribute
     public void setTrustedProxyList(String trustedProxyList) {
-        this.trustedProxyList = Arrays.stream(trustedProxyList.split(",")).map(String::trim).toList();
+        this.trustedProxyList = Arrays.stream(trustedProxyList.split(",")).map(RateLimitInterceptor::normalizeAddress).toList();
+        final var notAddresses = entriesThatAreNoIpAddress(this.trustedProxyList);
+        if (!notAddresses.isEmpty())
+            log.warn("trustedProxyList contains entries that are not IP addresses: {}. They never match, as host names are not resolved.", notAddresses);
+    }
+
+    /**
+     * The peer address is always an IP literal, so an entry like a host name never matches it.
+     */
+    static List<String> entriesThatAreNoIpAddress(List<String> entries) {
+        return entries.stream().filter(entry -> !InetAddresses.isInetAddress(entry)).toList();
     }
 
     @SuppressWarnings("unused")
@@ -379,12 +422,13 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
     }
 
     /**
-     * @description Number of entries at the end of <code>X-Forwarded-For</code> that were added by trusted proxies.
-     * The entry to the left of them is the client address. If there is none, the address of the connection is used.
-     * Behind a single load balancer that appends the client address, this is 0. Applies only when
-     * <code>trustForwardedFor</code> is true; <code>trustedProxyList</code> takes precedence.
+     * @description Number of trusted proxy servers and load balancers, including the one that connects to Membrane,
+     * e.g. 1 for a single load balancer. For a count of N greater than 0, the client address is the Nth entry from the
+     * right in the <code>X-Forwarded-For</code> header as received by Membrane. If the count is 0 or the header contains
+     * fewer than N entries, the address of the connection is used. Applies only when <code>trustForwardedFor</code> is
+     * true; <code>trustedProxyList</code> takes precedence.
      * @default not set
-     * @example 0
+     * @example 1
      */
     @MCAttribute
     public void setTrustedProxyCount(int trustedProxyCount) {

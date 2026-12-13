@@ -85,6 +85,41 @@ With `bodyExceedingMaxSizeStrategy: ERROR`, exchange stores apply `maxBodySize` 
 as well. An HTTP/2 message whose body exceeds the limit fails instead of passing through. Raise
 `maxBodySize` or use `TRUNCATE` if large HTTP/2 bodies are expected.
 
+## `rateLimiter`: `trustedProxyList` includes the connecting proxy
+
+`trustedProxyList` lists every trusted proxy, including the one that connects to Membrane. The
+`rateLimiter` uses `X-Forwarded-For` only for requests from an address in the list. The client
+address is then the first address that is not in the list, searched from the end of the header.
+Requests are counted by the client address unless a `keyExpression` yields a key. Each trusted proxy
+must append the address it received the request from to `X-Forwarded-For`.
+
+Before, the list had to match the end of `X-Forwarded-For` without the connecting proxy. If you
+configured it that way, add the address of the proxy in front of Membrane:
+
+```yaml
+rateLimiter:
+  trustForwardedFor: true
+  trustedProxyList: 10.0.0.1,10.0.0.2   # 10.0.0.2 connects to Membrane
+```
+
+Otherwise requests counted by client address are all counted by the address of that proxy.
+
+The list may contain IP addresses only. Before, a host name in the list could match an entry of
+`X-Forwarded-For`; now it never matches, and Membrane logs a warning at startup. Replace host names
+with the addresses of the proxies.
+
+## `rateLimiter`: `trustedProxyCount` includes the connecting proxy
+
+`trustedProxyCount` counts every trusted proxy, including the one that connects to Membrane, so it
+is 1 for a single load balancer. With 0, `X-Forwarded-For` is ignored and requests are counted by
+the address of the connection. Before, the count excluded the connecting proxy. If you configured it
+that way, add 1:
+
+```yaml
+rateLimiter:
+  trustForwardedFor: true
+  trustedProxyCount: 1   # a single load balancer, before: 0
+```
 
 # Migrate to Membrane 7.8.1
 

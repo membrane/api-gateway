@@ -36,8 +36,7 @@
 - Tutorial: Replace httpbin and catfact TB
 - Rate-limiting tutorial: rateLimiter behind a proxy or load balancer (X-Forwarded-For)
   - Next step in `distribution/tutorials/rate-limiting`, e.g. `50-Behind-a-Load-Balancer.yaml`: `trustForwardedFor` with `trustedProxyList` or `trustedProxyCount`, testable with `curl -H "X-Forwarded-For: ..."`
-  - Wait for #3744, which changes how `trustedProxyList` is evaluated
-  - Check `trustedProxyCount` first: it takes the entry N+1 from the right of `X-Forwarded-For`, so with one load balancer it has to be 0, not 1
+  - #3744 changed how `trustedProxyList` and `trustedProxyCount` are evaluated: both include the proxy that connects to Membrane, so the count is 1 for one load balancer
 - Replace the deprecated Jedis API
   - Story: since the upgrade to Jedis 8.0.2, `JedisPool` and `JedisSentinelPool` (`RedisConnector`) and `Jedis.setex` (`RedisSessionManager`, `RedisOriginalExchangeStore`) are deprecated. They still work, but may be removed in a later major version.
   - Move to the client API Jedis recommends now (`RedisClient`, and `RedisSentinelClient` for sentinels; `set` with `SetParams.ex` instead of `setex`).
