@@ -65,27 +65,36 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
     @Override
     public void handle(Exchange exchange, OutgoingConnectionType ct, HostColonPort target) throws Exception {
 
-        // 100 - Continue
-        if (answerConnectRequest(exchange, ct))
-            return;
+        try {
+            // 100 - Continue
+            if (answerConnectRequest(exchange, ct))
+                return;
 
-        // TODO only for HTTP1 ?
-        ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
+            // TODO only for HTTP1 ?
+            ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
 
-        trace(exchange.getRequest());
+            trace(exchange.getRequest());
 
-        exchange.getRequest().write(ct.con().out, retainBodyForRetry());
+            exchange.getRequest().write(ct.con().out, retainBodyForRetry());
 
-        // TODO only for HTTP1 ?
-        exchange.setTimeReqSent(currentTimeMillis());
+            // TODO only for HTTP1 ?
+            exchange.setTimeReqSent(currentTimeMillis());
 
-        http10ShutDown(exchange, ct.con());
+            http10ShutDown(exchange, ct.con());
 
-        exchange.setResponse(responseReader.read(exchange, ct));
+            exchange.setResponse(responseReader.read(exchange, ct));
 
-        trace(exchange.getResponse());
+            trace(exchange.getResponse());
 
-        readFinalResponse(exchange, ct.con());
+            readFinalResponse(exchange, ct.con());
+        } catch (Exception e) {
+            // The request or the response is cut off, e.g. a response rejected while its header fields are read or a
+            // read that timed out. What is left of it would be read as the response to the next request on the
+            // connection: by a retry, or by the next request of a client connection the target connection is bound to.
+            // A failed CONNECT through a proxy sets up no tunnel, so nothing else would close the connection.
+            detachAndClose(exchange, ct.con());
+            throw e;
+        }
         closeIfContentLeftUnread(exchange, ct.con());
 
         // Only HTTP 1?
@@ -171,18 +180,25 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
     /**
      * The response was read without the content its framing announced, see {@link Response#hasUnreadContent()},
-     * so the connection is out of sync. It is detached before closing, as {@link Connection#close()} already
-     * hands it back to the connection manager. The response is complete by then, so a failing close must not
-     * turn it into an error.
+     * so the connection is out of sync.
      */
     private static void closeIfContentLeftUnread(Exchange exchange, Connection c) {
         if (!exchange.getResponse().hasUnreadContent())
             return;
+        detachAndClose(exchange, c);
+    }
+
+    /**
+     * Closes a connection that is out of sync. It is detached before closing, as {@link Connection#close()} already
+     * hands it back to the connection manager. A failing close must not replace the outcome of the exchange: the
+     * complete response, or the exception that cut it off.
+     */
+    private static void detachAndClose(Exchange exchange, Connection c) {
         exchange.setTargetConnection(null);
         try {
             c.close();
         } catch (IOException e) {
-            log.debug("Could not close connection with unread content: {}", e.getMessage());
+            log.debug("Could not close connection that is out of sync: {}", e.getMessage());
         }
     }
 

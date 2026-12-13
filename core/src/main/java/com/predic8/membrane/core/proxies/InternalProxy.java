@@ -15,12 +15,11 @@ package com.predic8.membrane.core.proxies;
 
 import com.predic8.membrane.annot.*;
 import com.predic8.membrane.core.schedule.*;
-import com.predic8.membrane.core.util.*;
 import jakarta.annotation.*;
 
 /**
- * @description A named API that is not exposed on any port and can only be invoked by other APIs
- * within the gateway using the <code>internal://name</code> URL scheme.
+ * @description An API that is not exposed on any port and can only be invoked by other APIs
+ * within the gateway using the <code>internal://</code> URL scheme followed by its id or name.
  * Use it to factor out shared flow logic that multiple APIs call, or with a schedule to call it periodically.
  * @topic 1. Proxies and Flow
  * @yaml
@@ -47,7 +46,8 @@ import jakarta.annotation.*;
  *     url: internal://shared-auth
  * </code></pre>
  */
-@MCElement(name="internal", topLevel = true, component = false)
+@MCElement(name="internal", topLevel = true, component = false,
+        excludeInherited = {"port", "ip", "host", "path", "ssl"})
 public class InternalProxy extends AbstractServiceProxy implements NotPortOpeningProxy {
 
     private Schedule schedule;
@@ -59,13 +59,6 @@ public class InternalProxy extends AbstractServiceProxy implements NotPortOpenin
     @Override
     public void init() {
         ((InternalProxyKey)key).setServiceName(getName());
-
-        if(key.getPort() != 0) {
-            throw new ConfigurationException("""
-                    Internal proxy with name %s was configured to open port %s. A internal proxy is never exposed to the outside. Configuration
-                    of the port must be removed!
-                    """.formatted(name,key.getPort()));
-        }
 
         if (schedule != null)
             schedule.start(router, this);

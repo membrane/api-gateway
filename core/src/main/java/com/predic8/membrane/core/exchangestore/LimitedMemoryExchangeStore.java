@@ -71,8 +71,9 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	private void newSnap(AbstractExchange exc, Flow flow) {
 		try {
 			if (flow == REQUEST) {
-				AbstractExchange excCopy = snapInternal(exc, flow);
+				AbstractExchange excCopy = getOrCreateSnapshot(exc);
 
+				// Attach the request before the call is listed, so no reader sees it without one.
 				if (exc.getRequest() != null)
 					excCopy.setRequest(exc.getRequest().createSnapshot(() -> {
 						{
@@ -81,6 +82,7 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 							modify();
 						}
 					}, bodyExceedingMaxSizeStrategy, maxBodySize));
+				store(exc, excCopy, flow);
 
 				exc.addExchangeViewerListener(new AbstractExchangeViewerListener() {
 					@Override
@@ -93,7 +95,7 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 					}
 				});
 			} else {
-				AbstractExchange excCopy = snapInternal(exc, flow);
+				AbstractExchange excCopy = getOrCreateSnapshot(exc);
 
 				if (exc.getResponse() != null)
 					excCopy.setResponse(exc.getResponse().createSnapshot(() -> {
@@ -101,7 +103,7 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 						log.debug("newSnap currentSize: " + currentSize);
 						modify();
 					}, bodyExceedingMaxSizeStrategy, maxBodySize));
-				modify();
+				store(exc, excCopy, flow);
 			}
 		} catch (Exception e) {
 			log.warn("exception during snapshotting: ", e);
@@ -109,7 +111,11 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 		}
 	}
 
-	private  AbstractExchange snapInternal(AbstractExchange orig, Flow flow) {
+	private AbstractExchange snapInternal(AbstractExchange orig, Flow flow) {
+		return store(orig, getOrCreateSnapshot(orig), flow);
+	}
+
+	private AbstractExchange getOrCreateSnapshot(AbstractExchange orig) {
 		AbstractExchange exc = getExchangeById(orig.getId());
 
 		if (exc == null) {
@@ -129,7 +135,12 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 				}
 			});
 		}
-
+		return exc;
+	}
+	/**
+	 * Lists the snapshot as in flight or completed and signals the change to waiting readers.
+	 */
+	private AbstractExchange store(AbstractExchange orig, AbstractExchange exc, Flow flow) {
 		makeSpaceIfNeeded(exc);
 
 		if (flow == REQUEST) {
@@ -316,7 +327,8 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	}
 
 	private synchronized void modify() {
-		lastModification = System.currentTimeMillis();
+		// Strictly increasing: a reader that saw an earlier change in the same millisecond must not miss this one.
+		lastModification = Math.max(System.currentTimeMillis(), lastModification + 1);
 		notifyAll();
 	}
 
@@ -327,7 +339,10 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 
 	/**
 	 * Wait until the store is modified, for at most {@link #WAIT_FOR_MODIFICATION_MS} milliseconds.
-	 * @param lastKnownModification last observed {@code lastModification} timestamp
+	 * <p>
+	 * The value is an opaque token, not a time: it can run ahead of wall time, and after a restart the client
+	 * still holds a token of the old store. Any token other than the current one returns immediately.
+	 * @param lastKnownModification last observed {@code lastModification} token
 	 */
 	@Override
 	public void waitForModification(long lastKnownModification) throws InterruptedException {
@@ -338,13 +353,13 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	 * Wait until the store is modified or the time limit elapses. The limit lets a long poll end without a
 	 * modification, e.g. during a reload, when the ports are closed and no new exchange can arrive.
 	 * Handles spurious wakeups by re-checking {@code lastModification}.
-	 * @param lastKnownModification last observed {@code lastModification} timestamp
+	 * @param lastKnownModification last observed {@code lastModification} token
 	 * @param maxWaitMillis how long to wait at most
 	 */
 	void waitForModification(final long lastKnownModification, final long maxWaitMillis) throws InterruptedException {
 		final var deadline = System.nanoTime() + MILLISECONDS.toNanos(maxWaitMillis);
 		synchronized (this) {
-			while (lastKnownModification >= lastModification) {
+			while (lastKnownModification == lastModification) {
 				final var remaining = deadline - System.nanoTime();
 				if (remaining <= 0) {
 					log.debug("No modification within {} ms (lastKnown={}, lastModification={}).", maxWaitMillis, lastKnownModification, lastModification);

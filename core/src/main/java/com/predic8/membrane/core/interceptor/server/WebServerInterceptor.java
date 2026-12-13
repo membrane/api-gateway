@@ -41,13 +41,18 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
+import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.http.MimeType.TEXT_HTML;
 import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
 import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
+import static com.predic8.membrane.core.util.URIUtil.decodePath;
+import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
+import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static java.lang.System.currentTimeMillis;
 
@@ -76,6 +81,7 @@ public class WebServerInterceptor extends AbstractInterceptor {
 
     private String docBase = "docBase";
     private boolean docBaseIsNormalized = false;
+    private volatile @Nullable Root root;
     private String[] index = EMPTY;
     private boolean generateIndex;
 
@@ -174,9 +180,16 @@ public class WebServerInterceptor extends AbstractInterceptor {
         if (requestUri == null)
             return null;
 
-        String path = requestUri.getPath();
-        if (path == null) {
-            exc.setResponse(Response.badRequest().body("").build());
+        final var rawPath = requestUri.getRawPath();
+        if (rawPath == null) {
+            rejectPath(exc, exc.getDestinations().getFirst());
+            return null;
+        }
+        final String path;
+        try {
+            path = decodePath(rawPath);
+        } catch (IllegalArgumentException e) {
+            rejectPath(exc, rawPath);
             return null;
         }
         log.debug("request: {}", path);
@@ -184,16 +197,121 @@ public class WebServerInterceptor extends AbstractInterceptor {
         String encodedPath = path.replace(" ", "%20");
         try {
             if (escapesPath(encodedPath) || escapesPath(router.getConfiguration().getUriFactory().create(encodedPath).getPath())) {
-                exc.setResponse(Response.badRequest().body("").build());
+                rejectPath(exc, path);
                 return null;
             }
-        } catch (URISyntaxException e) {
-            exc.setResponse(Response.badRequest().body("").build());
+        } catch (URISyntaxException | IllegalArgumentException e) {
+            // IllegalArgumentException: the decoded path contains a malformed escape, like "%zz"
+            rejectPath(exc, path);
             return null;
         }
-        return encodedPath.startsWith("/") ? encodedPath.substring(1) : encodedPath;
+        final var uri = toLocation(path.startsWith("/") ? path.substring(1) : path);
+        if (resolveInDocBase(uri) == null) {
+            rejectPath(exc, path);
+            return null;
+        }
+        return uri;
     }
 
+    /**
+     * The decoded request path in the form the resolver of the document base expects. The file resolver decodes a
+     * location once more when it opens it, and decodes {@code +} as a space, so for a local document base
+     * {@code %} and {@code +} are escaped again. Other resolvers, like the classpath resolver, take the location
+     * as it is.
+     */
+    private String toLocation(String path) {
+        final var location = isLocalDocBase() ? path.replace("%", "%25").replace("+", "%2B") : path;
+        return location.replace(" ", "%20");
+    }
+
+    private boolean isLocalDocBase() {
+        try {
+            return root().localPath() != null;
+        } catch (RuntimeException e) {
+            log.debug("Cannot resolve docBase {}", docBase, e);
+            return false;
+        }
+    }
+
+    /**
+     * Answers with 400. The rejected path is not echoed, because it comes from the client.
+     */
+    private void rejectPath(Exchange exc, String path) {
+        log.info("Rejected invalid request path: {}", escapeControlCharsForLog(path));
+        user(router.getConfiguration().isProduction(), getDisplayName())
+                .title("Invalid path")
+                .addSubSee("invalid-path")
+                .detail("The request path does not point to a file inside the document base.")
+                .buildAndSetResponse(exc);
+    }
+
+    /**
+     * Resolves {@code uri} against {@link #docBase}, or returns {@code null} if the result lies outside it.
+     * A path whose first segment looks like a scheme is not resolved against the document base by
+     * {@link ResolverMap#combine}. The root is resolved through the same call as the path, so both come
+     * out in the same form.
+     */
+    private @Nullable String resolveInDocBase(String uri) {
+        try {
+            final var root = root();
+            final var location = combine(getBeanBaseLocation(), docBase, uri);
+            return isWithin(root.location(), root.localPath(), location) ? location : null;
+        } catch (RuntimeException e) {
+            log.debug("Cannot resolve {} against docBase {}", uri, docBase, e);
+            return null;
+        }
+    }
+
+    /**
+     * {@link ResolverMap#combine} returns a local file either as a {@code file:} URI or as a plain path, which
+     * uses backslashes on Windows. The file resolver decodes both before it opens the file, so a local document
+     * base is compared with the decoded, normalized path, and a location that is not local is outside of it.
+     * Other document bases are compared as strings.
+     */
+    static boolean isWithin(String root, String location) {
+        return isWithin(root, toAbsoluteLocalPath(root), location);
+    }
+
+    private static boolean isWithin(String root, @Nullable Path rootPath, String location) {
+        if (rootPath == null)
+            return location.equals(root) || location.startsWith(root.endsWith("/") ? root : root + "/");
+        final var locationPath = toAbsoluteLocalPath(location);
+        return locationPath != null && locationPath.startsWith(rootPath);
+    }
+
+    /**
+     * The document base as {@link ResolverMap#combine} resolves it, with its local path if it is a local
+     * directory. It depends only on the configuration, so it is computed once for each {@link #docBase}
+     * instead of on every request.
+     */
+    private Root root() {
+        final var current = root;
+        final var currentDocBase = docBase;
+        if (current != null && current.docBase().equals(currentDocBase))
+            return current;
+        final var location = combine(getBeanBaseLocation(), currentDocBase, "");
+        final var computed = new Root(currentDocBase, location, toAbsoluteLocalPath(location));
+        root = computed;
+        return computed;
+    }
+
+    private record Root(String docBase, String location, @Nullable Path localPath) {
+    }
+
+    /**
+     * The local file that the file resolver opens for the location, as a normalized absolute path, or
+     * {@code null} if the location is not a local file. A Windows drive letter is not a scheme.
+     */
+    private static @Nullable Path toAbsoluteLocalPath(String location) {
+        if (startsWithUriScheme(location) && !location.startsWith("file:"))
+            return null;
+        try {
+            final var path = Path.of(pathFromFileURI(location));
+            return path.isAbsolute() ? path.normalize() : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
 
     private @Nullable URI getRequestUri(Exchange exc) {
         try {
@@ -205,13 +323,24 @@ public class WebServerInterceptor extends AbstractInterceptor {
                     .exception(e)
                     .buildAndSetResponse(exc);
             return null;
+        } catch (IllegalArgumentException e) {
+            // A malformed escape, like "%zz", rejected by a strict URIFactory
+            rejectPath(exc, exc.getDestinations().getFirst());
+            return null;
         }
     }
 
     private boolean tryToReceiveResource(Exchange exc, String uri) {
         for (String i : index) {
+            // Appending the index can turn a path that is inside the document base into one that is not,
+            // e.g. "classpath:" + "/" + "index.html"
+            final var location = resolveInDocBase(uri + i);
+            if (location == null) {
+                log.debug("Index candidate {} is outside docBase {}", uri + i, docBase);
+                continue;
+            }
             try {
-                Response response = createResponseInternal(router.getResolverMap(), ResolverMap.combine(getBeanBaseLocation(), docBase, uri + i));
+                Response response = createResponseInternal(router.getResolverMap(), location);
                 if (!response.isOk())
                     continue;
                 exc.setResponse(response);
