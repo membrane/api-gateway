@@ -161,12 +161,18 @@ public class Header {
     );
 
     /**
-     * Lower-case names of the fields {@link #removeFieldsNamedInConnection()} keeps, because Membrane reads them
-     * itself: the fixed hop-by-hop fields describe its own connections, <code>Content-Length</code> and
-     * <code>Transfer-Encoding</code> frame the body that was already read, and <code>Host</code> routes the request.
+     * Lower-case names of the fields {@link #removeFieldsNamedInConnection()} keeps: the fixed hop-by-hop fields
+     * describe Membrane's own connections, <code>Content-Length</code> and <code>Transfer-Encoding</code> frame the
+     * body that was already read, and <code>Host</code> routes the request.
+     * <p>
+     * The forwarding fields are kept too, a deliberate deviation from RFC 9110, section 7.6.1: Membrane and the
+     * backend base trust decisions on them, and a front proxy that passes the client's <code>Connection</code> on
+     * unchanged would otherwise let the client remove the fields the proxy added.
      */
     private static final Set<String> KEPT_WHEN_NAMED_IN_CONNECTION = Stream.concat(
-                    HOP_BY_HOP_HEADERS.stream(), Stream.of(CONTENT_LENGTH, TRANSFER_ENCODING, HOST))
+                    HOP_BY_HOP_HEADERS.stream(),
+                    Stream.of(CONTENT_LENGTH, TRANSFER_ENCODING, HOST,
+                            X_FORWARDED_FOR, X_FORWARDED_HOST, X_FORWARDED_PROTO, "Forwarded"))
             .map(name -> name.toLowerCase(ROOT))
             .collect(toUnmodifiableSet());
 
@@ -885,8 +891,8 @@ public class Header {
      * intermediary: they apply to the connection the message arrived on. Call it when the message arrives, before
      * Membrane adds fields of its own, so that a sender can only remove fields it sent itself.
      * <p>
-     * <code>Connection</code> itself stays, as do the other fields Membrane reads itself (see
-     * {@link #KEPT_WHEN_NAMED_IN_CONNECTION}).
+     * <code>Connection</code> itself stays, as do the other fields Membrane reads itself and the forwarding fields
+     * (see {@link #KEPT_WHEN_NAMED_IN_CONNECTION}).
      */
     public void removeFieldsNamedInConnection() {
         removeFields(getSingleValues(CONNECTION)

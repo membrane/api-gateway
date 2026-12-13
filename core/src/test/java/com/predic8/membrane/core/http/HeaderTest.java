@@ -935,6 +935,22 @@ class HeaderTest {
             assertNotNull(h.getFirstValue(name));
         }
 
+        /**
+         * A front proxy that passes the client's <code>Connection</code> on unchanged must not lose the forwarding
+         * fields it added: Membrane and the backend base trust decisions on them.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {X_FORWARDED_FOR, X_FORWARDED_HOST, X_FORWARDED_PROTO, "Forwarded", "x-forwarded-for"})
+        void keepsForwardingFieldsOfAFrontProxy(String name) {
+            final var h = new Header();
+            h.add(CONNECTION, "keep-alive, " + name);
+            h.add(name, "value");
+
+            h.removeFieldsNamedInConnection();
+
+            assertEquals("value", h.getFirstValue(name));
+        }
+
         @Test
         void withoutConnectionNothingIsRemoved() {
             final var h = new Header();
