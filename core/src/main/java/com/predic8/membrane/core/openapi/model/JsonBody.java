@@ -16,6 +16,8 @@
 
 package com.predic8.membrane.core.openapi.model;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,7 +29,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class JsonBody implements Body {
 
-    private static final ObjectReader m = new ObjectMapper().reader();
+    private static final Limited<ObjectReader> m = limited(factory -> new ObjectMapper(factory).reader());
 
     private final JsonNode payload;
 
@@ -36,7 +38,7 @@ public class JsonBody implements Body {
     }
 
     public JsonBody(String s) throws JsonProcessingException {
-        payload = m.readTree(s);
+        payload = m.get().readTree(s);
     }
 
     public JsonNode getPayload() {

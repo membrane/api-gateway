@@ -16,6 +16,8 @@
 
 package com.predic8.membrane.core.lang;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.HeaderMap;
@@ -48,7 +50,7 @@ public class ScriptingUtils {
 
     private static final Logger log = LoggerFactory.getLogger(ScriptingUtils.class.getName());
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
     public static final String BINDING = "fn";
 
@@ -148,7 +150,7 @@ public class ScriptingUtils {
         try {
             log.debug("Parsing body as JSON for scripting plugins");
             try (final var body = msg.getBodyAsStreamDecoded()) {
-                params.put("json", om.readValue(readInputStream(body), Object.class));
+                params.put("json", om.get().readValue(readInputStream(body), Object.class));
             }
         } catch (Exception e) {
             log.info("Can't parse body as JSON: {}", e.getMessage());

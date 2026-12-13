@@ -17,12 +17,18 @@
 package com.predic8.membrane.core.openapi.model;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 
 import java.io.IOException;
 
+import static com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS;
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class StringBody implements Body {
+
+    private static final Limited<ObjectMapper> om = limited(factory -> new ObjectMapper(factory).enable(FAIL_ON_TRAILING_TOKENS));
 
     private final String payload;
 
@@ -41,7 +47,7 @@ public class StringBody implements Body {
 
     @Override
     public JsonNode getJson() throws IOException {
-        return om.readValue(payload, JsonNode.class);
+        return om.get().readValue(payload, JsonNode.class);
     }
 
     @Override

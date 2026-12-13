@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.interceptor.wsdl2openapi;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.predic8.membrane.core.interceptor.soap2json.Soap2JsonTransformer;
 import com.predic8.membrane.core.interceptor.soap2json.Json2SoapTransformer;
 import com.predic8.membrane.core.interceptor.soap2json.SoapFaultException;
@@ -118,7 +120,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(Wsdl2OpenapiInterceptor.class);
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Limited<ObjectMapper> MAPPER = limited(ObjectMapper::new);
 
     private String wsdl;
     private String description;
@@ -506,11 +508,11 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         }
         var merged = new LinkedHashMap<String, Object>();
         if (existingBody != null && !existingBody.isBlank()) {
-            merged.putAll(MAPPER.readValue(existingBody, new TypeReference<Map<String, Object>>() {}));
+            merged.putAll(MAPPER.get().readValue(existingBody, new TypeReference<Map<String, Object>>() {}));
         }
         merged.putAll(queryParams);
         merged.putAll(pathParams);
-        return MAPPER.writeValueAsString(merged);
+        return MAPPER.get().writeValueAsString(merged);
     }
 
     /**

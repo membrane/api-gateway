@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.interceptor.sqlinjection;
 
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.http.Message;
@@ -29,6 +31,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static com.predic8.membrane.core.http.MimeType.isWWWFormUrlEncoded;
 import static com.predic8.membrane.core.util.URLParamUtil.parseQueryString;
 
@@ -42,7 +45,7 @@ import static com.predic8.membrane.core.util.URLParamUtil.parseQueryString;
  */
 public class SqlInjectionProtection {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Limited<ObjectMapper> MAPPER = limited(ObjectMapper::new);
 
     private final SqlInjectionRuleSet ruleSet;
     private final boolean inspectHeaders;
@@ -112,10 +115,15 @@ public class SqlInjectionProtection {
      * Inspects a body whose Content-Type claims JSON. If the body does not actually parse as JSON
      * ({@link Message#isJSON()} only inspects the header), fall back to scanning it as raw text so a
      * malformed body never breaks inspection.
+     *
+     * @throws UninspectableBodyException if the body exceeds the JSON read limits. The raw text is no substitute
+     *                                    then: it still holds JSON escapes that the recipient decodes.
      */
-    private Optional<Detection> inspectJsonOrText(String body) {
+    private Optional<Detection> inspectJsonOrText(String body) throws UninspectableBodyException {
         try {
             return inspectJson(body);
+        } catch (StreamConstraintsException e) {
+            throw new UninspectableBodyException(e);
         } catch (IOException e) {
             return inspect("body", body);
         }
@@ -123,7 +131,7 @@ public class SqlInjectionProtection {
 
     private Optional<Detection> inspectJson(String body) throws IOException {
         List<Detection> result = new ArrayList<>(1);
-        walkJson(MAPPER.readTree(body), result::add);
+        walkJson(MAPPER.get().readTree(body), result::add);
         return result.stream().findFirst();
     }
 
@@ -148,4 +156,13 @@ public class SqlInjectionProtection {
      * Where in the message a rule matched (e.g. "query", "json value") and which rule it was.
      */
     public record Detection(String location, SqlInjectionRule rule) {}
+
+    /**
+     * The body is JSON, but exceeds the JSON read limits, so its decoded values cannot be inspected.
+     */
+    public static class UninspectableBodyException extends IOException {
+        public UninspectableBodyException(Throwable cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
 }

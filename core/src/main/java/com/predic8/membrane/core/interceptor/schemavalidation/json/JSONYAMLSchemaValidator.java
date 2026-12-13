@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.interceptor.schemavalidation.json;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.networknt.schema.*;
@@ -53,7 +55,7 @@ public class JSONYAMLSchemaValidator extends AbstractMessageValidator {
 
     private final YAMLFactory factory = YAMLFactory.builder().enable(STRICT_DUPLICATE_DETECTION).build();
     private final ObjectMapper yamlObjectMapper = new ObjectMapper(factory);
-    private final ObjectMapper jsonObjectMapper = new ObjectMapper().enable(FAIL_ON_TRAILING_TOKENS);
+    private final Limited<ObjectMapper> jsonObjectMapper = limited(factory -> new ObjectMapper(factory).enable(FAIL_ON_TRAILING_TOKENS));
 
     public static final String SCHEMA_VERSION_2020_12 = "2020-12";
 
@@ -145,7 +147,7 @@ public class JSONYAMLSchemaValidator extends AbstractMessageValidator {
         try {
             assertions = inputFormat == YAML ?
                     handleMultipleYAMLDocuments(exc, flow) :
-                    schema.validate(jsonObjectMapper.readTree(exc.getMessage(flow).getBodyAsStreamDecoded()));
+                    schema.validate(jsonObjectMapper.get().readTree(exc.getMessage(flow).getBodyAsStreamDecoded()));
         } catch (UncheckedIOException | IOException e) {
             String detail = e instanceof UncheckedIOException uioe && uioe.getCause() != null ?
                     uioe.getCause().getMessage() : e.getMessage();

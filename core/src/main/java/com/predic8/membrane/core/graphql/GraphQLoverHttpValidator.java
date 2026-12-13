@@ -13,6 +13,8 @@
    limitations under the License. */
 package com.predic8.membrane.core.graphql;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.*;
 import com.fasterxml.jackson.databind.*;
 import com.google.common.collect.*;
@@ -55,9 +57,9 @@ public class GraphQLoverHttpValidator {
     static final int MAX_VISITED_SELECTIONS = 10_000;
 
     private final GraphQLParser graphQLParser = new GraphQLParser();
-    private final ObjectMapper om = new ObjectMapper()
+    private final Limited<ObjectMapper> om = limited(factory -> new ObjectMapper(factory)
             .configure(FAIL_ON_READING_DUP_TREE_KEY, true)
-            .configure(STRICT_DUPLICATE_DETECTION, true);
+            .configure(STRICT_DUPLICATE_DETECTION, true));
 
     private final boolean allowExtensions;
     private final List<String> allowedMethods;
@@ -221,7 +223,7 @@ public class GraphQLoverHttpValidator {
             if (charset != null && !"utf-8".equalsIgnoreCase(charset))
                 throw new GraphQLOverHttpValidationException("Invalid charset in 'Content-Type': Expected 'utf-8'.");
             try {
-                return om.readValue(exc.getRequest().getBodyAsStreamDecoded(), Map.class);
+                return om.get().readValue(exc.getRequest().getBodyAsStreamDecoded(), Map.class);
             } catch (Exception e) {
                 throw new GraphQLOverHttpValidationException("Error decoding JSON object.");
             }
@@ -265,9 +267,9 @@ public class GraphQLoverHttpValidator {
         }
         try {
             if (data.containsKey(VARIABLES))
-                data.put(VARIABLES, om.readValue((String) data.get(VARIABLES), Map.class));
+                data.put(VARIABLES, om.get().readValue((String) data.get(VARIABLES), Map.class));
             if (data.containsKey(EXTENSIONS))
-                data.put(EXTENSIONS, om.readValue((String) data.get(EXTENSIONS), Map.class));
+                data.put(EXTENSIONS, om.get().readValue((String) data.get(EXTENSIONS), Map.class));
             return data;
         } catch (JsonProcessingException e) {
             throw new GraphQLOverHttpValidationException(422, "Error parsing variables or extensions from request JSON.");

@@ -17,6 +17,8 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.*;
+import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.json.*;
 import org.junit.jupiter.api.*;
 
 import java.io.*;
@@ -119,5 +121,23 @@ public class OpenAPIValidatorObjectTest extends AbstractValidatorTest {
         assertEquals(400, e.getContext().getStatusCode());
         assertEquals(BODY, e.getContext().getValidatedEntityType());
         assertEquals("REQUEST", e.getContext().getValidatedEntity());
+    }
+
+    @Test
+    void requestOverJsonLimitsIsClientError() {
+        final var limits = new JsonLimits();
+        limits.setMaxStringLength(5);
+        JsonReadLimits.apply(limits);
+        try {
+            final var errors = validator.validate(Request.post().path("/customers").json().body(getResourceAsStream("/openapi/messages/customer.json")));
+            assertEquals(1, errors.size());
+            final var e = errors.getFirst();
+            assertEquals(400, e.getContext().getStatusCode());
+            assertEquals(BODY, e.getContext().getValidatedEntityType());
+            assertEquals("REQUEST", e.getContext().getValidatedEntity());
+            assertTrue(e.getMessage().contains("exceeds the JSON limits"), e.getMessage());
+        } finally {
+            JsonReadLimits.reset();
+        }
     }
 }

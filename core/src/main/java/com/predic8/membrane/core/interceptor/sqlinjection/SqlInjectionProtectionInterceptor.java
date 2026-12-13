@@ -22,6 +22,7 @@ import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.sqlinjection.SqlInjectionProtection.Detection;
+import com.predic8.membrane.core.interceptor.sqlinjection.SqlInjectionProtection.UninspectableBodyException;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -138,16 +139,15 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
 
             log.info("Blocked SQL injection (rule {}) in {} {}: {}",
                     d.rule().id(), flow, d.location(), d.rule().message());
-            boolean request = flow == Flow.REQUEST;
-            security(router.getConfiguration().isProduction(), getDisplayName())
-                    .title((request ? "Request" : "Response") + " blocked by SQL injection protection")
-                    .status(request ? 400 : 502)
-                    .detail(request
-                            ? "Request was rejected because it appears to contain a SQL injection attempt."
-                            : "Upstream response was rejected because it appears to contain a SQL injection attempt.")
-                    .buildAndSetResponse(exc);
-            exc.getResponse().getHeader().add(X_PROTECTION, "Content violates SQL injection security policy");
-            return ABORT;
+            return block(exc, flow, "it appears to contain a SQL injection attempt");
+        } catch (UninspectableBodyException e) {
+            if (onDetect == OnDetect.WARN) {
+                log.info("{} JSON body exceeds the read limits and was not inspected, but onDetect=warn, passing through: {}",
+                        flow, e.getMessage());
+                return CONTINUE;
+            }
+            log.info("Blocked {} JSON body that exceeds the read limits: {}", flow, e.getMessage());
+            return block(exc, flow, "its JSON body exceeds the read limits");
         } catch (ReadingBodyException e) {
             // Not a scanner error, e.g. the client stopped sending the body: the flow controller describes
             // it, see BodyFailureProblems.bodyFailure()
@@ -161,6 +161,17 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         }
+    }
+
+    private Outcome block(Exchange exc, Flow flow, String reason) {
+        final var request = flow == Flow.REQUEST;
+        security(router.getConfiguration().isProduction(), getDisplayName())
+                .title((request ? "Request" : "Response") + " blocked by SQL injection protection")
+                .status(request ? 400 : 502)
+                .detail("%s was rejected because %s.".formatted(request ? "Request" : "Upstream response", reason))
+                .buildAndSetResponse(exc);
+        exc.getResponse().getHeader().add(X_PROTECTION, "Content violates SQL injection security policy");
+        return ABORT;
     }
 
     /**
@@ -225,7 +236,8 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
      * @description What to do on detection: <code>block</code> rejects a detected request with HTTP 400 and a
      * detected response with HTTP 502; <code>warn</code> only logs, allowing the message through (useful while tuning).
      * The same applies to a body with several Content-Type header fields, or with one whose type does not parse
-     * or that declares a charset among parameters that do not parse.
+     * or that declares a charset among parameters that do not parse, and to a JSON body that exceeds the JSON read
+     * limits (<code>configuration: jsonLimits</code>), which cannot be inspected.
      * @default block
      */
     @MCAttribute

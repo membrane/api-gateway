@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.lang.spel;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.*;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
@@ -38,7 +40,7 @@ public class SpELExchangeEvaluationContext extends StandardEvaluationContext {
 
     private static final Logger log = LoggerFactory.getLogger(SpELExchangeEvaluationContext.class);
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
     private final Exchange exchange;
     private final Message message;
@@ -229,6 +231,6 @@ public class SpELExchangeEvaluationContext extends StandardEvaluationContext {
     }
 
     public SpELMap<String, Object> getJson() throws IOException {
-        return new SpELMap<String, Object>(om.readValue(message.getBodyAsStreamDecoded(), Map.class));
+        return new SpELMap<String, Object>(om.get().readValue(message.getBodyAsStreamDecoded(), Map.class));
     }
 }

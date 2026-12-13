@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.util.json;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -41,7 +43,7 @@ public class JsonUtil {
     private static final Logger log = LoggerFactory.getLogger(JsonUtil.class);
 
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
     private static final JsonNodeFactory FACTORY = JsonNodeFactory.instance;
 
@@ -118,7 +120,7 @@ public class JsonUtil {
      * @throws InvalidJsonException if the text is not valid JSON or holds more than one value
      */
     public static JsonNode readSingleValue(String json) throws InvalidJsonException {
-        try (final var parser = om.createParser(json)) {
+        try (final var parser = om.get().createParser(json)) {
             final var node = readValue(parser);
             if (node == null)
                 return MissingNode.getInstance();
@@ -136,7 +138,7 @@ public class JsonUtil {
 
     private static JsonNode readValue(JsonParser parser) throws IOException {
         try {
-            return om.readTree(parser);
+            return om.get().readTree(parser);
         } catch (JsonProcessingException e) {
             // An end-of-input message embeds the start marker as "[Source: REDACTED (...); line: 1, column: 1]".
             final var problem = e.getOriginalMessage().replaceAll("\\[Source: .*?; line: ", "[line: ");
@@ -170,7 +172,7 @@ public class JsonUtil {
      */
     public static Optional<ObjectNode> getJsonObject(String jsonString) {
         try {
-            var node = om.readTree(jsonString);
+            var node = om.get().readTree(jsonString);
             if (node instanceof ObjectNode on) {
                 return Optional.of(on);
             }
@@ -194,7 +196,7 @@ public class JsonUtil {
 
     private static Optional<ObjectNode> getJsonObjectFromSteam(InputStream obj) {
         try {
-            var node = om.readTree(obj);
+            var node = om.get().readTree(obj);
             if (node instanceof ObjectNode on) {
                 return Optional.of(on);
             }
@@ -211,7 +213,7 @@ public class JsonUtil {
             if (!msg.isJSON()) {
                 msg.getHeader().setContentType(APPLICATION_JSON);
             }
-            msg.setBodyContent(om.writeValueAsBytes(json));
+            msg.setBodyContent(om.get().writeValueAsBytes(json));
         } catch (JsonProcessingException e) {
             throw new RuntimeException(e);
         }

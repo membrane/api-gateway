@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.lang;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.*;
 import com.jayway.jsonpath.*;
 import com.predic8.membrane.core.config.xml.*;
@@ -51,11 +53,11 @@ public class CommonBuiltInFunctions {
 
     private static final Logger log = LoggerFactory.getLogger(CommonBuiltInFunctions.class);
 
-    private static final ObjectMapper objectMapper = new ObjectMapper();
+    private static final Limited<ObjectMapper> objectMapper = limited(ObjectMapper::new);
 
     public static Object jsonPath(String jsonPath, Message msg) {
         try {
-            return JsonPath.read(objectMapper.readValue(msg.getBodyAsStringDecoded(), Map.class), jsonPath);
+            return JsonPath.read(objectMapper.get().readValue(msg.getBodyAsStringDecoded(), Map.class), jsonPath);
         } catch (Exception ignored) {
             return null;
         }
