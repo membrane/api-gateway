@@ -208,6 +208,32 @@ public class GenericYamlParserTest {
         assertTrue(e.getMessage().startsWith("Invalid YAML in %s at line 3, column 1: ".formatted(file.toAbsolutePath().normalize())), e.getMessage());
     }
 
+    @Test
+    void idIsParsedOnServiceProxy() {
+        final var proxy = GenericYamlParser.createAndPopulateNode(
+                new ParsingContext<>("serviceProxy", new TestBeanRegistry(), K8S_HELPER, null, null, null),
+                ServiceProxy.class,
+                parse("""
+                        id: order-proxy
+                        port: 2000
+                        """));
+        assertEquals("order-proxy", proxy.getId());
+    }
+
+    @Test
+    void idIsParsedOnSSLProxy() {
+        final var proxy = GenericYamlParser.createAndPopulateNode(
+                new ParsingContext<>("sslProxy", new TestBeanRegistry(), K8S_HELPER, null, null, null),
+                SSLProxy.class,
+                parse("""
+                        id: tls-edge
+                        host: api.example.com
+                        target:
+                          host: localhost
+                        """));
+        assertEquals("tls-edge", proxy.getId());
+    }
+
     private static List<BeanDefinition> parseMembraneResources(String yaml) throws IOException {
         return GenericYamlParser.parseMembraneResources(new ByteArrayInputStream(yaml.getBytes(UTF_8)), K8S_HELPER, null);
     }

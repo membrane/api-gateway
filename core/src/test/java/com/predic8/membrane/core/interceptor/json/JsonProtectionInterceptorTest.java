@@ -287,6 +287,22 @@ public class JsonProtectionInterceptorTest {
         assertFalse(pd.getInternal().containsKey(SEE));
     }
 
+    /**
+     * A limit only Jackson enforces (here: number length, 1000 digits) is reported with its location
+     * like any other violation.
+     */
+    @Test
+    void jacksonConstraintViolationReportsLocation() throws Exception {
+        final var exc = Request.post("/").contentType(APPLICATION_JSON).body("[" + repeat("1", 1001) + "]").buildExchange();
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+
+        final var pd = parse(exc.getResponse());
+        assertTrue(pd.getDetail().contains("Number value length"), pd.getDetail());
+        assertEquals(1, pd.getInternal().get("line"));
+        assertNotNull(pd.getInternal().get("column"));
+    }
+
     // --- Multipart / attachments -------------------------------------------------------------
 
     @Test

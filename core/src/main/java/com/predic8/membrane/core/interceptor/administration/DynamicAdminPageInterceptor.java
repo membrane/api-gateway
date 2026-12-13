@@ -19,6 +19,7 @@ import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.administration.RuleUtil.Resolution.*;
 import com.predic8.membrane.core.interceptor.balancer.Balancer;
 import com.predic8.membrane.core.interceptor.balancer.BalancerUtil;
 import com.predic8.membrane.core.interceptor.balancer.Node;
@@ -43,6 +44,7 @@ import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.http.Header.ALLOW;
 import static com.predic8.membrane.core.http.MimeType.TEXT_HTML_UTF8;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
+import static com.predic8.membrane.core.http.Response.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.interceptor.administration.AdminPageBuilder.createHRef;
 import static com.predic8.membrane.core.interceptor.rest.RESTInterceptor.getRelativeRootPath;
@@ -104,7 +106,8 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	public Response handleServiceProxyShowRequest(final Map<String, String> params, final String relativeRootPath) {
 		final StringWriter writer = new StringWriter();
 
-		final AbstractServiceProxy rule = (AbstractServiceProxy) RuleUtil.findRuleByIdentifier(router,params.get("name"));
+		if (!(RuleUtil.findRuleByIdentifier(router, params.get("name")) instanceof AbstractServiceProxy rule))
+			return notFound().build();
 
 		return respond(new AdminPageBuilder(writer, router, relativeRootPath, params, readOnly) {
 			@Override
@@ -149,7 +152,8 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	public Response handlePruleShowRequest(final Map<String, String> params, String relativeRootPath) {
 		StringWriter writer = new StringWriter();
 
-		final ProxyRule rule = (ProxyRule) RuleUtil.findRuleByIdentifier(router,params.get("name"));
+		if (!(RuleUtil.findRuleByIdentifier(router, params.get("name")) instanceof ProxyRule rule))
+			return notFound().build();
 
 		return respond(new AdminPageBuilder(writer, router, relativeRootPath, params, readOnly) {
 			@Override
@@ -224,9 +228,14 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		Proxy proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		if (proxy != null)
-			router.getRuleManager().removeRule(proxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().removeRule(proxy);
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+			}
+		}
 		return respond(getServiceProxyPage(params, relativeRootPath));
 	}
 
@@ -237,9 +246,15 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		Proxy proxy = RuleUtil.findRuleByIdentifier(router, params.get("name"));
-		Proxy newProxy = proxy.clone();
-		router.getRuleManager().replaceRule(proxy, newProxy);
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().replaceRule(proxy, proxy.clone());
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+				return notFound().build();
+			}
+		}
 		return respond(getServiceProxyPage(params, relativeRootPath));
 	}
 
@@ -249,8 +264,15 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 		if (readOnly)
 			return createReadOnlyErrorResponse();
 
-		router.getRuleManager().removeRule(
-				RuleUtil.findRuleByIdentifier(router, params.get("name")));
+		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
+			case Found(var proxy) -> router.getRuleManager().removeRule(proxy);
+			case Ambiguous ambiguous -> {
+				return createAmbiguousIdentifierResponse();
+			}
+			case NotFound notFound -> {
+				return notFound().build();
+			}
+		}
 		return respond(getProxyPage(params, relativeRootPath));
 	}
 
@@ -670,75 +692,79 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 
 				router.getExchangeStore().collect(propertyValues);
 				h3().text("Filter").end();
-				form();
-				div();
-				span().text("Method").end()
-				.select().id("message-filter-method")
-				.onchange("membrane.onFilterUpdate();");
+				form().classAttr("mb-filters").onsubmit("membrane.onFilterUpdate(); return false;");
+				div().classAttr("mb-filter mb-filter-wide");
+				label().forAttr("message-filter-search").text("Text Search").end();
+				input().type("search").id("message-filter-search").name("message-filter-search").attr("placeholder", "Headers and bodies").attr("oninput", "membrane.onFilterUpdate();").end(2);
+				filterSelect("Method", "method");
 				option("*", "*", true);
 				for (String s : sort(propertyValues.getMethods())) {
 					option(s, s, false);
 				}
-				end();
-				span().text("Status Code").end()
-				.select().id("message-filter-statuscode")
-				.onchange("membrane.onFilterUpdate();");
+				end(2);
+				filterSelect("Status Code", "statuscode");
 				option("*", "*", true);
 				for (Integer i : sort(propertyValues.statusCodes)) {
 					option(i.toString(), i.toString(), false);
 				}
 				end(2);
-				div();
-				span().text("Proxy").end()
-				.select().id("message-filter-proxy")
-				.onchange("membrane.onFilterUpdate();");
+				wideFilterSelect("Proxy", "proxy");
 				option("*", "*", !params.containsKey("proxy"));
 				for (String s : sort(propertyValues.getProxies())) {
 					option(s, s, Objects.equals(s, params.get("proxy")));
 				}
-				end();
-				span().text("Client").end()
-				.select().id("message-filter-client")
-				.onchange("membrane.onFilterUpdate();");
+				end(2);
+				filterSelect("Client", "client");
 				option("*", "*", !params.containsKey("client"));
 				for (String s : sort(propertyValues.getClients())) {
 					option(s, s, Objects.equals(s, params.get("client")));
 				}
-				end();
-				span().text("Server").end()
-				.select().id("message-filter-server")
-				.onchange("membrane.onFilterUpdate();");
+				end(2);
+				filterSelect("Server", "server");
 				option("*", "*", true);
 				for (String s : sort(propertyValues.getServers())) {
 					option(s==null?"undefined":s, s==null?"":s, false);
 				}
 				end(2);
-				div();
-				span().text("Request Content-Type").end()
-				.select().id("message-filter-reqcontenttype")
-				.onchange("membrane.onFilterUpdate();");
+				wideFilterSelect("Request Content-Type", "reqcontenttype");
 				option("*", "*", true);
 				for (String s : sort(propertyValues.getReqContentTypes())) {
 					option(s.isEmpty()?"undefined":s, s, false);
 				}
-				end();
-				span().text("Response Content-Type").end()
-				.select().id("message-filter-respcontenttype")
-				.onchange("membrane.onFilterUpdate();");
+				end(2);
+				wideFilterSelect("Response Content-Type", "respcontenttype");
 				option("*", "*", true);
 				for (String s : sort(propertyValues.getRespContentTypes())) {
 					option(s.isEmpty()?"undefined":s, s, false);
 				}
-				end(2);
-				span().text("Text Search").end()
-				.input().type("text").id("message-filter-search").name("message-filter-search").onkeydown("membrane.onFilterUpdate();").onchange("membrane.onFilterUpdate();").end(2);
-				end();
-				br();
+				end(3);
+				div().classAttr("mb-filter-actions");
 				createButton("Reset Filter", null);
 				a().id("reload-data-button").classAttr("mb-button").text("Reload data").end();
 				label().forAttr("reload-data-checkbox").checkbox().checked("true").id("reload-data-checkbox").text("Auto Reload").end();
+				end();
 				addMessageText();
 				createMessageStatisticsTable();
+			}
+
+			/**
+			 * Opens a filter cell with its label and select. The caller adds the options and closes both with end(2).
+			 */
+			private void filterSelect(String label, String name) {
+				filterSelect(label, name, "mb-filter");
+			}
+
+			/**
+			 * Like {@link #filterSelect(String, String)}, in a cell twice as wide, for long values.
+			 */
+			private void wideFilterSelect(String label, String name) {
+				filterSelect(label, name, "mb-filter mb-filter-wide");
+			}
+
+			private void filterSelect(String label, String name, String cellClass) {
+				div().classAttr(cellClass);
+				label().forAttr("message-filter-" + name).text(label).end();
+				select().id("message-filter-" + name).onchange("membrane.onFilterUpdate();");
 			}
 
 			private void addMessageText() {
@@ -900,7 +926,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 				}
 				if (a.modifiesState() && isCrossOrigin(exc)) {
 					log.info("Rejected cross-origin request to {}", pathQuery);
-					exc.setResponse(Response.forbidden("Cross-origin requests may not change the router's state.").build());
+					exc.setResponse(forbidden("Cross-origin requests may not change the router's state.").build());
 					return RETURN;
 				}
 				exc.setResponse((Response)m.invoke(this, new Object[] { getParams(exc), getRelativeRootPath(pathQuery) }));
@@ -971,10 +997,17 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	}
 
 	private Response createUnknownNodeResponse() {
-		return Response.notFound().body("Unknown node.").build();
+		return notFound().body("Unknown node.").build();
 	}
 
 	public Response createReadOnlyErrorResponse() {
-		return Response.forbidden("The admin console is configured to be readOnly.").build();
+		return forbidden("The admin console is configured to be readOnly.").build();
+	}
+
+	/**
+	 * Does not echo the identifier: {@link Response#fromStatusCode(int, String)} does not escape the message.
+	 */
+	private static Response createAmbiguousIdentifierResponse() {
+		return fromStatusCode(409, "Several proxies have this name and port. Give the proxies ids.").build();
 	}
 }

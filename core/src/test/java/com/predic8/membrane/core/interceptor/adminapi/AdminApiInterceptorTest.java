@@ -28,6 +28,8 @@ import com.predic8.membrane.core.transport.ws.WebSocketFrameAssembler;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -39,10 +41,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.MANUAL;
-import static java.net.URLEncoder.encode;
-import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -56,6 +57,8 @@ class AdminApiInterceptorTest {
         router = new TestRouter();
         router.setExchangeStore(new LimitedMemoryExchangeStore()); // Needed by the AdminApiInterceptor
         ServiceProxy sp = new ServiceProxy(new ServiceProxyKey(3065), null, 0);
+        sp.setName("Admin");
+        sp.setId("admin-api");
         interceptor = new AdminApiInterceptor();
         interceptor.getMemoryWatcher().setIntervalMilliseconds(50); // speeds up test execution
         sp.getFlow().add(interceptor);
@@ -76,18 +79,103 @@ class AdminApiInterceptorTest {
     }
 
     @Test
+    void apiDetailsById() throws Exception {
+        final var exc = get("/admin/api/admin-api").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(200, exc.getResponse().getStatusCode());
+    }
+
+    @Test
     void apiDetailsOfProxyWithoutFlow() throws Exception {
         final var sslProxy = new SSLProxy();
-        sslProxy.setHost("localhost");
-        sslProxy.setPort(3066);
+        sslProxy.setId("tls-edge");
         router.getRuleManager().addProxy(sslProxy, MANUAL);
         try {
-            final var exc = get("/admin/api/" + encode(sslProxy.getName(), UTF_8)).buildExchange();
+            final var exc = get("/admin/api/tls-edge").buildExchange();
             assertEquals(RETURN, interceptor.handleRequest(exc));
             assertEquals(200, exc.getResponse().getStatusCode());
             assertEquals("[]", exc.getResponse().getBodyAsStringDecoded());
         } finally {
             router.getRuleManager().removeRule(sslProxy);
+        }
+    }
+
+    /**
+     * There is no such API: the 404 shows that the details of /api/{id} answered, not health, apis, calls or ws.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"health-check", "apis-v2", "calls-api", "ws-chat"})
+    void apiDetailsOfIdStartingWithAnEndpointName(String id) throws Exception {
+        final var exc = get("/admin/api/" + id).buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(404, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void apiDetailsByIdStartingWithAnEndpointName() throws Exception {
+        final var sslProxy = new SSLProxy();
+        sslProxy.setId("health-check");
+        router.getRuleManager().addProxy(sslProxy, MANUAL);
+        try {
+            final var exc = get("/admin/api/health-check").buildExchange();
+            assertEquals(RETURN, interceptor.handleRequest(exc));
+            assertEquals(200, exc.getResponse().getStatusCode());
+            assertEquals("[]", exc.getResponse().getBodyAsStringDecoded());
+        } finally {
+            router.getRuleManager().removeRule(sslProxy);
+        }
+    }
+
+    @Test
+    void queryDoesNotSelectAnEndpoint() throws Exception {
+        final var exc = get("/admin/api/unknown?x=/health").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(404, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/admin/healthz", "/admin/health/x", "/admin/apis-v2", "/admin/callsign"})
+    void endpointsMatchOnlyTheirOwnSegment(String path) throws Exception {
+        assertEquals(CONTINUE, interceptor.handleRequest(get(path).buildExchange()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/admin/health", "/admin/health/", "/admin/health?x=1", "/admin/apis/", "/admin/apis?x=1"})
+    void endpointsAcceptTrailingSlashAndQuery(String path) throws Exception {
+        final var exc = get(path).buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(200, exc.getResponse().getStatusCode());
+    }
+
+    /**
+     * The admin API may be mounted at a path ending in /api.
+     */
+    @Test
+    void exchangeDetailsUnderAMountPathEndingInApi() throws Exception {
+        final var exc = get("/admin/api/exchange/999999").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(404, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void apisListContainsId() throws Exception {
+        final var exc = get("/admin/apis").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("\"id\":\"admin-api\""));
+    }
+
+    @Test
+    void apisListContainsPath() throws Exception {
+        final var orders = new ServiceProxy(new ServiceProxyKey("*", "GET", "/orders", 3066), null, 0);
+        orders.setId("orders");
+        router.getRuleManager().addProxy(orders, MANUAL);
+        try {
+            final var exc = get("/admin/apis").buildExchange();
+            assertEquals(RETURN, interceptor.handleRequest(exc));
+            assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("\"method\":\"GET\",\"path\":\"/orders\""),
+                    exc.getResponse()::getBodyAsStringDecoded);
+        } finally {
+            router.getRuleManager().removeRule(orders);
         }
     }
 

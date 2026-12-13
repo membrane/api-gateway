@@ -28,6 +28,7 @@ import java.util.stream.Stream;
 import static com.predic8.membrane.annot.Constants.CRLF;
 import static com.predic8.membrane.annot.Constants.MEMBRANE_CORE_HTTP_BODY_MAXCHUNKLENGTH_DEFAULT;
 import static com.predic8.membrane.core.http.ChunkedDecoder.*;
+import static com.predic8.membrane.core.http.Header.MAX_HEADER_FIELDS;
 import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.junit.jupiter.api.Assertions.*;
@@ -157,7 +158,7 @@ class ChunkedDecoderTest {
 
     @Test
     void trailerLineAtTheLimitIsRejected() {
-        assertThrows(IOException.class, () -> readTrailer(stream("X: yz\r\n\r\n"), 5));
+        assertThrows(IOException.class, () -> readTrailer(stream("X: yz\r\n\r\n"), 5, MAX_HEADER_FIELDS));
     }
 
     /**
@@ -167,10 +168,43 @@ class ChunkedDecoderTest {
     @ParameterizedTest
     @ValueSource(ints = {0, -1})
     void nonPositiveLineLengthLimitMeansNoLimit(int maxLineLength) throws IOException {
-        final var trailer = readTrailer(stream("X: y\r\n\r\n"), maxLineLength);
+        final var trailer = readTrailer(stream("X: y\r\n\r\n"), maxLineLength, MAX_HEADER_FIELDS);
 
         assertNotNull(trailer);
         assertEquals("y", trailer.getFirstValue("X"));
+    }
+
+    @Test
+    void trailerWithMaxFieldsIsAccepted() throws IOException {
+        assertEquals(MAX_HEADER_FIELDS, readTrailer(stream(trailerFields(MAX_HEADER_FIELDS))).size());
+    }
+
+    /**
+     * The trailer section is limited like the header section, so that the fields after the last chunk cannot
+     * take any amount of memory.
+     */
+    @Test
+    void trailerWithMoreThanMaxFieldsIsRejected() {
+        final var decoder = new ChunkedDecoder(stream("0\r\n" + trailerFields(MAX_HEADER_FIELDS + 1)));
+
+        final var e = assertThrows(IOException.class, decoder::next);
+        assertEquals("Trailer section exceeds the limit of %d fields".formatted(MAX_HEADER_FIELDS), e.getMessage());
+    }
+
+    /**
+     * Like {@link Header#MAX_HEADER_FIELDS}, a field limit of zero or less means no limit.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void nonPositiveFieldLimitMeansNoLimit(int maxFields) throws IOException {
+        assertEquals(MAX_HEADER_FIELDS + 1, readTrailer(stream(trailerFields(MAX_HEADER_FIELDS + 1)), MAX_LINE_LENGTH, maxFields).size());
+    }
+
+    private static String trailerFields(int count) {
+        final var sb = new StringBuilder();
+        for (var i = 0; i < count; i++)
+            sb.append("X-%d: v\r\n".formatted(i));
+        return sb.append("\r\n").toString();
     }
 
     @Test

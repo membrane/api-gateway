@@ -139,6 +139,31 @@ class SSLProxyTest {
     }
 
     @Test
+    void nameFallsBackToId() {
+        final var proxy = new SSLProxy();
+        proxy.setId("tls-edge");
+        assertEquals("tls-edge", proxy.getName());
+    }
+
+    @Test
+    void idWithSpaceIsRejected() throws Exception {
+        final var config = Files.writeString(tempDir.resolve("apis.yaml"), """
+                sslProxy:
+                  id: tls edge
+                  host: example.com
+                  port: %d
+                  target:
+                    host: localhost
+                    port: 443
+                """.formatted(freePort()));
+
+        final var e = assertThrows(ConfigurationParsingException.class,
+                () -> loadIntoRouter(new DefaultRouter(), config.toString()));
+
+        assertTrue(e.getMessage().contains("'tls edge'"), e.getMessage());
+    }
+
+    @Test
     @DisplayName("An sslProxy without a host is rejected: without a server name to match there is nothing to route on")
     void rejectsConfigurationWithoutHost() throws Exception {
         Path config = Files.writeString(tempDir.resolve("apis.yaml"), """
