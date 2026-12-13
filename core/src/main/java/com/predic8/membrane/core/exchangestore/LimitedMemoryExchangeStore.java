@@ -68,8 +68,9 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	private void newSnap(AbstractExchange exc, Flow flow) {
 		try {
 			if (flow == REQUEST) {
-				AbstractExchange excCopy = snapInternal(exc, flow);
+				AbstractExchange excCopy = getOrCreateSnapshot(exc);
 
+				// Attach the request before the call is listed, so no reader sees it without one.
 				if (exc.getRequest() != null)
 					excCopy.setRequest(exc.getRequest().createSnapshot(() -> {
 						{
@@ -78,6 +79,7 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 							modify();
 						}
 					}, bodyExceedingMaxSizeStrategy, maxBodySize));
+				store(exc, excCopy, flow);
 
 				exc.addExchangeViewerListener(new AbstractExchangeViewerListener() {
 					@Override
@@ -90,7 +92,7 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 					}
 				});
 			} else {
-				AbstractExchange excCopy = snapInternal(exc, flow);
+				AbstractExchange excCopy = getOrCreateSnapshot(exc);
 
 				if (exc.getResponse() != null)
 					excCopy.setResponse(exc.getResponse().createSnapshot(() -> {
@@ -98,7 +100,7 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 						log.debug("newSnap currentSize: " + currentSize);
 						modify();
 					}, bodyExceedingMaxSizeStrategy, maxBodySize));
-				modify();
+				store(exc, excCopy, flow);
 			}
 		} catch (Exception e) {
 			log.warn("exception during snapshotting: ", e);
@@ -106,7 +108,11 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 		}
 	}
 
-	private  AbstractExchange snapInternal(AbstractExchange orig, Flow flow) {
+	private AbstractExchange snapInternal(AbstractExchange orig, Flow flow) {
+		return store(orig, getOrCreateSnapshot(orig), flow);
+	}
+
+	private AbstractExchange getOrCreateSnapshot(AbstractExchange orig) {
 		AbstractExchange exc = getExchangeById(orig.getId());
 
 		if (exc == null) {
@@ -126,7 +132,12 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 				}
 			});
 		}
-
+		return exc;
+	}
+	/**
+	 * Lists the snapshot as in flight or completed and signals the change to waiting readers.
+	 */
+	private AbstractExchange store(AbstractExchange orig, AbstractExchange exc, Flow flow) {
 		makeSpaceIfNeeded(exc);
 
 		if (flow == REQUEST) {
@@ -313,7 +324,8 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	}
 
 	private synchronized void modify() {
-		lastModification = System.currentTimeMillis();
+		// Strictly increasing: a reader that saw an earlier change in the same millisecond must not miss this one.
+		lastModification = Math.max(System.currentTimeMillis(), lastModification + 1);
 		notifyAll();
 	}
 
@@ -325,14 +337,17 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 	/**
 	 * Wait (milliseconds) until the store is modified or the timeout elapses.
 	 * Handles spurious wakeups by re-checking {@code lastModification}.
-	 * @param lastKnownModification last observed {@code lastModification} timestamp
+	 * <p>
+	 * The value is an opaque token, not a time: it can run ahead of wall time, and after a restart the client
+	 * still holds a token of the old store. Any token other than the current one returns immediately.
+	 * @param lastKnownModification last observed {@code lastModification} token
 	 */
 	@Override
 	public void waitForModification(long lastKnownModification) throws InterruptedException {
 		synchronized (this) {
-			while (lastKnownModification >= lastModification) {
+			while (lastKnownModification == lastModification) {
 				wait(WAIT_FOR_MODIFICATION_MS);
-				if (lastKnownModification >= lastModification) {
+				if (lastKnownModification == lastModification) {
 					log.debug("Still waiting after {} ms without modification (lastKnown={}, lastModification={}).", WAIT_FOR_MODIFICATION_MS, lastKnownModification, lastModification);
 				}
 			}

@@ -16,13 +16,35 @@ package com.predic8.membrane.core.interceptor.server;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.resolver.SchemaResolver;
+import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.util.URIFactory;
+import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingConsumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,6 +100,381 @@ class WebServerInterceptorTest {
         String body = exc.getResponse().getBodyAsStringDecoded();
         assertTrue(body.contains("<a href=\"./index.html\">index.html</a>"));
         assertTrue(body.contains("<a href=\"./page.html\">page.html</a>"));
+    }
+
+    @Test
+    void schemeLikePathOutsideDocBaseRejected() {
+        final var resolved = new CopyOnWriteArrayList<String>();
+        r.getResolverMap().addSchemaResolver(new RecordingResolver("kubernetes", resolved));
+
+        final var response = request("/kubernetes:secret:default/credentials/password");
+
+        assertTrue(resolved.isEmpty(), "resolved outside the document base: " + resolved);
+        assertEquals(400, response.getResponse().getStatusCode());
+        assertInvalidPathProblemWithoutPath(response, "kubernetes");
+    }
+
+    /**
+     * {@code /classpath:} itself stays inside the document base, but the directory fallback appends
+     * {@code /} and the index file, which turns it into the absolute location {@code classpath:/index.html}.
+     * On Windows, {@code classpath:} cannot be a file name, so the path is rejected before any lookup.
+     */
+    @Test
+    void indexCandidateOutsideDocBaseNotResolved() {
+        final var resolved = new CopyOnWriteArrayList<String>();
+        r.getResolverMap().addSchemaResolver(new RecordingResolver("classpath", resolved));
+        ws.setIndex("index.html");
+
+        final var response = request("/classpath:");
+
+        assertTrue(resolved.isEmpty(), "resolved outside the document base: " + resolved);
+        assertEquals(WINDOWS.isCurrentOs() ? 400 : 404, response.getResponse().getStatusCode());
+    }
+
+    @Test
+    void dotSegmentPathRejected() {
+        final var response = request("/../secret.txt");
+
+        assertEquals(400, response.getResponse().getStatusCode());
+        assertInvalidPathProblemWithoutPath(response, "secret.txt");
+    }
+
+    /**
+     * A path that still starts with {@code /} or {@code \} after the leading slash is removed, from an encoded
+     * slash or an empty first segment, would be taken as absolute and replace the document base.
+     */
+    @Test
+    void leadingSlashPathStaysInFileDocBase(@TempDir Path dir) throws Exception {
+        final var docBase = Files.createDirectory(dir.resolve("www"));
+        Files.writeString(docBase.resolve("page.html"), "<html></html>");
+        final var secret = Files.writeString(dir.resolve("secret.txt"), "secret");
+
+        for (final var base : List.of(docBase.toUri().toString(), docBase.toAbsolutePath() + File.separator)) {
+            ws = new WebServerInterceptor(r);
+            ws.setDocBase(base);
+            assertEquals(200, request("/page.html").getResponse().getStatusCode(), base);
+            assertLeadingSlashPathsRejected(secret.toUri().getRawPath(), base);
+        }
+    }
+
+    @Test
+    void leadingSlashPathStaysInClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+
+        assertEquals(200, request("//x//html/page.html").getResponse().getStatusCode());
+        assertLeadingSlashPathsRejected("/log4j2.xml", "classpath:/html/");
+    }
+
+    /**
+     * @param absolutePath a raw absolute path outside the document base, starting with {@code /}
+     */
+    private void assertLeadingSlashPathsRejected(String absolutePath, String docBase) {
+        final var relative = absolutePath.substring(1);
+        for (final var path : List.of("/%2F" + relative, "/%2F%2F" + relative, "/%5C" + relative, "//x/" + absolutePath)) {
+            final var response = request(path);
+            assertEquals(400, response.getResponse().getStatusCode(), "%s in %s".formatted(path, docBase));
+            assertInvalidPathProblemWithoutPath(response, relative);
+        }
+    }
+
+    @Test
+    void malformedEscapeRejected() {
+        assertMalformedEscapesRejected();
+    }
+
+    @Test
+    void malformedEscapeRejectedWithLenientUriFactory() {
+        r.getConfiguration().setUriFactory(new URIFactory(true));
+        assertMalformedEscapesRejected();
+    }
+
+    /**
+     * {@code /a%25zz.txt} is decoded once to {@code /a%zz.txt}, which cannot be decoded a second time.
+     */
+    private void assertMalformedEscapesRejected() {
+        for (final var path : List.of("/a%zz.txt", "/a%", "/a%25zz.txt")) {
+            final var response = request(path);
+            assertEquals(400, response.getResponse().getStatusCode(), path);
+            assertInvalidPathProblemWithoutPath(response, "zz");
+        }
+    }
+
+    private static void assertInvalidPathProblemWithoutPath(Exchange exchange, String pathPart) {
+        final var body = exchange.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("Invalid path"), body);
+        assertFalse(body.contains(pathPart), body);
+    }
+
+    @Test
+    void fileServedFromFileDocBase() {
+        final var response = request("/page.html");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+        assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    @Test
+    void fileServedFromClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+
+        final var response = request("/page.html");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+        assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    /**
+     * With a plain path as base location, as for a local YAML configuration, the locations come back as
+     * plain paths, on Windows with backslashes. {@link TestRouter} has a bean registry, which the base
+     * location lookup needs.
+     */
+    @Test
+    void fileServedFromRelativeDocBase() throws Exception {
+        final var html = Path.of(Objects.requireNonNull(getClass().getResource("/html/")).toURI());
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(html.getParent().toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("html");
+
+        final var response = request("/page.html");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+        assertTrue(response.getResponse().getBodyAsStringDecoded().contains("<html"));
+    }
+
+    /**
+     * The file resolver decodes the location once more when it opens it, so an encoded dot segment must
+     * not reach a file next to the document base, however often it is encoded.
+     */
+    @Test
+    void encodedDotSegmentsStayInRelativeDocBase(@TempDir Path dir) throws Exception {
+        Files.createDirectory(dir.resolve("www"));
+        Files.writeString(dir.resolve("www").resolve("page.html"), "<html></html>");
+        Files.writeString(dir.resolve("secret.txt"), "secret");
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(dir.toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("www");
+
+        var dot = ".";
+        for (var i = 0; i < 6; i++) {
+            dot = i == 0 ? "%2e" : dot.replace("%", "%25");
+            final var response = request("/%s%s/secret.txt".formatted(dot, dot));
+            assertNotEquals(200, response.getResponse().getStatusCode(), dot);
+            assertFalse(response.getResponse().getBodyAsStringDecoded().contains("secret"), dot);
+        }
+    }
+
+    /**
+     * Like {@link #encodedDotSegmentsStayInRelativeDocBase}, but over HTTP with a configuration loaded from a
+     * file, so the request line goes through the same parsing as in production.
+     */
+    @Test
+    void encodedDotSegmentsStayInRelativeDocBaseOverHttp(@TempDir Path dir) throws Exception {
+        Files.createDirectory(dir.resolve("www"));
+        Files.writeString(dir.resolve("www").resolve("page.html"), "<html></html>");
+        Files.writeString(dir.resolve("outside.txt"), "outside-of-docbase");
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - webServer:
+                        docBase: www
+                """);
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            router.start();
+
+            assertTrue(get("/page.html").startsWith("HTTP/1.1 200 "));
+
+            var dot = ".";
+            for (var i = 0; i < 6; i++) {
+                dot = i == 0 ? "%2e" : dot.replace("%", "%25");
+                final var response = get("/%s%s/outside.txt".formatted(dot, dot));
+                assertFalse(response.startsWith("HTTP/1.1 200 "), dot + ": " + response);
+                assertFalse(response.contains("outside-of-docbase"), dot + ": " + response);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * Request paths mapped to the content of the file each one must serve. A {@code +} in a path is a plus, and an
+     * escaped {@code %} names a file with a {@code %} in its name.
+     */
+    private static final Map<String, String> ENCODED_NAMES = Map.of(
+            "/a%2Bb.txt", "plus",
+            "/a+b.txt", "plus",
+            "/a%20b.txt", "space",
+            "/a%2541.txt", "percent-41",
+            "/a%41.txt", "letter-a");
+
+    private static void writeEncodedNameFiles(Path dir) throws Exception {
+        Files.createDirectory(dir);
+        Files.writeString(dir.resolve("a+b.txt"), "plus");
+        Files.writeString(dir.resolve("a b.txt"), "space");
+        Files.writeString(dir.resolve("a%41.txt"), "percent-41");
+        Files.writeString(dir.resolve("aA.txt"), "letter-a");
+    }
+
+    /**
+     * The file resolver decodes a location when it opens it, so a request path is decoded only once in all.
+     */
+    @Test
+    void encodedFileNamesDecodedOnceInRelativeDocBase(@TempDir Path dir) throws Exception {
+        writeEncodedNameFiles(dir.resolve("www"));
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(dir.toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("www");
+
+        assertServesEncodedNames(ENCODED_NAMES);
+    }
+
+    @Test
+    void encodedFileNamesDecodedOnceInFileDocBase(@TempDir Path dir) throws Exception {
+        writeEncodedNameFiles(dir.resolve("www"));
+        ws.setDocBase(dir.resolve("www").toUri().toString());
+
+        assertServesEncodedNames(ENCODED_NAMES);
+    }
+
+    /**
+     * The classpath resolver does not decode a location, so the request path is not escaped for it. A file with a
+     * space in its name cannot be served from the classpath, so {@code a b.txt} is only there to be missed.
+     */
+    @Test
+    void encodedFileNamesDecodedOnceInClasspathDocBase() {
+        ws.setDocBase("classpath:/webserver-encoded-names/");
+
+        final var names = new HashMap<>(ENCODED_NAMES);
+        names.remove("/a%20b.txt");
+        assertServesEncodedNames(names);
+    }
+
+    private void assertServesEncodedNames(Map<String, String> names) {
+        assertAll(names.entrySet().stream().map(entry -> () -> {
+            final var response = request(entry.getKey()).getResponse();
+            assertEquals(200, response.getStatusCode(), entry.getKey());
+            assertEquals(entry.getValue(), response.getBodyAsStringDecoded(), entry.getKey());
+        }));
+    }
+
+    @Test
+    void encodedFileNamesDecodedOnceOverHttp(@TempDir Path dir) throws Exception {
+        writeEncodedNameFiles(dir.resolve("www"));
+        final var config = dir.resolve("apis.yaml");
+        Files.writeString(config, """
+                api:
+                  port: 2000
+                  flow:
+                    - webServer:
+                        docBase: www
+                """);
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            router.start();
+
+            // The body is chunked, so its content stands on a line of its own
+            assertAll(ENCODED_NAMES.entrySet().stream().map(entry -> () -> {
+                final var response = get(entry.getKey());
+                assertTrue(response.startsWith("HTTP/1.1 200 "), entry.getKey() + ": " + response);
+                assertTrue(response.contains("\r\n" + entry.getValue() + "\r\n"), entry.getKey() + ": " + response);
+            }));
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * Sends the request line as it is, so no client normalizes the path.
+     */
+    private static String get(String path) throws Exception {
+        try (var socket = new Socket("localhost", 2000)) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write("GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".formatted(path).getBytes(ISO_8859_1));
+            socket.getOutputStream().flush();
+            return new String(socket.getInputStream().readAllBytes(), ISO_8859_1);
+        }
+    }
+
+    @Test
+    void localPathWithinRoot() {
+        final var root = Path.of("conf", "www").toAbsolutePath().toString();
+        assertTrue(WebServerInterceptor.isWithin(root, root + File.separator + "page.html"));
+        assertTrue(WebServerInterceptor.isWithin(root, root));
+        assertFalse(WebServerInterceptor.isWithin(root, root + "2" + File.separator + "page.html"));
+    }
+
+    @Test
+    @EnabledOnOs(WINDOWS)
+    void windowsPathWithinRoot() {
+        assertTrue(WebServerInterceptor.isWithin("C:\\conf\\www", "C:\\conf\\www\\page.html"));
+        assertFalse(WebServerInterceptor.isWithin("C:\\conf\\www", "D:\\conf\\www\\page.html"));
+        assertFalse(WebServerInterceptor.isWithin("C:\\conf\\www", "C:\\conf\\www2\\page.html"));
+    }
+
+    @Test
+    void locationWithSchemeNotWithinLocalRoot() {
+        final var root = Path.of("conf", "www").toAbsolutePath().toString();
+        assertFalse(WebServerInterceptor.isWithin(root, "classpath:/index.html"));
+    }
+
+    @Test
+    void indexFileServedForClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+        ws.setIndex("index.html");
+
+        final var response = request("/");
+
+        assertEquals(200, response.getResponse().getStatusCode());
+    }
+
+    private Exchange request(String path) {
+        final var exchange = new Exchange(null);
+        exchange.setOriginalRequestUri(path);
+        exchange.setDestinations(new ArrayList<>(List.of(path)));
+        ws.handleRequest(exchange);
+        return exchange;
+    }
+
+    /**
+     * Records every location it is asked to resolve.
+     */
+    private record RecordingResolver(String schema, List<String> resolved) implements SchemaResolver {
+
+        @Override
+        public List<String> getSchemas() {
+            return List.of(schema);
+        }
+
+        @Override
+        public InputStream resolve(String url) {
+            resolved.add(url);
+            return new ByteArrayInputStream("resolved".getBytes(UTF_8));
+        }
+
+        @Override
+        public void observeChange(String url, ExceptionThrowingConsumer<InputStream> consumer) {
+            resolved.add(url);
+        }
+
+        @Override
+        public List<String> getChildren(String url) {
+            resolved.add(url);
+            return null;
+        }
+
+        @Override
+        public long getTimestamp(String url) {
+            return 0;
+        }
     }
 
     @Test

@@ -132,8 +132,10 @@ public abstract class AbstractExchangeStore implements ExchangeStore {
 	}
 
 	private static List<AbstractExchange> getPaginated(QueryParameter params, List<AbstractExchange> exchanges, int offset) {
-		return exchanges.subList(offset,
-				Math.min(offset + getMax(params, exchanges), exchanges.size()));
+		// The admin console keeps its page while calls leave the store, e.g. after a restart: return no calls but the total.
+		final var from = Math.clamp(offset, 0, exchanges.size());
+		return exchanges.subList(from,
+				Math.min(from + getMax(params, exchanges), exchanges.size()));
 	}
 
 	protected static int getMax(QueryParameter params, List<AbstractExchange> exchanges) {

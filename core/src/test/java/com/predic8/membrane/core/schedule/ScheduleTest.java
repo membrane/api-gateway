@@ -212,7 +212,7 @@ class ScheduleTest {
     void stopInboundStopsCalls() throws Exception {
         startGateway(config("http://localhost:3000"));
         await(calls::get, 1);
-        final var job = assertInstanceOf(InternalProxy.class, gateway.getRuleManager().getRuleByName("job", InternalProxy.class));
+        final var job = assertInstanceOf(InternalProxy.class, gateway.getRuleManager().getRuleByIdOrName("job", InternalProxy.class));
         job.stopInbound();
         assertNoMoreCalls();
     }
