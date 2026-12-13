@@ -235,6 +235,26 @@
   - Idea: one engine abstraction (compile, find, matches, replace with groups) used by all of them, selected globally in the configuration (e.g. `re2` default, `java` opt-in), maybe overridable per element.
   - **Breaking**: RE2 has no lookarounds, backreferences or possessive quantifiers. Configurations using them fail at startup with RE2 and need the `java` engine. Replacement syntax (`$1`) and flags (`(?i)`, Unicode case folding) differ in details.
   - To decide: whether an invalid pattern under RE2 fails at startup or falls back to `java` with a warning; how OpenAPI/JSON Schema `pattern` (ECMA-262) maps onto the engines; the performance of RE2/J for short inputs compared with `java.util.regex`.
+- To discuss: make name, id and key of proxies simple and consistent
+  - Story: a proxy has three ways to be told apart, and each place picks its own mix:
+    - `key`: host, port, method, path and `test`. Used for routing. `APIProxy` only completes it in `init()`. Proxies with the same key are all kept at startup (with a warning), but one added at runtime is dropped.
+    - `id`: optional and configured. Unique and restricted to `[A-Za-z0-9._~-]` since #3871. Used by `internal://`, the admin console, the admin API and the `apis.json` catalog.
+    - `name`: for display. Taken from `name`, the OpenAPI title, the WSDL service or the Kafka/JMS topic or queue, else the id, else generated from the key. Shown in logs, the Prometheus `rule` label and traces, and used as a fallback reference.
+  - Problems: every lookup needs a fallback for proxies without id, and each fallback differs:
+    - the admin console uses `name:port`, `name:*` without port, and the `name:port` of proxies with id for links from stored exchanges (#3868 adds `name:port#n`);
+    - `internal://`, resources and the admin API use id, then name (`getRuleByIdOrName`);
+    - the catalog uses a slug of the key.
+
+    Two proxies without id that share name and port can't be told apart. Persistent exchange stores keep only name and port (`FakeProxy`), so their links can't find a proxy by id.
+  - Idea: every proxy always has an id, generated from the key when none is configured. The id is used for every reference, the name only for display, the key only for routing. Then remove the fallbacks.
+  - To decide:
+    - How generated ids stay stable: changing host, port or path changes them, and a `-2` suffix for collisions depends on config order.
+    - Whether `getName()` falls back to a generated id or only to a configured one, so that logs and metrics keep today's names.
+    - When the id is generated: after `init()`, before the proxy is registered, also for proxies added at runtime (admin console, Kubernetes). What happens when a configured id added later equals a generated one.
+    - Storing the id in persistent exchange stores, so that the `name:port` alias can go.
+    - Whether runtime and startup handle duplicate keys the same way (keep both, or reject).
+    - Admin API route `/apis/<id>` (#3922).
+  - **Breaking**: admin console URLs, `internal://` references by name, and catalog ids of proxies without id change.
 - To discuss: remove `authentication` from the global `httpClientConfig`
   - Story: `authentication` under `configuration: httpClientConfig:` sets HTTP Basic credentials on every outgoing request of the clients that fall back to the global configuration: the target of every API, and `call`, `shadowing` and `oauth2Client` without a local `httpClientConfig` (`HttpClient.setAuthorizationHeader`, called on every attempt). It is only reasonable when every outgoing call uses the same identity, e.g. a gateway in front of a single backend.
   - Why it is a poor fit:
