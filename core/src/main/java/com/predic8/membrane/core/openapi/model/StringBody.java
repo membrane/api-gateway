@@ -40,6 +40,11 @@ public class StringBody implements Body {
     }
 
     @Override
+    public boolean isEmpty() {
+        return payload.isEmpty();
+    }
+
+    @Override
     public JsonNode getJson() throws IOException {
         return om.readValue(payload, JsonNode.class);
     }
