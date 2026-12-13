@@ -34,6 +34,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.*;
 
 /**
  * @description Serves request statistics as JSON from a JDBC-backed store. Supports paging (offset/max) and sorting (sort/order) via query parameters.
+ * @topic 4. Monitoring, Logging and Statistics
  * @yaml
  * <pre><code>
  *  statisticsProvider:

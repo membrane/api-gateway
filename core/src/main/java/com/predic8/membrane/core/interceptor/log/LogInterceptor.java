@@ -232,7 +232,7 @@ public class LogInterceptor extends AbstractExchangeExpressionInterceptor {
 
     /**
      * @description Log level for emitted messages.
-     * <p>Values: TRACE, DEBUG, INFO, WARN, ERROR, FATAL</p>
+     * <p>Values: TRACE, DEBUG, INFO, WARN, ERROR, FATAL. FATAL is logged at ERROR level, as SLF4J has no FATAL level.</p>
      * @default INFO
      * @example WARN
      */

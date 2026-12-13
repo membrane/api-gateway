@@ -71,6 +71,7 @@ import static java.util.EnumSet.of;
  *
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/20-MCP-Protection.yaml">tutorials/mcp/20-MCP-Protection.yaml</a>.</p>
  *
+ * @topic 10. AI
  * @yaml
  * <pre><code>
  * - mcpProtection:

@@ -32,6 +32,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.*;
 
 /**
  * @description Performs NTLM authentication when the upstream responds with WWW-Authenticate: NTLM by replaying the request with NTLM headers.
+ * @topic 3. Security and Validation
  * @yaml
  * <pre><code>
  *  ntlm:

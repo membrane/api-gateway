@@ -31,6 +31,7 @@ import static com.predic8.membrane.core.interceptor.oauth2client.OAuth2Resource2
  * (validated directly against the configured <code>oauth2</code> client's JWKS) or, when no bearer
  * token is present, via that client's normal session/login flow. After a successful session flow the
  * request still passes through JWT validation before continuing.
+ * @topic 3. Security and Validation
  */
 @MCElement(name = "requireAuth")
 public class RequireAuth extends AbstractInterceptor {

@@ -71,7 +71,6 @@ public class FlowController {
         this.router = router;
     }
 
-    // TODO Still needed check
     public static final String ABORTION_REASON = "abortionReason";
 
     /**

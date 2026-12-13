@@ -4,7 +4,7 @@
 %global logdir %{_var}/log/%{name}
 
 Name:             membrane
-Version:          7.8.2-SNAPSHOT
+Version:          7.9.1-SNAPSHOT
 Release:          1%{?dist}
 URL:              https://github.com/membrane/api-gateway
 Summary:          Membrane - Open Source API Gateway written in Java for REST APIs, WebSockets, STOMP and legacy Web Services
@@ -12,7 +12,9 @@ License:          Membrane
 Group:            System
 Packager:         predic8 GmbH
 BuildRoot:        %{_tmppath}/build-%{name}-%{version}
-Requires:         java-headless >= 21
+# Not plain "java-headless >= 21": on EL8 only java-1.8.0-openjdk-headless provides
+# java-headless (as 1:1.8.0), and its epoch 1 satisfies ">= 21", so dnf would install Java 8.
+Requires:         (java-headless >= 1:21 or java-21-headless or java-25-headless)
 Requires(pre):    %{_sbindir}/useradd, %{_sbindir}/groupadd
 Requires(post):   systemd
 Requires(preun):  systemd
