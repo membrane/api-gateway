@@ -142,6 +142,11 @@
 - Remove deprecated finalize blocks
   - Remove `Header.getContentEncoding()` (deprecated in #3819): it reads only the first `Content-Encoding` field line. Callers, including scripts, use `getContentCodings()`.
 - Remove XML configuration
+- Remove the XML-only deprecation mechanism `excludeFromJson` from `@MCAttribute` and `@MCChildElement`
+  - Story: `excludeFromJson = true` keeps a deprecated attribute or child element in the XSD, but hides it from the JSON Schema and from the YAML parser (`McYamlIntrospector`). The only user is `return`'s `statusCode`, the deprecated alias for `status` (`ReturnInterceptor.setStatusCode`). Once the XML configuration is gone, the mechanism has nothing left to do.
+  - Remove `setStatusCode`/`getStatusCode`, then the annotation attribute and everything that reads it: `AttributeInfo.excludedFromJsonSchema()`, `ChildElementInfo.excludedFromJsonSchema()`, the filters in `JsonSchemaGenerator` and `McYamlIntrospector`, the `excludeFromJson` attribute written by `HelpReference` (check whether the membrane-api.io doc generator reads it), `HelpReferenceTest` and the two rows in `docs/DEVELOPING.md`.
+  - Not breaking on its own: YAML never accepted `statusCode`.
+  - Related: `@MCElement(mixed = true)` only switches on mixed content in the XSD and has to match `@MCTextContent`. Without XML it can be derived from `@MCTextContent`.
 - configure log4j with YAML
 - Remove SOAP2REST XSLT Interceptor (?):
   - rm HTTP2XMLInterceptor
