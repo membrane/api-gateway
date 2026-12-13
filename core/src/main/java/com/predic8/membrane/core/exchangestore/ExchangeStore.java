@@ -66,7 +66,7 @@ public interface ExchangeStore {
 	long getLastModified();
 	/**
 	 * Returns immediately if lastKnownModification differs from the current {@link #getLastModified()} token.
-	 * Otherwise it waits until a modification occurs.
+	 * Otherwise it waits until a modification occurs or an implementation-defined time limit elapses.
 	 */
 	void waitForModification(long lastKnownModification) throws InterruptedException;
 
