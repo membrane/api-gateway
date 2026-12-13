@@ -14,7 +14,6 @@
 
 package com.predic8.membrane.annot.yaml.parsing.source;
 
-import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.annot.yaml.ParsingContext;
@@ -138,19 +137,9 @@ public final class IncludeResolver {
                 throw cpe;
             }
 
-            try {
-                List<ResolvedDocument> documents = resolve(session, withSourceFile(sourceMetadata, normalizedFile), includedYaml);
-                session.loadedIncludeFiles().add(normalizedFile);
-                return documents;
-            } catch (JsonParseException e) {
-                ConfigurationParsingException cpe = new ConfigurationParsingException(
-                        "Invalid YAML in included file '%s' (at line %d, column %d)."
-                                .formatted(normalizedFile, e.getLocation().getLineNr(), e.getLocation().getColumnNr()),
-                        e,
-                        includePc);
-                cpe.setSourceFile(normalizedFile);
-                throw cpe;
-            }
+            List<ResolvedDocument> documents = resolve(session, withSourceFile(sourceMetadata, normalizedFile), includedYaml);
+            session.loadedIncludeFiles().add(normalizedFile);
+            return documents;
         } finally {
             session.includeStack().removeLast();
         }
