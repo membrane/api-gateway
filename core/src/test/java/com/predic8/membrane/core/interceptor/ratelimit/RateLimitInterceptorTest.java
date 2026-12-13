@@ -795,6 +795,18 @@ public class RateLimitInterceptorTest {
 	}
 
 	@Test
+	void hostNameInTrustedProxyListDoesNotMatchInXForwardedFor() {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustedProxyList("10.0.0.2,lb.internal");
+		interceptor.setTrustForwardedFor(true);
+
+		final var exc = new Request.Builder().header(X_FORWARDED_FOR, "192.0.2.3, lb.internal").buildExchange();
+		exc.setRemoteAddrIp("10.0.0.2");
+
+		assertEquals("lb.internal", interceptor.getClientIp(exc));
+	}
+
+	@Test
 	void getClientIpTrustedProxyListWithOnlyTrustedAddressesUsesThePeer() {
 		final var interceptor = new RateLimitInterceptor();
 		interceptor.setTrustedProxyList("10.0.0.1,10.0.0.2");

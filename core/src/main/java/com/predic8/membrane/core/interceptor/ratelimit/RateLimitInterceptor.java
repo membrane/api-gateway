@@ -304,10 +304,12 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
 
     /**
      * Compares IP addresses by value, so that e.g. <code>::1</code> in the list matches the peer address
-     * <code>0:0:0:0:0:0:0:1</code>.
+     * <code>0:0:0:0:0:0:0:1</code>. Only IP addresses are trusted: a host name never matches, also not in
+     * <code>X-Forwarded-For</code>.
      */
     private boolean isTrustedProxy(String address) {
-        return trustedProxyList.contains(normalizeAddress(address));
+        final var trimmed = address.trim();
+        return InetAddresses.isInetAddress(trimmed) && trustedProxyList.contains(normalizeAddress(trimmed));
     }
 
     /**
@@ -421,10 +423,10 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
 
     /**
      * @description Number of trusted proxy servers and load balancers, including the one that connects to Membrane,
-     * e.g. 1 for a single load balancer. Used to evaluate the <code>X-Forwarded-For</code> header: the client is the
-     * entry before the ones added by the trusted proxies. With 0, the header is ignored and the address of the
-     * connection is used. Applies only when <code>trustForwardedFor</code> is true; <code>trustedProxyList</code> takes
-     * precedence.
+     * e.g. 1 for a single load balancer. For a count of N greater than 0, the client address is the Nth entry from the
+     * right in the <code>X-Forwarded-For</code> header as received by Membrane. If the count is 0 or the header contains
+     * fewer than N entries, the address of the connection is used. Applies only when <code>trustForwardedFor</code> is
+     * true; <code>trustedProxyList</code> takes precedence.
      * @default not set
      * @example 1
      */
