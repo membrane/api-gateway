@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:zoo:animal",
+  "type": "object",
+  "required": ["name", "species"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "species": {
+      "$ref": "urn:zoo:species"
+    },
+    "legs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8
+    }
+  }
+}
