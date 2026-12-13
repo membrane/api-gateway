@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.transport.http;
 
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.Router;
@@ -24,13 +25,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.annot.Constants.CRLF;
+import static com.predic8.membrane.core.http.Header.MAX_HEADER_FIELDS;
+import static com.predic8.membrane.core.util.HttpUtil.readLine;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * A backend response whose framing cannot be determined (RFC 9112 §6.3) must not be forwarded.
@@ -173,6 +182,91 @@ class InvalidResponseFramingTest {
                 "hello";
 
         assertGatewayRejects();
+    }
+
+    /**
+     * The rest of a rejected response stays on the backend connection. Were the connection kept, the next request on
+     * the same client connection would be sent on it and get that rest as its response, here a forged one. So the
+     * connection is closed and the next request goes on a new one.
+     */
+    @Test
+    void connectionOfRejectedResponseIsNotReused() throws Exception {
+        final var fields = new StringBuilder();
+        for (var i = 0; i <= MAX_HEADER_FIELDS; i++)
+            fields.append("X-%d: v".formatted(i)).append(CRLF);
+        // Rejected at the 101st field, so the complete response after it is left on the connection.
+        final var rejected = "HTTP/1.1 200 OK" + CRLF + fields + "HTTP/1.1 200 OK" + CRLF + "Content-Length: 6" + CRLF + CRLF + "forged";
+        final var ok = "HTTP/1.1 200 OK" + CRLF + "Content-Length: 2" + CRLF + CRLF + "ok";
+
+        final var firstRequest = new AtomicBoolean(true);
+        final var connections = new AtomicInteger();
+        final var firstConnectionClosed = new CountDownLatch(1);
+        try (final var keepAliveBackend = new ServerSocket(0)) {
+            Thread.ofVirtual().start(() -> {
+                while (!keepAliveBackend.isClosed()) {
+                    try {
+                        final var socket = keepAliveBackend.accept();
+                        final var connection = connections.incrementAndGet();
+                        Thread.ofVirtual().start(() -> {
+                            try (socket) {
+                                // answers every request on the connection until the gateway closes it
+                                while (readRequestHead(socket.getInputStream())) {
+                                    socket.getOutputStream().write((firstRequest.getAndSet(false) ? rejected : ok).getBytes(US_ASCII));
+                                    socket.getOutputStream().flush();
+                                }
+                                if (connection == 1)
+                                    firstConnectionClosed.countDown();
+                            } catch (IOException ignored) {
+                                // the test fails on the missing response
+                            }
+                        });
+                    } catch (IOException e) {
+                        // ServerSocket closed at the end of the test -> leave the loop.
+                    }
+                }
+            });
+
+            final var port = freePort();
+            final var gateway = new TestRouter();
+            gateway.add(new ServiceProxy(new ServiceProxyKey(port), "localhost", keepAliveBackend.getLocalPort()));
+            gateway.start();
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(5000);
+
+                assertEquals(502, send(client, "/first").getStatusCode());
+
+                final var second = send(client, "/second");
+                assertEquals(200, second.getStatusCode());
+                assertEquals("ok", second.getBodyAsStringDecoded());
+                assertTrue(firstConnectionClosed.await(5, SECONDS), "the connection of the rejected response is still open");
+                assertEquals(2, connections.get());
+            } finally {
+                gateway.stop();
+            }
+        }
+    }
+
+    /**
+     * @return false at the end of the input
+     */
+    private static boolean readRequestHead(InputStream in) throws IOException {
+        try {
+            while (!readLine(in).isEmpty()) {
+                // the request has no body
+            }
+            return true;
+        } catch (EOFWhileReadingLineException e) {
+            return false;
+        }
+    }
+
+    private static Response send(Socket client, String path) throws Exception {
+        client.getOutputStream().write(("GET %s HTTP/1.1%sHost: localhost%s%s".formatted(path, CRLF, CRLF, CRLF)).getBytes(US_ASCII));
+        client.getOutputStream().flush();
+        final var response = new Response();
+        response.read(client.getInputStream(), true);
+        response.getBody().read();
+        return response;
     }
 
     private void assertGatewayRejects() throws Exception {
