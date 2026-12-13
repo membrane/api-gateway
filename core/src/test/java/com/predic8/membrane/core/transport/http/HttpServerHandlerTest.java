@@ -500,7 +500,7 @@ class HttpServerHandlerTest {
         }
 
         @Test
-        void requestFieldsAreNotForwardedButMembranesOwnAre() throws Exception {
+        void requestFieldsAreNotForwardedButForwardingFieldsAre() throws Exception {
             final var forwarded = forward("""
                     GET / HTTP/1.1\r
                     Host: localhost\r
@@ -512,8 +512,11 @@ class HttpServerHandlerTest {
 
             final var header = forwarded.request().getHeader();
             assertNull(header.getFirstValue("X-Hop"));
-            assertNotNull(header.getFirstValue("X-Forwarded-For"));
-            assertFalse(header.getFirstValue("X-Forwarded-For").contains("192.0.2.1"));
+            // Kept although named in Connection, with Membrane's own entry appended
+            final var xForwardedFor = header.getFirstValue("X-Forwarded-For");
+            assertNotNull(xForwardedFor);
+            assertTrue(xForwardedFor.startsWith("192.0.2.1, "), xForwardedFor);
+            assertTrue(xForwardedFor.length() > "192.0.2.1, ".length(), xForwardedFor);
         }
 
         @Test
