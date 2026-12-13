@@ -21,7 +21,9 @@ import jakarta.mail.internet.ContentType;
 import jakarta.mail.internet.ParseException;
 
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON_CONTENT_TYPE;
@@ -58,14 +60,35 @@ public abstract class Message<T extends Body, S extends Message<T,S>> {
             }
         }
 
-        private final Map<HeaderKey,String> fields = new HashMap<>();
+        private final Map<HeaderKey, List<String>> fields = new HashMap<>();
 
+        /**
+         * Replaces all field lines of the header with one line.
+         */
         public void put(String key, String value) {
-            fields.put(new HeaderKey(key),value);
+            fields.put(new HeaderKey(key), new ArrayList<>(List.of(value)));
         }
 
+        /**
+         * Adds a field line, keeping the lines already present.
+         */
+        public void add(String key, String value) {
+            fields.computeIfAbsent(new HeaderKey(key), k -> new ArrayList<>()).add(value);
+        }
+
+        /**
+         * @return the field lines combined into one value separated by ", " (RFC 9110 §5.3), or null if absent
+         */
         public String get(String key) {
-            return fields.get(new HeaderKey(key));
+            final var lines = fields.get(new HeaderKey(key));
+            return lines == null ? null : String.join(", ", lines);
+        }
+
+        /**
+         * @return the field lines one by one, empty if absent
+         */
+        public List<String> getLines(String key) {
+            return List.copyOf(fields.getOrDefault(new HeaderKey(key), List.of()));
         }
 
         public int size() {

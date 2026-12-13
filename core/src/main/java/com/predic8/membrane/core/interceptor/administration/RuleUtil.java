@@ -14,18 +14,83 @@
 
 package com.predic8.membrane.core.interceptor.administration;
 
+import com.predic8.membrane.core.exchange.snapshots.*;
+import com.predic8.membrane.core.interceptor.administration.RuleUtil.Resolution.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 
+import java.util.*;
+
 public class RuleUtil {
-	public static String getRuleIdentifier(Proxy proxy) {
-		return proxy.toString() + (proxy.getKey().getPort() == -1 ? "" : ":" + proxy.getKey().getPort());
+
+	/**
+	 * The proxies an identifier refers to, see {@link #resolveRuleIdentifier(Router, String)}.
+	 */
+	public sealed interface Resolution {
+		record Found(Proxy proxy) implements Resolution {}
+
+		/**
+		 * Several proxies have the name and port the identifier gives.
+		 */
+		record Ambiguous(List<Proxy> proxies) implements Resolution {}
+
+		record NotFound() implements Resolution {}
 	}
 
-	public static Proxy findRuleByIdentifier(Router router, String name) {
-		for (Proxy proxy : router.getRuleManager().getRules()) {
-			if ( name.equals(getRuleIdentifier(proxy))) return proxy;
+	/**
+	 * The id of a proxy or, for a proxy without id, its name and port. The port is '*' for a proxy without port, so
+	 * the identifier of a proxy without id always contains a ':' and never equals an id, see {@link Proxy#checkId}.
+	 */
+	public static String getRuleIdentifier(Proxy proxy) {
+		if (proxy.getId() != null)
+			return proxy.getId();
+		return nameAndPort(proxy);
+	}
+
+	/**
+	 * For pages that only show a proxy. Besides the identifiers {@link #resolveRuleIdentifier(Router, String)}
+	 * resolves, takes the name and port of a proxy with id, because exchanges from a persistent store know only name
+	 * and port, see {@link FakeProxy}. If the identifier is ambiguous, the first of its proxies.
+	 */
+	public static Proxy findRuleByIdentifier(Router router, String identifier) {
+		final var current = resolveRuleIdentifier(router, identifier);
+		final var resolution = current instanceof NotFound && identifier != null
+				? proxiesWithNameAndPort(router.getRuleManager().getRules(), identifier, true)
+				: current;
+		return switch (resolution) {
+			case Found(var proxy) -> proxy;
+			case Ambiguous(var proxies) -> proxies.getFirst();
+			case NotFound() -> null;
+		};
+	}
+
+	/**
+	 * Resolves an identifier from {@link #getRuleIdentifier(Proxy)}, for actions that change a proxy. As names are
+	 * not unique, several proxies without id can have the same name and port.
+	 */
+	public static Resolution resolveRuleIdentifier(Router router, String identifier) {
+		if (identifier == null)
+			return new NotFound();
+		final var proxies = router.getRuleManager().getRules();
+		for (Proxy proxy : proxies) {
+			if (identifier.equals(proxy.getId())) return new Found(proxy);
 		}
-		return null;
+		return proxiesWithNameAndPort(proxies, identifier, false);
+	}
+
+	private static Resolution proxiesWithNameAndPort(List<Proxy> proxies, String identifier, boolean withId) {
+		final var matches = proxies.stream()
+				.filter(proxy -> (proxy.getId() != null) == withId && identifier.equals(nameAndPort(proxy)))
+				.toList();
+		return switch (matches.size()) {
+			case 0 -> new NotFound();
+			case 1 -> new Found(matches.getFirst());
+			default -> new Ambiguous(matches);
+		};
+	}
+
+	private static String nameAndPort(Proxy proxy) {
+		final var port = proxy.getKey().getPort();
+		return proxy + ":" + (port == -1 ? "*" : port);
 	}
 }

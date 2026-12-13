@@ -28,7 +28,7 @@ public class Request<T extends Body> extends Message<T, Request<T>> {
 
     private final String method;
     private String path;
-    private Map<String, String> pathParameters;
+    private Map<String, String> undecodedPathParameters;
 
     private List<SecurityScheme> securitySchemes = emptyList();
 
@@ -124,8 +124,11 @@ public class Request<T extends Body> extends Message<T, Request<T>> {
         this.scopes = scopes;
     }
 
-    public Map<String, String> getPathParameters() {
-        return pathParameters;
+    /**
+     * @return the path parameters as they are in the path, not URL-decoded, see {@link UriTemplate#matchUndecoded(String)}
+     */
+    public Map<String, String> getUndecodedPathParameters() {
+        return undecodedPathParameters;
     }
 
     public List<SecurityScheme> getSecuritySchemes() {
@@ -144,8 +147,8 @@ public class Request<T extends Body> extends Message<T, Request<T>> {
      * @return true if the path matches the template. Only then the path parameters are set.
      */
     public boolean parsePathParameters(UriTemplate uriTemplate) {
-        final var parameters = uriTemplate.match(path);
-        parameters.ifPresent(p -> pathParameters = p);
+        final var parameters = uriTemplate.matchUndecoded(path);
+        parameters.ifPresent(p -> undecodedPathParameters = p);
         return parameters.isPresent();
     }
 
@@ -154,7 +157,7 @@ public class Request<T extends Body> extends Message<T, Request<T>> {
         return "Request{" +
                "method='" + method + '\'' +
                ", path='" + path + '\'' +
-               ", pathParameters=" + pathParameters +
+               ", undecodedPathParameters=" + undecodedPathParameters +
                ", securityScheme=" + securitySchemes +
                ", scopes=" + scopes +
                '}';

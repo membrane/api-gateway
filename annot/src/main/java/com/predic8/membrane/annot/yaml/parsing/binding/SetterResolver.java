@@ -30,6 +30,7 @@ import static com.predic8.membrane.annot.yaml.McYamlIntrospector.findSetterForKe
 import static com.predic8.membrane.annot.yaml.McYamlIntrospector.hasAttributes;
 import static com.predic8.membrane.annot.yaml.McYamlIntrospector.hasChildren;
 import static com.predic8.membrane.annot.yaml.McYamlIntrospector.hasOtherAttributes;
+import static com.predic8.membrane.annot.yaml.McYamlIntrospector.isExcludedInherited;
 
 public final class SetterResolver {
 
@@ -63,6 +64,8 @@ public final class SetterResolver {
             if (setter == null)
                 throwCantFindException(ctx, clazz, key);
         }
+        if (isExcludedInherited(clazz, setter))
+            throwCantFindException(ctx, clazz, key);
         return new ResolvedSetter(setter, beanClass);
     }
 
