@@ -14,20 +14,32 @@
 
 package com.predic8.membrane.core.cli;
 
+import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
+import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.router.YamlRouterBootstrap;
 import com.predic8.membrane.test.TestAppender;
 import org.apache.commons.cli.ParseException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
+import static com.predic8.membrane.annot.yaml.spel.PropsPropertyAccessor.setProperties;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RouterCLITest {
@@ -160,6 +172,133 @@ class RouterCLITest {
             }
             logger.removeAppender(appender);
             appender.stop();
+        }
+    }
+
+    @Test
+    void propertiesOptionCanBeRepeated() throws ParseException {
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"--properties", "a.properties", "-c", "apis.yaml", "--properties", "b.properties"});
+
+        assertEquals(List.of("a.properties", "b.properties"), cl.getCommand().getOptionValues("properties"));
+    }
+
+    @Test
+    void propertiesOptionIsAcceptedByStart() throws ParseException {
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"start", "--properties", "a.properties"});
+
+        assertEquals(List.of("a.properties"), cl.getCommand().getOptionValues("properties"));
+    }
+
+    @Test
+    void noPropertiesOption() throws ParseException {
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"-c", "apis.yaml"});
+
+        assertEquals(List.of(), cl.getCommand().getOptionValues("properties"));
+        assertEquals(Map.of(), RouterCLI.loadPropertyFiles(List.of()));
+    }
+
+    @Test
+    void laterPropertyFileOverridesEarlierOne(@TempDir Path dir) throws IOException {
+        final var first = Files.writeString(dir.resolve("first.properties"), "host=example.com\nport=8080\n");
+        final var second = Files.writeString(dir.resolve("second.properties"), "port=9090\ndb.url=jdbc:h2:mem:test\n");
+
+        assertEquals(Map.of("host", "example.com", "port", "9090", "db.url", "jdbc:h2:mem:test"),
+                RouterCLI.loadPropertyFiles(List.of(first.toString(), second.toString())));
+    }
+
+    @Test
+    void propertyFilesAreReadAsUtf8(@TempDir Path dir) throws IOException {
+        final var file = Files.writeString(dir.resolve("app.properties"), "grüße=Grüße aus Bonn\n", UTF_8);
+
+        assertEquals(Map.of("grüße", "Grüße aus Bonn"), RouterCLI.loadPropertyFiles(List.of(file.toString())));
+    }
+
+    @Test
+    void byteOrderMarkIsNotPartOfTheFirstKey(@TempDir Path dir) throws IOException {
+        final var first = Files.writeString(dir.resolve("first.properties"), "level=debug\n");
+        final var second = Files.writeString(dir.resolve("second.properties"), "﻿level=info\n", UTF_8);
+
+        assertEquals(Map.of("level", "info"), RouterCLI.loadPropertyFiles(List.of(first.toString(), second.toString())));
+    }
+
+    @Test
+    void missingPropertyFile(@TempDir Path dir) {
+        final var missing = dir.resolve("missing.properties").toString();
+
+        assertEquals("Properties file '%s' not found.".formatted(missing),
+                assertThrows(InvalidOptionValueException.class, () -> RouterCLI.loadPropertyFiles(List.of(missing))).getMessage());
+    }
+
+    @Test
+    void propertyFileThatIsNotUtf8(@TempDir Path dir) throws IOException {
+        final var file = Files.writeString(dir.resolve("latin1.properties"), "greeting=Grüße\n", ISO_8859_1).toString();
+
+        assertEquals("Properties file '%s' is not valid UTF-8.".formatted(file),
+                assertThrows(InvalidOptionValueException.class, () -> RouterCLI.loadPropertyFiles(List.of(file))).getMessage());
+    }
+
+    @Test
+    void configurationUsesProperties(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: "#{props.port}"
+                  path:
+                    uri: "#{props['api.path']}"
+                  flow:
+                    - return:
+                        status: 200
+                """);
+        setProperties(Map.of("port", "3456", "api.path", "/fruits"));
+        try {
+            final var router = new DefaultRouter();
+            YamlRouterBootstrap.loadIntoRouter(router, config.toString());
+
+            final var api = (APIProxy) router.getRuleManager().getRules().getFirst();
+            assertEquals(3456, api.getKey().getPort());
+            assertEquals("/fruits", api.getKey().getPath());
+        } finally {
+            setProperties(Map.of());
+        }
+    }
+
+    @Test
+    void dryRunEvaluatesPropertyForEnumValue(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                  flow:
+                    - log:
+                        level: "#{props.level}"
+                """);
+        final var properties = Files.writeString(dir.resolve("app.properties"), "level=INFO");
+        setProperties(RouterCLI.loadPropertyFiles(List.of(properties.toString())));
+        try {
+            assertDoesNotThrow(() -> RouterCLI.verifyConfiguration(config.toString()));
+        } finally {
+            setProperties(Map.of());
+        }
+    }
+
+    @Test
+    void dryRunEvaluatesPropertyForEnumListItem(@TempDir Path dir) throws Exception {
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                  flow:
+                    - wsSecurity:
+                        validate:
+                          - decrypt:
+                              allowedLegacyAlgorithms: ["#{props.algorithm}"]
+                """);
+        final var properties = Files.writeString(dir.resolve("app.properties"), "algorithm=aes256_cbc");
+        setProperties(RouterCLI.loadPropertyFiles(List.of(properties.toString())));
+        try {
+            assertDoesNotThrow(() -> RouterCLI.verifyConfiguration(config.toString()));
+        } finally {
+            setProperties(Map.of());
         }
     }
 }

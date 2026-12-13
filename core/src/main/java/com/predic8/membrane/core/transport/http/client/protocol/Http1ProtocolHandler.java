@@ -65,28 +65,43 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
     @Override
     public void handle(Exchange exchange, OutgoingConnectionType ct, HostColonPort target) throws Exception {
 
-        // 100 - Continue
-        if (answerConnectRequest(exchange, ct))
-            return;
+        // Also for a CONNECT, which goes to a proxy if one is configured
+        replaceConnectionOptions(exchange.getRequest());
 
-        // TODO only for HTTP1 ?
-        ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
+        final boolean bodyUnsent;
+        try {
+            // 100 - Continue
+            if (answerConnectRequest(exchange, ct))
+                return;
 
-        trace(exchange.getRequest());
+            // TODO only for HTTP1 ?
+            ct.con().socket.setSoTimeout(configuration.getConnection().getSoTimeout());
 
-        exchange.getRequest().write(ct.con().out, retainBodyForRetry());
+            trace(exchange.getRequest());
 
-        // TODO only for HTTP1 ?
-        exchange.setTimeReqSent(currentTimeMillis());
+            exchange.getRequest().write(ct.con().out, retainBodyForRetry());
 
-        http10ShutDown(exchange, ct.con());
+            // TODO only for HTTP1 ?
+            exchange.setTimeReqSent(currentTimeMillis());
 
-        exchange.setResponse(responseReader.read(exchange, ct));
+            http10ShutDown(exchange, ct.con());
 
-        trace(exchange.getResponse());
+            exchange.setResponse(responseReader.read(exchange, ct));
 
-        readFinalResponse(exchange, ct.con());
+            trace(exchange.getResponse());
+
+            bodyUnsent = readFinalResponse(exchange, ct.con());
+        } catch (Exception e) {
+            // The request or the response is cut off, e.g. a response rejected while its header fields are read or a
+            // read that timed out. What is left of it would be read as the response to the next request on the
+            // connection: by a retry, or by the next request of a client connection the target connection is bound to.
+            // A failed CONNECT through a proxy sets up no tunnel, so nothing else would close the connection.
+            detachAndClose(exchange, ct.con());
+            throw e;
+        }
+        exchange.getResponse().removeFieldsNamedInConnection();
         closeIfContentLeftUnread(exchange, ct.con());
+        closeAfterResponseIfContentLeftUnsent(exchange.getRequest(), bodyUnsent, ct.con());
 
         // Only HTTP 1?
         exchange.setReceived();
@@ -94,6 +109,23 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         // Only HTTP 1?
         checkUpgradeResponse(exchange);
+    }
+
+    /**
+     * Sends the request with Membrane's own options for the backend connection instead of the client's (RFC 9110,
+     * section 7.6.1). A proxy behind Membrane would otherwise remove the fields the client named, among them fields
+     * Membrane added, such as <code>X-Forwarded-For</code>. An upgrade reaching this point was allowed, so it is sent
+     * on.
+     * <p>
+     * The request then shows what the backend got, which is also what decides whether the backend connection is
+     * kept. The client's own options were read when the request arrived, see
+     * {@link com.predic8.membrane.core.transport.http.HttpServerHandler}.
+     */
+    private static void replaceConnectionOptions(Request request) {
+        if (request.getHeader().getUpgradeProtocol() != null)
+            request.getHeader().replaceConnection(UPGRADE);
+        else
+            request.getHeader().replaceConnection();
     }
 
     @Override
@@ -120,12 +152,17 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             return;
 
         Connection tc = exchange.getTargetConnection();
-        if (tc == null)
-            return;
-
-        applyKeepAliveHeader(exchange.getResponse(), tc);
-        exchange.getResponse().addObserver(tc);
-        tc.setExchange(exchange);
+        if (tc != null) {
+            applyKeepAliveHeader(exchange.getResponse(), tc);
+            // Decided now: the fields that tell are removed below, or replaced when the response is sent on
+            tc.setReusable(exchange.canKeepConnectionAlive());
+            // Before the observer is added: a body that is already complete, e.g. of a 204, notifies it at once
+            tc.setExchange(exchange);
+            exchange.getResponse().addObserver(tc);
+        }
+        // Read for the backend connection by now. Connection stays until the response is sent on: a close also closes
+        // the client connection, see HttpServerHandler.
+        exchange.getResponse().getHeader().removeHopByHopFieldsExcept(CONNECTION);
     }
 
     private void applyKeepAliveHeader(Response response, Connection con) {
@@ -153,8 +190,11 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
      * RFC 9110 §15.2: a 1xx other than 101 is followed by the final response on the same connection.
      * Membrane does not relay interim responses, so they are dropped. The first 100 Continue releases a
      * body held back by <code>Expect: 100-continue</code>, whatever interim responses came before it.
+     *
+     * @return whether a body held back by <code>Expect: 100-continue</code> was never sent, because the final response
+     *         came without a 100 Continue
      */
-    private void readFinalResponse(Exchange exchange, Connection c) throws IOException, EndOfStreamException {
+    private boolean readFinalResponse(Exchange exchange, Connection c) throws IOException, EndOfStreamException {
         Response response = exchange.getResponse();
         boolean bodyPending = exchange.getRequest().getHeader().is100ContinueExpected();
         while (response.getStatusCode() < 200 && response.getStatusCode() >= 100 && response.getStatusCode() != 101) {
@@ -167,22 +207,41 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             }
             response.read(c.in, !exchange.getRequest().isHEADRequest());
         }
+        return bodyPending;
+    }
+
+    /**
+     * The request announced content that was held back by <code>Expect: 100-continue</code> and never sent, as the
+     * backend answered with a final status instead of 100 Continue. The backend may still read that content (RFC 9110,
+     * section 10.1.1), and would take the beginning of the next request on the connection for it. So the
+     * connection is closed once the response is complete.
+     */
+    private static void closeAfterResponseIfContentLeftUnsent(Request request, boolean bodyUnsent, Connection c) {
+        if (bodyUnsent && !request.shouldNotContainBody())
+            c.closeAfterResponse();
     }
 
     /**
      * The response was read without the content its framing announced, see {@link Response#hasUnreadContent()},
-     * so the connection is out of sync. It is detached before closing, as {@link Connection#close()} already
-     * hands it back to the connection manager. The response is complete by then, so a failing close must not
-     * turn it into an error.
+     * so the connection is out of sync.
      */
     private static void closeIfContentLeftUnread(Exchange exchange, Connection c) {
         if (!exchange.getResponse().hasUnreadContent())
             return;
+        detachAndClose(exchange, c);
+    }
+
+    /**
+     * Closes a connection that is out of sync. It is detached before closing, as {@link Connection#close()} already
+     * hands it back to the connection manager. A failing close must not replace the outcome of the exchange: the
+     * complete response, or the exception that cut it off.
+     */
+    private static void detachAndClose(Exchange exchange, Connection c) {
         exchange.setTargetConnection(null);
         try {
             c.close();
         } catch (IOException e) {
-            log.debug("Could not close connection with unread content: {}", e.getMessage());
+            log.debug("Could not close connection that is out of sync: {}", e.getMessage());
         }
     }
 
@@ -198,7 +257,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         if (!exchange.getRequest().isCONNECTRequest())
             return false;
 
-        if (configuration.getProxy() != null) {
+        if (ct.con().getProxyConfiguration() != null) {
             exchange.getRequest().write(ct.con().out, retainBodyForRetry());
             Response response = fromStream(ct.con().in, false);
             if (response.getStatusCode() > 299) {

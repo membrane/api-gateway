@@ -200,7 +200,7 @@ public class LokiExchangeStore extends AbstractPersistentExchangeStore {
 
     @Override
     public void removeAllExchanges(Proxy proxy) {
-        throw new UnsupportedOperationException("lokiExchangeStore cannot remove exchanges. Configure retention in Loki.");
+        // ignore: called when an API is removed or restarted, which must not fail. Retention is configured in Loki.
     }
 
     @Override

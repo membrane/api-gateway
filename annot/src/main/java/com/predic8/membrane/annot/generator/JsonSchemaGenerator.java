@@ -440,7 +440,8 @@ public class JsonSchemaGenerator extends AbstractGrammar {
 
     private AbstractSchema<?> scalarItemsSchema(ChildElementInfo childSpec) {
         if (childSpec.getTypeDeclaration().getKind() == ENUM) {
-            return new SchemaString(null).enumeration(getEnumConstants(childSpec));
+            // Suggest the constants, but allow other spellings and expressions like a single enum value does.
+            return anyOf(List.of(new SchemaString(null).enumeration(getEnumConstants(childSpec)), new SchemaString(null)));
         }
         return switch (getScalarSchemaKind(childSpec)) {
             case STRING, NONE -> SchemaFactory.from("string").type("string");

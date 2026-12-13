@@ -4,7 +4,9 @@
   response/request is a well-formed SOAP 1.1 fault before validating its <detail> content
   against the WSDL's own embedded schemas. This is not the full SOAP 1.1 envelope schema —
   only the Fault element is modeled, since that's the only part WSDLValidator validates
-  structurally.
+  structurally. WSDLValidator also accepts a fault that matches soap11-fault-wsi.xsd, which allows
+  xml:lang on faultstring. Both are needed: this shape alone rejects xml:lang, and the WS-I shape
+  alone rejects xsi:type="xs:string" on faultstring.
 -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            xmlns:tns="http://schemas.xmlsoap.org/soap/envelope/"

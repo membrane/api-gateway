@@ -38,6 +38,7 @@ public abstract class AbstractProxy implements Proxy {
     private static final Logger log = LoggerFactory.getLogger(AbstractProxy.class.getName());
 
     protected String name = "";
+    private String id;
     protected RuleKey key;
 
     protected List<Interceptor> interceptors = new ArrayList<>();
@@ -64,13 +65,16 @@ public abstract class AbstractProxy implements Proxy {
         return interceptors;
     }
 
+    /**
+     * @description Plugins that process each request in the given order, and each response in reverse order.
+     */
     @MCChildElement(allowForeign = true, order = 100)
     public void setFlow(List<Interceptor> flow) {
         this.interceptors = flow;
     }
 
     public String getName() {
-        return StringUtils.defaultIfEmpty(name, getKey() != null ? getKey().toString() : "");
+        return StringUtils.defaultIfEmpty(StringUtils.defaultIfEmpty(name, id), getKey() != null ? getKey().toString() : "");
     }
 
     public RuleKey getKey() {
@@ -79,7 +83,8 @@ public abstract class AbstractProxy implements Proxy {
 
     /**
      * @description The name of the proxy or API.
-     * @default By default, a name will be automatically generated from the target, openapi, etc.
+     * @default Taken from the OpenAPI title, the WSDL service name or the topic or queue of a Kafka or JMS consumer
+     * if there is one, otherwise the id, otherwise generated from host, port and path.
      */
     @MCAttribute
     public void setName(String name) {
@@ -88,6 +93,21 @@ public abstract class AbstractProxy implements Proxy {
 
     public void setKey(RuleKey ruleKey) {
         this.key = ruleKey;
+    }
+
+    public String getId() {
+        return id;
+    }
+
+    /**
+     * @description Identifier of the proxy or API, unique within the gateway. Used wherever the API is referenced,
+     * for example in the admin console and when routing to it internally. May contain letters, digits and
+     * <code>-</code>, <code>.</code>, <code>_</code> and <code>~</code>.
+     * @example order-api
+     */
+    @MCAttribute
+    public void setId(String id) {
+        this.id = Proxy.checkId(id);
     }
 
     /**

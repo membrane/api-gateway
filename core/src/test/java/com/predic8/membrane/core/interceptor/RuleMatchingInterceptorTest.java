@@ -46,6 +46,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetAddress;
 
+import static com.predic8.membrane.core.http.Header.X_FORWARDED_FOR;
 import static com.predic8.membrane.core.http.Header.HOST;
 import static com.predic8.membrane.core.http.Header.X_FORWARDED_HOST;
 import static com.predic8.membrane.core.http.Header.X_FORWARDED_PROTO;
@@ -272,6 +273,53 @@ class RuleMatchingInterceptorTest {
 
         assertEquals(expectedApi, exc.getProxy().getName());
         assertEquals(uri, exc.getRequest().getUri());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/eu/ws//resource",
+            "/eu/ws//resource/x",
+            "/eu/ws/resource",
+            "//eu//ws///resource",
+            "/eu;v=1/ws//resource",
+    })
+    @DisplayName("A configured path with duplicate slashes is compared with them merged, like the request")
+    void configuredPathWithDuplicateSlashesMatches(String uri) {
+        final var api = addApi("/eu/ws//resource");
+        // Request.get() would parse "//eu" as a URL with the host "eu", the HTTP parser keeps the target as sent
+        final var exc = new Request.Builder().method("GET").uri(uri).buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        assertSame(api, exc.getProxy());
+        assertEquals(uri, exc.getRequest().getUri());
+    }
+
+    @Test
+    @DisplayName("A configured path with path parameters is compared without them, like the request")
+    void configuredPathWithPathParametersMatches() throws Exception {
+        final var api = addApi("/eu;v=1/ws");
+        final var exc = get("/eu;v=1/ws/resource").buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        assertSame(api, exc.getProxy());
+        assertEquals("/eu;v=1/ws/resource", exc.getRequest().getUri());
+    }
+
+    /**
+     * Adds an API in front of the catch-all API, so a request that doesn't match it goes to the catch-all API.
+     */
+    private APIProxy addApi(String path) {
+        final var api = new APIProxy();
+        api.setName(path);
+        api.setPath(new Path(false, path));
+        api.init(router);
+        final var ruleManager = router.getRuleManager();
+        ruleManager.removeRule(catchAll);
+        ruleManager.addProxy(api, MANUAL);
+        ruleManager.addProxy(catchAll, MANUAL);
+        return api;
     }
 
     @ParameterizedTest
@@ -688,6 +736,17 @@ class RuleMatchingInterceptorTest {
 
         assertSame(proxyRule, exc.getProxy());
         assertEquals("http://example.com/a\\b", exc.getRequest().getUri());
+    }
+
+    @Test
+    @DisplayName("All received X-Forwarded-For field lines are kept when the peer address is appended")
+    void xForwardedForKeepsEveryFieldLine() throws Exception {
+        final var exc = get("/x").header(X_FORWARDED_FOR, "198.51.100.7").header(X_FORWARDED_FOR, "203.0.113.5").buildExchange();
+        exc.setRemoteAddrIp("10.0.0.2");
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        assertArrayEquals(new String[]{"198.51.100.7,203.0.113.5, 10.0.0.2"}, exc.getRequest().getHeader().getValues(new HeaderName(X_FORWARDED_FOR)).stream().map(HeaderField::getValue).toArray());
     }
 
     /**

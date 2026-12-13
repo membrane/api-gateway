@@ -24,9 +24,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
@@ -84,6 +87,30 @@ class HeaderTest {
         assertNull(h.getFirstValue("X-Foo"));
         assertEquals(1, h.getAllHeaderFields().length);
         assertEquals("example.com", h.getFirstValue("Host"));
+    }
+
+    @Test
+    void removeFieldsWithSeveralNamesRemovesEveryMatchIgnoringCase() {
+        final var h = new Header();
+        h.add("X-Foo", "1");
+        h.add("Host", "example.com");
+        h.add("x-bar", "2");
+        h.add("X-FOO", "3");
+
+        h.removeFields(List.of("x-foo", "X-Bar", "X-FOO", "X-Absent"));
+
+        assertEquals(1, h.getAllHeaderFields().length);
+        assertEquals("example.com", h.getFirstValue("Host"));
+    }
+
+    @Test
+    void removeFieldsWithNoNamesKeepsEveryField() {
+        final var h = new Header();
+        h.add("X-Foo", "1");
+
+        h.removeFields(List.of());
+
+        assertEquals("1", h.getFirstValue("X-Foo"));
     }
 
     /**
@@ -360,6 +387,62 @@ class HeaderTest {
         @Test
         void missingContentTypeIsNotMultipart() {
             assertFalse(new Header().isMultipart());
+        }
+    }
+
+    @Nested
+    class IsContentTypeAmbiguous {
+        @ParameterizedTest
+        @ValueSource(strings = {"application/json", "text/xml; charset=utf-8", "multipart/form-data; boundary=abc"})
+        void singleParsableTypeIsNotAmbiguous(String contentType) {
+            final var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertFalse(h.isContentTypeAmbiguous());
+        }
+
+        @Test
+        void missingContentTypeIsNotAmbiguous() {
+            assertFalse(new Header().isContentTypeAmbiguous());
+        }
+
+        /**
+         * The parameters do not parse, but they change nothing about the content: the type and subtype
+         * decide.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"application/soap+xml; action=http://x/y", "application/json;;foo=bar", "application/xml; utf-8", "application/json; charset"})
+        void typeWithBrokenParametersIsNotAmbiguous(String contentType) {
+            final var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertFalse(h.isContentTypeAmbiguous());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"image/png,application/json", "image/png; charset=utf-8,application/json", "json", "application/", "multipart/form-data;;boundary=abc"})
+        void unparsableTypeIsAmbiguous(String contentType) {
+            final var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertTrue(h.isContentTypeAmbiguous());
+        }
+
+        /**
+         * Other parsers may skip the broken parameters and keep the charset, which the type and subtype
+         * alone do not carry, as Spring's does for <code>application/json;;charset=utf-8</code>.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y"})
+        void charsetAmongBrokenParametersIsAmbiguous(String contentType) {
+            final var h = new Header();
+            h.add(CONTENT_TYPE, contentType);
+            assertTrue(h.isContentTypeAmbiguous());
+        }
+
+        @Test
+        void severalLinesAreAmbiguous() {
+            final var h = new Header();
+            h.add(CONTENT_TYPE, "application/json");
+            h.add(CONTENT_TYPE, "application/json");
+            assertTrue(h.isContentTypeAmbiguous());
         }
     }
 
@@ -681,6 +764,60 @@ class HeaderTest {
         }
 
         /**
+         * RFC 9110 5.5: a field value with NUL is rejected. A backend that reads the value as a C
+         * string ends it at the NUL and sees a different value than Membrane does.
+         */
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void nulInAFieldValueIsRejected(boolean response) {
+            final var e = assertThrows(MalformedHeaderException.class, () -> new Header(convertMessage("""
+                    X-Api-Key: secret\u0000more
+
+                    """), response));
+
+            assertTrue(e.getMessage().contains("X-Api-Key"), e.getMessage());
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+        }
+
+        @Test
+        void maxHeaderFieldsAreAccepted() throws Exception {
+            assertEquals(MAX_HEADER_FIELDS, new Header(fields(MAX_HEADER_FIELDS)).getAllHeaderFields().length);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void moreThanMaxHeaderFieldsAreRejected(boolean response) {
+            assertThrows(TooManyHeaderFieldsException.class, () -> new Header(fields(MAX_HEADER_FIELDS + 1), response));
+        }
+
+        /**
+         * Zero or less turns the limit off, as for the maximum line length.
+         */
+        @ParameterizedTest
+        @ValueSource(ints = {0, -1})
+        void noLimitWithZeroOrLessMaxFields(int maxFields) throws Exception {
+            assertEquals(MAX_HEADER_FIELDS + 1, new Header(fields(MAX_HEADER_FIELDS + 1), false, maxFields).getAllHeaderFields().length);
+        }
+
+        private static InputStream fields(int count) {
+            final var sb = new StringBuilder();
+            for (var i = 0; i < count; i++)
+                sb.append("X-%d: v\n".formatted(i));
+            return convertMessage(sb.append("\n").toString());
+        }
+
+        /**
+         * RFC 9110 5.5 allows a recipient to keep other control characters.
+         */
+        @Test
+        void otherControlCharacterInAFieldValueIsAccepted() throws Exception {
+            assertEquals("a\u001Bb", new Header(convertMessage("""
+                    X-Foo: a\u001Bb
+
+                    """)).getFirstValue("X-Foo"));
+        }
+
+        /**
          * Whitespace after the colon is the optional whitespace RFC 9112 5.1 allows, so rejecting
          * the whitespace before the colon must not start rejecting this too.
          */
@@ -821,6 +958,203 @@ class HeaderTest {
             return Arrays.stream(h.getAllHeaderFields())
                     .map(f -> f.getHeaderName() + ": " + f.getValue())
                     .toList();
+        }
+    }
+
+    @Nested
+    class IsConnectionClose {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"close", "Close", "close, X-Foo", "keep-alive, close", "X-Foo,close"})
+        void closeAmongTheOptions(String value) {
+            final var h = new Header();
+            h.add(CONNECTION, value);
+            assertTrue(h.isConnectionClose());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"keep-alive", "X-Foo", "closed", "keep-alive, X-Close"})
+        void noCloseOption(String value) {
+            final var h = new Header();
+            h.add(CONNECTION, value);
+            assertFalse(h.isConnectionClose());
+        }
+
+        @Test
+        void noConnectionField() {
+            assertFalse(new Header().isConnectionClose());
+        }
+
+        @Test
+        void closeInALaterLine() {
+            final var h = new Header();
+            h.add(CONNECTION, "X-Foo");
+            h.add(CONNECTION, "close");
+            assertTrue(h.isConnectionClose());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"close", "close, X-Foo", "keep-alive, close"})
+        void proxyConnectionClose(String value) {
+            final var h = new Header();
+            h.add(PROXY_CONNECTION, value);
+            assertTrue(h.isProxyConnectionClose());
+        }
+
+        @Test
+        void proxyConnectionKeepAlive() {
+            final var h = new Header();
+            h.add(PROXY_CONNECTION, "keep-alive");
+            assertFalse(h.isProxyConnectionClose());
+        }
+    }
+
+    @Nested
+    class RemoveFieldsNamedInConnection {
+
+        @Test
+        void removesNamedFieldsOfEveryConnectionLineIgnoringCase() {
+            final var h = new Header();
+            h.add(CONNECTION, "close, X-Hop");
+            h.add(CONNECTION, "x-other");
+            h.add("x-hop", "1");
+            h.add("X-Other", "2");
+            h.add("X-Other", "3");
+            h.add("X-Kept", "4");
+
+            h.removeFieldsNamedInConnection();
+
+            assertNull(h.getFirstValue("X-Hop"));
+            assertNull(h.getFirstValue("X-Other"));
+            assertEquals("4", h.getFirstValue("X-Kept"));
+            assertEquals(List.of("close, X-Hop", "x-other"), h.getValues(new HeaderName(CONNECTION)).stream().map(HeaderField::getValue).toList());
+        }
+
+        /**
+         * Membrane reads these itself: the fixed hop-by-hop fields for its own connections, the framing of the body
+         * that was already read, and Host for routing.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {CONNECTION, KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer", UPGRADE, CONTENT_LENGTH, TRANSFER_ENCODING, HOST})
+        void keepsFieldsMembraneReadsItself(String name) {
+            final var h = new Header();
+            h.add(CONNECTION, name);
+            h.add(name, "value");
+
+            h.removeFieldsNamedInConnection();
+
+            assertNotNull(h.getFirstValue(name));
+        }
+
+        /**
+         * A front proxy that passes the client's <code>Connection</code> on unchanged must not lose the forwarding
+         * fields it added: Membrane and the backend base trust decisions on them.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {X_FORWARDED_FOR, X_FORWARDED_HOST, X_FORWARDED_PROTO, "Forwarded", "x-forwarded-for"})
+        void keepsForwardingFieldsOfAFrontProxy(String name) {
+            final var h = new Header();
+            h.add(CONNECTION, "keep-alive, " + name);
+            h.add(name, "value");
+
+            h.removeFieldsNamedInConnection();
+
+            assertEquals("value", h.getFirstValue(name));
+        }
+
+        @Test
+        void withoutConnectionNothingIsRemoved() {
+            final var h = new Header();
+            h.add("X-Kept", "1");
+
+            h.removeFieldsNamedInConnection();
+
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+    }
+
+    @Nested
+    class RemoveHopByHopFieldsExcept {
+
+        @Test
+        void removesEveryFixedHopByHopFieldButTheKeptOnes() {
+            final var h = hopByHopFieldsAnd("close, X-Foo");
+
+            h.removeHopByHopFieldsExcept(CONNECTION, "upgrade");
+
+            assertEquals("close, X-Foo", h.getFirstValue(CONNECTION));
+            assertEquals("websocket", h.getFirstValue(UPGRADE));
+            assertAll(Stream.of(KEEP_ALIVE, PROXY_CONNECTION, "TE", "Trailer")
+                    .map(name -> () -> assertNull(h.getFirstValue(name), name)));
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+
+        @Test
+        void withoutExceptionsRemovesThemAll() {
+            final var h = hopByHopFieldsAnd("close");
+
+            h.removeHopByHopFieldsExcept();
+
+            assertAll(HOP_BY_HOP_HEADERS.stream().map(name -> () -> assertNull(h.getFirstValue(name), name)));
+            assertEquals("1", h.getFirstValue("X-Kept"));
+        }
+
+        private static Header hopByHopFieldsAnd(String connection) {
+            final var h = new Header();
+            h.add(CONNECTION, connection);
+            h.add(KEEP_ALIVE, "timeout=5");
+            h.add(PROXY_CONNECTION, "keep-alive");
+            h.add("TE", "trailers");
+            h.add("Trailer", "X-Checksum");
+            h.add(UPGRADE, "websocket");
+            h.add("X-Kept", "1");
+            return h;
+        }
+    }
+
+    @Nested
+    class ReplaceConnection {
+
+        @Test
+        void replacesEveryLineWithTheGivenOptions() {
+            final var h = new Header();
+            h.add(CONNECTION, "keep-alive, X-Foo");
+            h.add(CONNECTION, "Upgrade");
+
+            h.replaceConnection(UPGRADE);
+
+            assertEquals(List.of(UPGRADE), h.getValues(new HeaderName(CONNECTION)).stream().map(HeaderField::getValue).toList());
+        }
+
+        @Test
+        void withoutOptionsRemovesConnection() {
+            final var h = new Header();
+            h.add(CONNECTION, "close, X-Foo");
+
+            h.replaceConnection();
+
+            assertNull(h.getFirstValue(CONNECTION));
+        }
+    }
+
+    @Nested
+    class GetHopByHopHeaders {
+
+        private static final Set<String> FIXED = Set.of("connection", "keep-alive", "proxy-connection", "te", "trailer", "upgrade");
+
+        @Test
+        void fixedFieldsWithoutConnection() {
+            assertEquals(FIXED, new Header().getHopByHopHeaders());
+        }
+
+        @Test
+        void fieldsNamedInEveryConnectionLineInLowerCase() {
+            final var h = new Header();
+            h.add(CONNECTION, "Upgrade, X-Hop");
+            h.add(CONNECTION, "x-other");
+            final var expected = new HashSet<>(FIXED);
+            expected.addAll(List.of("x-hop", "x-other"));
+            assertEquals(expected, h.getHopByHopHeaders());
         }
     }
 

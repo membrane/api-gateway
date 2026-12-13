@@ -26,6 +26,7 @@ import static java.nio.charset.StandardCharsets.*;
 
 /**
  * @description Replaces a JSON value at the configured JSONPath with a static string.
+ * @topic 2. Enterprise Integration Patterns
  * @yaml
  * <pre><code>
  *  api:

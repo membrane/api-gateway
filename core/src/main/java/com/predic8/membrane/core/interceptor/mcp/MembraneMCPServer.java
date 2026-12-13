@@ -53,6 +53,7 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
  * - Is the Membrane instance healthy?
  * - Give me a summary about the requests
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/10-MCP-Server.yaml">tutorials/mcp/10-MCP-Server.yaml</a>.</p>
+ * @topic 10. AI
  * @yaml
  * <pre><code>
  * api:

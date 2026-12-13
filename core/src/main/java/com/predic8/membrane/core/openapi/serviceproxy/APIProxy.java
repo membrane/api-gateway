@@ -122,7 +122,6 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
     private Language language = SPEL;
     private ExchangeExpression exchangeExpression;
     private String test;
-    private String id;
     private ApiDescription description;
     private XmlConfig xmlConfig;
 
@@ -337,22 +336,8 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
         this.test = test;
     }
 
-    public String getId() {
-        return id;
-    }
-
     public ApiDescription getDescription() {
         return description;
-    }
-
-    /**
-     * @description Identifier for this API. Overrides the auto-generated entry id used for this API
-     * in the published <code>apis.json</code> catalog; otherwise an id is derived from the API's key.
-     * @example order-api
-     */
-    @MCAttribute
-    public void setId(String id) {
-        this.id = id;
     }
 
     /**

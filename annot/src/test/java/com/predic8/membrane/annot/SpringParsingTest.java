@@ -26,6 +26,8 @@ import static com.predic8.membrane.annot.SpringConfigurationXSDGeneratingAnnotat
 import static com.predic8.membrane.annot.util.CompilerHelper.*;
 import static com.predic8.membrane.annot.util.StructureAssertionUtil.*;
 import static com.predic8.membrane.annot.util.StructureAssertionUtil.clazz;
+import static com.predic8.membrane.common.ExceptionUtil.getRootCause;
+import static org.junit.jupiter.api.Assertions.*;
 
 public class SpringParsingTest {
 
@@ -58,6 +60,36 @@ public class SpringParsingTest {
         parseXML(result, wrapSpring("""
                 <demo />
                 """));
+    }
+
+    @Test
+    void excludedInheritedAttributeIsRejected() {
+        var sources = splitSources(MC_MAIN_DEMO + """
+        package com.predic8.membrane.demo;
+        import com.predic8.membrane.annot.*;
+        public abstract class Base {
+            @MCAttribute
+            public void setPort(int port) {}
+            @MCAttribute
+            public void setLabel(String label) {}
+        }
+        ---
+        package com.predic8.membrane.demo;
+        import com.predic8.membrane.annot.*;
+        @MCElement(name="demo", excludeInherited = {"port"})
+        public class DemoElement extends Base {
+        }
+        """);
+        var result = CompilerHelper.compile(sources, false);
+        assertCompilerResult(true, result);
+
+        parseXML(result, wrapSpring("""
+                <demo label="a" />
+                """));
+        var e = assertThrows(RuntimeException.class, () -> parseXML(result, wrapSpring("""
+                <demo port="2000" />
+                """)));
+        assertTrue(getRootCause(e).getMessage().contains("'port'"), () -> getRootCause(e).getMessage());
     }
 
     @Test

@@ -25,6 +25,7 @@ import com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionIn
 import com.predic8.membrane.core.interceptor.protection.Origin;
 import com.predic8.membrane.core.interceptor.xmlprotection.XMLProtectionResult.Rejected;
 import com.predic8.membrane.core.interceptor.xmlprotection.XMLProtectionResult.Rewritten;
+import jakarta.mail.internet.ParseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +41,7 @@ import static com.predic8.membrane.core.http.MimeType.isXML;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.xmlprotection.XMLLimits.UNLIMITED;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.xml.parser.HardenedStaxInputFactory.dtdAwareInputFactory;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -110,6 +112,10 @@ public class XMLProtectionInterceptor extends AbstractBodyProtectionInterceptor 
             // would blame the document for a transport or Content-Encoding failure. Let the flow
             // controller describe it, which also tells a client body from a backend body.
             throw e;
+        } catch (ParseException e) {
+            // protect() parses the Content-Type to tell whether the body is multipart. A Content-Type
+            // that does not parse is the sender's fault: 400, as jsonProtection answers.
+            return rejectUnprocessableBody(exc, Origin.body(exc.getRequest().getHeader()), "Invalid Content-Type: " + e.getMessage());
         } catch (Exception e) {
             log.info("Could not inspect the XML body: {}", e.getMessage());
             log.debug("", e);
@@ -163,6 +169,10 @@ public class XMLProtectionInterceptor extends AbstractBodyProtectionInterceptor 
             // XMLProtector uses once past the declaration: a broken or unsupported encoding
             // attribute is not a security concern, so telling the sender what to fix is safe here.
             return Inspection.failed(reject(exc, Rejected.at("XML declaration has an invalid or unsupported encoding", e), origin));
+        } catch (IllegalArgumentException e) {
+            // Charset.forName() with a charset Java does not know or a name that is not legal, e.g.
+            // from the Content-Type: the sender's to fix, like a broken encoding declaration.
+            return Inspection.failed(reject(exc, new Rejected("Unsupported charset: " + escapeControlCharsForLog(e.getMessage())), origin));
         }
         return scanAndRewrite(exc, document.get(), charset, origin);
     }
@@ -252,7 +262,7 @@ public class XMLProtectionInterceptor extends AbstractBodyProtectionInterceptor 
      */
     @Override
     protected Outcome rejectUnprocessableBody(Exchange exc, Origin origin, String reason) {
-        log.info("Request was rejected by XML protection: {}", reason);
+        log.info("Request was rejected by XML protection: {}", escapeControlCharsForLog(reason));
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .title("Request discarded by xmlProtection")
                 .status(400)

@@ -106,6 +106,32 @@ public class GenericYamlParserTest {
         assertTrue(e.getMessage().contains("port"), e.getMessage());
     }
 
+    @Test
+    void idIsParsedOnServiceProxy() {
+        final var proxy = GenericYamlParser.createAndPopulateNode(
+                new ParsingContext<>("serviceProxy", new TestBeanRegistry(), K8S_HELPER, null, null, null),
+                ServiceProxy.class,
+                parse("""
+                        id: order-proxy
+                        port: 2000
+                        """));
+        assertEquals("order-proxy", proxy.getId());
+    }
+
+    @Test
+    void idIsParsedOnSSLProxy() {
+        final var proxy = GenericYamlParser.createAndPopulateNode(
+                new ParsingContext<>("sslProxy", new TestBeanRegistry(), K8S_HELPER, null, null, null),
+                SSLProxy.class,
+                parse("""
+                        id: tls-edge
+                        host: api.example.com
+                        target:
+                          host: localhost
+                        """));
+        assertEquals("tls-edge", proxy.getId());
+    }
+
     private static List<BeanDefinition> parseMembraneResources(String yaml) throws IOException {
         return GenericYamlParser.parseMembraneResources(new ByteArrayInputStream(yaml.getBytes(UTF_8)), K8S_HELPER, null);
     }
@@ -238,6 +264,27 @@ public class GenericYamlParserTest {
                             assertEquals("bar", c.getValue());
                             assertInstanceOf(Boolean.class, c.isSecure());
                             assertFalse(c.isSecure());
+                        }
+                ),
+                ok(
+                        "call_proxy_noProxy_list",
+                        """
+                        flow:
+                          - call:
+                              url: http://localhost:3000
+                              httpClientConfig:
+                                proxy:
+                                  host: proxy.example.com
+                                  port: 3128
+                                  noProxy:
+                                    - localhost
+                                    - 10.0.0.0/8
+                        """,
+                        a -> {
+                            final var proxy = ((CallInterceptor) a.getFlow().getFirst()).getHttpClientConfig().getProxy();
+                            assertEquals(List.of("localhost", "10.0.0.0/8"), proxy.getNoProxy());
+                            assertTrue(proxy.isBypassed("10.1.2.3"));
+                            assertFalse(proxy.isBypassed("example.com"));
                         }
                 ),
                 ok(

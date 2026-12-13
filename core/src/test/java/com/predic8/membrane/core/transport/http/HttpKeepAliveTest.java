@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.*;
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import java.util.stream.*;
 
 import static com.predic8.membrane.core.http.Header.KEEP_ALIVE;
 import static com.predic8.membrane.core.http.Header.SOAP_ACTION;
@@ -36,11 +37,15 @@ import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_BYTE_LIMIT;
+import static com.predic8.membrane.core.transport.http.HttpServerHandler.DRAIN_TIME_LIMIT_MILLIS;
+import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static java.lang.Thread.sleep;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.apache.commons.lang3.StringUtils.countMatches;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 public class HttpKeepAliveTest {
 
@@ -358,6 +363,130 @@ public class HttpKeepAliveTest {
 	}
 
 	/**
+	 * RFC 9112 9.6: closing a connection with unread request data makes the TCP stack reset it, and the reset can
+	 * discard the response before the client has read it. The server reads and discards the rest of the request
+	 * before it closes, so a client that is still sending its body when the response arrives is not reset (#3857).
+	 */
+	@Test
+	void unreadRequestBodyIsDrainedBeforeClose() throws Exception {
+		rejectBodyWithoutReadingIt();
+
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			sendStartOfLargeRequest(socket.getOutputStream(), "POST /foo HTTP/1.1\r\nHost: localhost:2003\r\nContent-Length: 500000\r\n\r\n");
+
+			final var header = readHeaderSection(socket.getInputStream());
+			assertTrue(header.startsWith("HTTP/1.1 413 "), header);
+			assertTrue(header.contains("Connection: close"), header);
+
+			keepSending(socket.getOutputStream());
+		}
+	}
+
+	/**
+	 * As above, for requests that are rejected before their body is read (#3857).
+	 */
+	@ParameterizedTest
+	@MethodSource("requestsRejectedBeforeTheirBody")
+	void inputIsDrainedAfterRequestIsRejected(String requestLine, String framingField, int status) throws Exception {
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			sendStartOfLargeRequest(socket.getOutputStream(), "%s\r\nHost: localhost:2003\r\n%s\r\n\r\n".formatted(requestLine, framingField));
+
+			final var header = readHeaderSection(socket.getInputStream());
+			assertTrue(header.startsWith("HTTP/1.1 %d ".formatted(status)), header);
+
+			keepSending(socket.getOutputStream());
+		}
+	}
+
+	static Stream<Arguments> requestsRejectedBeforeTheirBody() {
+		return Stream.of(
+				arguments("POST /foo HTTP/1.1", "Transfer-Encoding: chunked, chunked", 400),
+				arguments("POST /foo HTTP/1.1", "Transfer-Encoding: gzip, chunked", 501),
+				arguments("POST /foo HTTP/2.0", "Content-Length: 500000", 505),
+				arguments("PO.ST /foo HTTP/1.1", "Content-Length: 500000", 501));
+	}
+
+	/**
+	 * A client that neither sends nor closes its side does not hold the server thread longer than the drain's time
+	 * limit.
+	 */
+	@Test
+	void drainingStopsAfterTimeLimit() throws Exception {
+		rejectBodyWithoutReadingIt();
+
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			final var out = socket.getOutputStream();
+			sendStartOfLargeRequest(out, "POST /foo HTTP/1.1\r\nHost: localhost:2003\r\nContent-Length: 500000\r\n\r\n");
+			socket.getInputStream().readAllBytes(); // the response, then the end of the stream: the server shut down its output
+
+			sleep(DRAIN_TIME_LIMIT_MILLIS + 1000);
+			assertThrows(IOException.class, () -> keepSending(out)); // the server has closed the connection and resets it
+		}
+	}
+
+	/**
+	 * A client that keeps sending is cut off after the drain's byte limit, whether the response was sent without
+	 * reading the body (413) or the request was rejected before its body (501).
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"Content-Length: 100000000", "Transfer-Encoding: gzip, chunked"})
+	void drainingStopsAfterByteLimit(String framingField) throws Exception {
+		rejectBodyWithoutReadingIt();
+
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			final var out = socket.getOutputStream();
+			sendStartOfLargeRequest(out, "POST /foo HTTP/1.1\r\nHost: localhost:2003\r\n%s\r\n\r\n".formatted(framingField));
+			readHeaderSection(socket.getInputStream());
+
+			// Writing 64 times the limit, more than the socket buffers hold, takes far less than the drain's time limit on a local connection.
+			assertThrows(IOException.class, () -> {
+				final var chunk = new byte[8192];
+				for (var written = 0L; written < 64L * DRAIN_BYTE_LIMIT; written += chunk.length)
+					out.write(chunk);
+			});
+		}
+	}
+
+	/**
+	 * Answers 413 after abandoning a request body longer than 1 KB, which leaves the body unread on the connection.
+	 */
+	private void rejectBodyWithoutReadingIt() {
+		sp1.getFlow().addFirst(new AbstractInterceptor() {
+			@Override
+			public Outcome handleRequest(Exchange exc) {
+				exc.getRequest().getBody().readUpTo(1024);
+				exc.setResponse(Response.statusCode(413).build());
+				return RETURN;
+			}
+		});
+	}
+
+	/**
+	 * Sends the head of a request and the first 64 KB of its body, more than the server buffers.
+	 */
+	private static void sendStartOfLargeRequest(OutputStream out, String head) throws IOException {
+		out.write(head.getBytes(ISO_8859_1));
+		out.write(new byte[64 * 1024]);
+		out.flush();
+	}
+
+	/**
+	 * Writes small chunks for about 300 ms, like a client that is still sending its body when the response arrives.
+	 * Writing fails once the server has closed the connection and reset it.
+	 */
+	private static void keepSending(OutputStream out) throws Exception {
+		for (var i = 0; i < 30; i++) {
+			out.write(new byte[1024]);
+			out.flush();
+			sleep(10);
+		}
+	}
+
+	/**
 	 * RFC 9112 3: a request line that is not "method SP request-target SP HTTP-version", or whose method is not a
 	 * token, is answered with 400 (#3378). Before, these lines were routed, answered with 501, or the connection was
 	 * closed without a response.
@@ -384,6 +513,77 @@ public class HttpKeepAliveTest {
 	void unsupportedHttpVersionIsRejected() throws Exception {
 		final var response = sendRaw("POST /foo HTTP/2.0\r\nHost: localhost:2003\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 		assertTrue(response.startsWith("HTTP/1.1 505 "), response);
+	}
+
+	/**
+	 * RFC 9112 3: a request line longer than the server wishes to parse is answered with 414 (#3382).
+	 */
+	@Test
+	void tooLongRequestLineIsRejected() throws Exception {
+		// Exactly the bytes the server reads before it gives up: unread input would make it reset the connection
+		final var response = sendRaw("GET /" + "a".repeat(MAX_LINE_LENGTH - 5));
+		assertTrue(response.startsWith("HTTP/1.1 414 "), response);
+		assertTrue(response.contains("Connection: close"), response);
+	}
+
+	/**
+	 * RFC 6585 5: a header field line that is too long is answered with 431 (#3382).
+	 */
+	@Test
+	void tooLongHeaderLineIsRejected() throws Exception {
+		// Exactly the bytes the server reads before it gives up: unread input would make it reset the connection
+		final var response = sendRaw("GET /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH - 7));
+		assertTrue(response.startsWith("HTTP/1.1 431 "), response);
+		assertTrue(response.contains("Connection: close"), response);
+	}
+
+	/**
+	 * A client may still be sending the rest of its request when the rejection arrives. Closing the connection while
+	 * input is unread resets it, so the client fails to send and may report that instead of the rejection.
+	 */
+	@ParameterizedTest
+	@MethodSource("tooLongLines")
+	void clientCanFinishSendingAfterRejectionOfTooLongLine(String request, String expectedStatusLine) throws Exception {
+		try (final var socket = new Socket("localhost", 2003)) {
+			socket.setSoTimeout(3000);
+			final var out = socket.getOutputStream();
+			out.write((request + "\r\nX-More: more").getBytes(ISO_8859_1));
+			out.flush();
+
+			final var response = new String(socket.getInputStream().readAllBytes(), US_ASCII);
+			assertTrue(response.startsWith(expectedStatusLine), response);
+
+			final var moreInput = ("X-More: " + "c".repeat(1000) + "\r\n").getBytes(ISO_8859_1);
+			for (var i = 0; i < 100; i++) {
+				out.write(moreInput);
+				out.flush();
+			}
+		}
+	}
+
+	static List<Arguments> tooLongLines() {
+		return List.of(
+				Arguments.of("GET /" + "a".repeat(MAX_LINE_LENGTH) + " HTTP/1.1", "HTTP/1.1 414 "),
+				Arguments.of("GET /foo HTTP/1.1\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH), "HTTP/1.1 431 "));
+	}
+
+	/**
+	 * RFC 9110 9.3.2: a response to HEAD has no content, also when the request is rejected while it is read.
+	 */
+	@ParameterizedTest
+	@MethodSource("rejectedHeadRequests")
+	void rejectedHeadRequestIsAnsweredWithoutBody(String request) throws Exception {
+		final var response = sendRaw(request);
+		assertTrue(response.startsWith("HTTP/1.1 4") || response.startsWith("HTTP/1.1 5"), response);
+		assertTrue(response.endsWith("\r\n\r\n"), response);
+	}
+
+	static List<String> rejectedHeadRequests() {
+		return List.of(
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nX-Big: " + "b".repeat(MAX_LINE_LENGTH - 7),
+				"HEAD /foo HTTP/2.0\r\nHost: localhost:2003\r\n\r\n",
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nTransfer-Encoding: gzip, chunked\r\n\r\n",
+				"HEAD /foo HTTP/1.1\r\nHost: localhost:2003\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n");
 	}
 
 	/**
