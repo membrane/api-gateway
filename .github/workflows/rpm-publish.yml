@@ -203,8 +203,9 @@ jobs:
 
   publish:
     needs: build
-    # Also runs for unpublish, when build is skipped.
-    if: always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.action == 'unpublish'))
+    # Also runs when build is skipped: for unpublish, and for an unknown action,
+    # which Check inputs then rejects.
+    if: always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.action != 'publish'))
     runs-on: ubuntu-latest
     container: rockylinux:9
     # Two publishes at once would race on the same repodata.
