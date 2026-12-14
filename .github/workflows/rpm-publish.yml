@@ -267,6 +267,10 @@ jobs:
           PUBLISHED_FPR=$(gpg --batch --with-colons --show-keys published-key.asc | awk -F: '/^fpr/ {print $10; exit}')
           if [ -z "$RPM_GPG_PRIVATE_KEY" ]; then
             echo "Throwaway key: not compared with the published key ($PUBLISHED_FPR)."
+            # Reused packages and existing assets keep their real signature. A dry run
+            # publishes nothing, so they may be checked against the published key.
+            rpm --import published-key.asc
+            echo "VERIFY_KEY_ID=${PUBLISHED_FPR: -16}" >> "$GITHUB_ENV"
           elif [ "$SECRET_FPR" != "$PUBLISHED_FPR" ]; then
             echo "::error::RPM_GPG_PRIVATE_KEY ($SECRET_FPR) is not the key published as rpm/pgp-key.public ($PUBLISHED_FPR)"; exit 1
           fi
@@ -306,12 +310,12 @@ jobs:
               --title "Membrane $VERSION RPMs" \
               --notes "RPM packages of Membrane $VERSION, served by the repositories at https://membrane.github.io/rpm/."
           fi
-          # True if $1 carries a valid signature from the signing key.
-          signed_by_us() {
+          # True if $1 carries a valid signature from key $2.
+          signed_by() {
             local brief verbose
             brief=$(rpm -K "$1") && verbose=$(rpm -Kv "$1") || return 1
             grep -q 'signatures OK' <<< "$brief" \
-              && grep -qi "Signature, key ID ${KEY_ID: -8}: OK" <<< "$verbose"
+              && grep -qi "Signature, key ID ${2: -8}: OK" <<< "$verbose"
           }
           mkdir -p ../assets
           changed=()
@@ -326,6 +330,9 @@ jobs:
               continue
             fi
             upload=false
+            # Signed here with KEY_ID; otherwise it carries the real key, which only a
+            # dry run with the throwaway key tells apart (VERIFY_KEY_ID).
+            expected_key=${VERIFY_KEY_ID:-$KEY_ID}
             # Empty when the release does not exist yet (only possible in a dry run).
             assets=$(gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name' 2>/dev/null || true)
             if grep -qxF "$file" <<< "$assets"; then
@@ -338,12 +345,12 @@ jobs:
               # signed with the key: else a push to membrane.github.io could get any
               # package signed.
               case "$origin" in
-                *-built) rpm --addsign "../assets/$file" ;;
+                *-built) rpm --addsign "../assets/$file"; expected_key=$KEY_ID ;;
                 *-reused) ;;
                 *) echo "::error::unexpected artifact $origin"; exit 1 ;;
               esac
             fi
-            signed_by_us "../assets/$file" \
+            signed_by "../assets/$file" "$expected_key" \
               || { echo "::error::$file is not signed with the RPM signing key"; rpm -Kv "../assets/$file"; exit 1; }
             if $upload && [ "$DRY_RUN" = true ]; then
               echo "Dry run: would upload $file to $TAG"
