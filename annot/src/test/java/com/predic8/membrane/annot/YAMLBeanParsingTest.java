@@ -172,6 +172,20 @@ public class YAMLBeanParsingTest {
     }
 
     @Test
+    void failedEvaluationDoesNotExposeEvaluatedValue() {
+        final var ex = assertThrows(ConfigurationParsingException.class, () -> parse("""
+            components:
+              r:
+                bean:
+                  class: com.predic8.membrane.demo.WithFields
+                  properties:
+                    - { name: "name", value: "#{'x' matches 's3c' + 'r3t['}" }
+            """));
+        assertAnyErrorContains(ex, "Bean com.predic8.membrane.demo.WithFields, property 'name':", "#{'x' matches 's3c' + 'r3t['}");
+        assertNotInExceptionChain(ex, "s3cr3t");
+    }
+
+    @Test
     void failedConversionDoesNotExposeEvaluatedValue() {
         final var ex = assertThrows(RuntimeException.class, () -> parse("""
             components:

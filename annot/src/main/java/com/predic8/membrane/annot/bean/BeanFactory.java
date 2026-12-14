@@ -21,6 +21,7 @@ import com.predic8.membrane.annot.yaml.*;
 import com.predic8.membrane.annot.yaml.parsing.support.*;
 import org.jetbrains.annotations.*;
 import org.slf4j.*;
+import org.springframework.expression.ParseException;
 
 import java.lang.reflect.*;
 import java.util.*;
@@ -306,7 +307,22 @@ public final class BeanFactory {
         try {
             return (String) spelEvaluator.resolve(value, String.class);
         } catch (ConfigurationParsingException e) {
-            throw new ConfigurationParsingException("Bean %s, %s: %s".formatted(beanClass.getName(), location, e.getMessage()));
+            if (isSyntaxError(e))
+                throw new ConfigurationParsingException("Bean %s, %s: %s".formatted(beanClass.getName(), location, e.getMessage()));
+            log.debug("Evaluating {} of bean {} failed.", location, beanClass.getName(), e);
+            // Drop the message: an evaluation error may repeat evaluated values, which may be secrets from env or props
+            throw new ConfigurationParsingException("Bean %s, %s: Could not evaluate expression '%s'.".formatted(beanClass.getName(), location, value));
         }
+    }
+
+    /**
+     * A syntax error only repeats the expression from the configuration, never an evaluated value.
+     */
+    private static boolean isSyntaxError(Throwable e) {
+        for (var t = e; t != null; t = t.getCause()) {
+            if (t instanceof ParseException)
+                return true;
+        }
+        return false;
     }
 }
