@@ -1,6 +1,6 @@
 name: Publish RPMs
 
-# Builds membrane-<version>-1.el8 and .el9 RPMs from a released zip, signs them and
+# Builds EL8 and EL9 RPMs from a released Membrane zip, signs them and
 # publishes them in the repositories https://membrane.github.io/rpm/<channel>/el<N>/.
 # Replaces the RPM build script that ran on an Azure VM.
 #
@@ -109,7 +109,7 @@ jobs:
     env:
       EL: el${{ matrix.el }}
     steps:
-      - name: Check version
+      - name: Check version and select RPM release
         run: |
           # RPM versions must not contain '-', so SNAPSHOT builds cannot be packaged.
           # Only Membrane 6 for now: the repository serves 6.x, and a 7.x package in the
@@ -117,12 +117,20 @@ jobs:
           [[ $VERSION =~ ^6\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
 
+          # Through 6.6.4, release 1 on EL8 pulls in Java 8. Give the corrected
+          # RPM a higher release so DNF can upgrade existing installations.
+          release=1
+          if [[ $EL == el8 && $VERSION =~ ^6\.([0-5]\.[0-9]+|6\.[0-4])$ ]]; then
+            release=2
+          fi
+          echo "RPM_RELEASE=$release" >> "$GITHUB_ENV"
+
       # A package that was published before is taken as is: the release asset, or,
       # when publishing to stable, the package still in git in unstable.
       - name: Reuse published package
         id: promote
         run: |
-          RPM="membrane-$VERSION-1.$EL.x86_64.rpm"
+          RPM="membrane-$VERSION-$RPM_RELEASE.$EL.x86_64.rpm"
           ASSET="https://github.com/membrane/membrane.github.io/releases/download/rpm-v$VERSION/$RPM"
           IN_GIT="https://membrane.github.io/rpm/unstable/$EL/packages/$RPM"
           # Downloads $1 to $RPM. Returns 1 only if the package does not exist (404):
@@ -159,7 +167,9 @@ jobs:
             || { echo "::error::membrane-release-key.asc is missing next to membrane.spec"; exit 1; }
           mkdir -p ~/rpmbuild/SPECS ~/rpmbuild/SOURCES
           cp membrane-release-key.asc ~/rpmbuild/SOURCES/
-          sed "s/^Version:.*/Version:          $VERSION/" membrane.spec > ~/rpmbuild/SPECS/membrane.spec
+          sed -e "s/^Version:.*/Version:          $VERSION/" \
+              -e "s/^Release:.*/Release:          $RPM_RELEASE%{?dist}/" \
+              membrane.spec > ~/rpmbuild/SPECS/membrane.spec
           rpmbuild -bb ~/rpmbuild/SPECS/membrane.spec
           find ~/rpmbuild/RPMS -name '*.rpm' -exec cp {} . \;
           ls -l ./*.rpm
@@ -168,6 +178,10 @@ jobs:
 
       - name: Test installation
         run: |
+          # Reproduce the default JVM left by the original EL8 RPM on upgrade.
+          if [[ $EL == el8 && $RPM_RELEASE == 2 ]]; then
+            dnf -y -q install java-1.8.0-openjdk-headless
+          fi
           dnf -y -q install ./membrane-*.rpm
           test -x /usr/share/membrane/membrane.sh
           test -f /etc/membrane/proxies.xml

@@ -154,6 +154,12 @@ if [ -e %{buildroot}%{homedir}/scripts/start_router.sh ] ; then sed -i 's#CLASSP
 sed -i 's#CLASSPATH="$MEMBRANE_HOME/conf"#CLASSPATH="/etc/membrane"#' %{buildroot}%{homedir}/membrane.sh
 sed -i 's#CLASSPATH="$membrane_home/conf:#CLASSPATH="/etc/membrane:#' %{buildroot}%{homedir}/membrane.sh
 
+%if 0%{?rhel} == 8
+# EL8 can keep Java 8 as the system default after upgrading a legacy RPM.
+# Prefer a compatible runtime for Membrane only.
+sed -i '1a export PATH="/usr/lib/jvm/jre-21/bin:/usr/lib/jvm/jre-25/bin:$PATH"' %{buildroot}%{homedir}/membrane.sh
+%endif
+
 %post
 %systemd_post %{name}.service
 
