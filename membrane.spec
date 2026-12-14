@@ -41,12 +41,14 @@ BuildRequires:    systemd
 %setup -q -c -T
 wget %{url}/releases/download/v%{version}/%{zip_name}.zip
 wget %{url}/releases/download/v%{version}/%{zip_name}.zip.asc
-export GNUPGHOME=$(mktemp -d)
+# Inside the build directory: %setup -c clears it before the next build, also after a failed one.
+GNUPGHOME="$PWD/.gnupg"
+mkdir -m 700 "$GNUPGHOME"
+export GNUPGHOME
 gpg --batch --no-tty --import %{SOURCE1}
 gpg --batch --no-tty --verify "%{zip_name}.zip.asc" "%{zip_name}.zip"
 gpg --batch --no-tty --status-fd 1 --verify "%{zip_name}.zip.asc" "%{zip_name}.zip" 2>/dev/null \
   | grep -q "VALIDSIG 2FB0F3ED57EF0A8A9CE847C18A006E355B8A65F6 "
-rm -rf "$GNUPGHOME"
 unzip %{zip_name}.zip
 
 %{__cat} <<EOF > %{name}.service
@@ -77,7 +79,7 @@ EOF
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-4.2.xsd
                       http://membrane-soa.org/proxies/1/ http://membrane-soa.org/schemas/proxies-1.xsd">
-  <router>
+  <router hotDeploy="false">
 
     <!-- <api port="2000">
       <target url="https://api.predic8.de" />

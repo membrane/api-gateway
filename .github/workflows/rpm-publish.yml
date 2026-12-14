@@ -9,9 +9,8 @@ name: Publish RPMs
 # - An RPM that is already published in the channel is never overwritten.
 # - unpublish: removes membrane-<version> from the channel and updates the repodata.
 #
-# Runs on demand only for now: the RPM repository still serves the 6.x line, and
-# publishing a 7.x release into the same channel would upgrade those installations
-# to 7.x with the next "dnf update".
+# Only Membrane 6 (6.x.y) for now. Membrane 7 needs its own channel or a migration
+# path first, since a 7.x package would upgrade 6.x installations with "dnf update".
 #
 # Secrets:
 #   RPM_GPG_PRIVATE_KEY     ASCII-armored private key matching rpm/pgp-key.public
@@ -24,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Released version, e.g. 7.9.0 (the GitHub release v<version> must exist)'
+        description: 'Released Membrane 6 version, e.g. 6.6.4 (the GitHub release v<version> must exist)'
         required: true
         type: string
       channel:
@@ -89,8 +88,10 @@ jobs:
       - name: Check version
         run: |
           # RPM versions must not contain '-', so SNAPSHOT builds cannot be packaged.
-          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            || { echo "::error::'$VERSION' is not a release version (x.y.z)"; exit 1; }
+          # Only Membrane 6 for now: the repository serves 6.x, and a 7.x package in the
+          # same channel would upgrade those installations to 7 with the next "dnf update".
+          [[ $VERSION =~ ^6\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
 
       # Publishing to stable what is already in unstable: take that package as is.
       - name: Promote from unstable
@@ -135,9 +136,12 @@ jobs:
           test -f /etc/membrane/proxies.xml
           java -version
           # Start Membrane as the service would, with the packaged default configuration.
-          timeout 60 runuser -u membrane -- /usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml > run.log 2>&1 || true
+          # Membrane must still be running when the timeout ends it (exit status 124).
+          rc=0
+          timeout 60 runuser -u membrane -- /usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml > run.log 2>&1 || rc=$?
           cat run.log
           grep -q "up and running" run.log || { echo "::error::Membrane did not start"; exit 1; }
+          [ "$rc" -eq 124 ] || { echo "::error::Membrane exited with status $rc before the test ended"; exit 1; }
 
       - uses: actions/upload-artifact@v6
         with:
@@ -164,8 +168,10 @@ jobs:
         run: |
           case "$CHANNEL" in stable|unstable) ;; *) echo "::error::unknown channel '$CHANNEL'"; exit 1 ;; esac
           case "$ACTION" in publish|unpublish) ;; *) echo "::error::unknown action '$ACTION'"; exit 1 ;; esac
-          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            || { echo "::error::'$VERSION' is not a release version (x.y.z)"; exit 1; }
+          # Only Membrane 6 for now: the repository serves 6.x, and a 7.x package in the
+          # same channel would upgrade those installations to 7 with the next "dnf update".
+          [[ $VERSION =~ ^6\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
 
       - name: Install tools
         run: dnf -y -q install git openssh-clients createrepo_c rpm-sign gnupg2
