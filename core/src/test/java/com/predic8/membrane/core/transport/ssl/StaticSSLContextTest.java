@@ -21,11 +21,14 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SNIServerName;
+import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.InvalidParameterException;
@@ -133,6 +136,54 @@ class StaticSSLContextTest {
     @Test
     void configuredSniIsKeptForIpLiteralHost() throws Exception {
         assertEquals(List.of(new SNIHostName("api.example.com")), serverNames("127.0.0.1", "api.example.com"));
+    }
+
+    /**
+     * {@code setNeedClientAuth(false)} after {@code setWantClientAuth(true)} would clear the request for a certificate.
+     */
+    @ParameterizedTest
+    @CsvSource({"want, true, false", "need, false, true"})
+    void serverSocketAsksForClientCertificate(String clientAuth, boolean want, boolean need) throws Exception {
+        try (var server = (SSLServerSocket) context(clientAuth).createServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            assertEquals(want, server.getWantClientAuth());
+            assertEquals(need, server.getNeedClientAuth());
+        }
+    }
+
+    /**
+     * {@link SSLContext#wrap} does the handshake on ports with several certificates.
+     */
+    @ParameterizedTest
+    @CsvSource({"want, true, false", "need, false, true"})
+    void wrappedSocketAsksForClientCertificate(String clientAuth, boolean want, boolean need) throws Exception {
+        try (var wrapped = wrap(context(clientAuth))) {
+            assertEquals(want, wrapped.getWantClientAuth());
+            assertEquals(need, wrapped.getNeedClientAuth());
+        }
+    }
+
+    /**
+     * Endpoint identification checks the host name of the peer. On the server side it would reject every client
+     * certificate, so the default {@code HTTPS} must not apply to an accepted connection.
+     */
+    @Test
+    void wrappedSocketDoesNotCheckHostNameOfClientCertificate() throws Exception {
+        try (var wrapped = wrap(context("need"))) {
+            assertNull(wrapped.getSSLParameters().getEndpointIdentificationAlgorithm());
+        }
+    }
+
+    private static StaticSSLContext context(String clientAuth) throws Exception {
+        final var parser = new SSLParser();
+        parser.setClientAuth(clientAuth);
+        return new StaticSSLContext(parser, javax.net.ssl.SSLContext.getDefault());
+    }
+
+    private static SSLSocket wrap(SSLContext context) throws Exception {
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            final var plain = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort());
+            return (SSLSocket) context.wrap(plain, new byte[0], 0);
+        }
     }
 
     private static List<SNIServerName> serverNames(String host, String sniServerName) throws Exception {

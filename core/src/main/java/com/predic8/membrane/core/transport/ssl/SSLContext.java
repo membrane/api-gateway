@@ -144,8 +144,11 @@ public abstract class SSLContext implements SSLProvider {
                             .toArray(String[]::new)
             );
         }
-        serviceSocket.setWantClientAuth(isWantClientAuth());
-        serviceSocket.setNeedClientAuth(isNeedClientAuth());
+        // Each setter overrides the other: setNeedClientAuth(false) would clear a request for a certificate
+        if (isNeedClientAuth())
+            serviceSocket.setNeedClientAuth(true);
+        else
+            serviceSocket.setWantClientAuth(isWantClientAuth());
         if (useHttp2)
             Http2TlsSupport.offerHttp2(serviceSocket);
         return serviceSocket;
@@ -156,7 +159,10 @@ public abstract class SSLContext implements SSLProvider {
             SSLParameters sslParameters = sslSocket.getSSLParameters();
             applyCipherOrdering(sslParameters);
             sslParameters.setCipherSuites(ciphers);
-            sslParameters.setEndpointIdentificationAlgorithm(endpointIdentificationAlgorithm);
+            // Endpoint identification checks the host name of the peer: on an accepted connection (see wrap) it
+            // would reject every client certificate
+            if (sslSocket.getUseClientMode())
+                sslParameters.setEndpointIdentificationAlgorithm(endpointIdentificationAlgorithm);
             sslSocket.setSSLParameters(sslParameters);
         }
     }

@@ -441,8 +441,11 @@ public class StaticSSLContext extends SSLContext {
             }
             sslss.setEnabledProtocols(set.toArray(new String[0]));
         }
-        sslss.setWantClientAuth(wantClientAuth);
-        sslss.setNeedClientAuth(needClientAuth);
+        // Each setter overrides the other: setNeedClientAuth(false) would clear a request for a certificate
+        if (needClientAuth)
+            sslss.setNeedClientAuth(true);
+        else
+            sslss.setWantClientAuth(wantClientAuth);
 
         if (sslParser.isUseExperimentalHttp2())
             Http2TlsSupport.offerHttp2(sslss);

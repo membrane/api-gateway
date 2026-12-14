@@ -864,8 +864,8 @@ class RuleMatchingInterceptorTest {
 
         private static <P extends SSLableProxy> P withTlsAndAnswer(P proxy, String answer, String clientAuth, String trustStore) {
             final var ssl = new SSLParser();
+            // The default endpointIdentificationAlgorithm stays: it must not check client certificates
             ssl.setKeyStore(keyStore(SERVER_KEY));
-            ssl.setEndpointIdentificationAlgorithm(""); // The client certificates were not issued for a host name
             if (clientAuth != null) {
                 ssl.setClientAuth(clientAuth);
                 ssl.setTrustStore(trustStore(trustStore));
