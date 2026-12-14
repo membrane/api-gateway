@@ -25,8 +25,17 @@ name: Publish RPMs
 #   RPM_GPG_PASSPHRASE      its passphrase (optional, leave unset if the key has none)
 #   RPM_REPO_TOKEN          fine-grained token for membrane/membrane.github.io with
 #                           "Contents: read and write", to push and to create releases
+#
+# dry_run: does everything except creating the release, uploading and pushing, and
+# shows the commit it would push. Without RPM_GPG_PRIVATE_KEY it signs with a
+# throwaway key and skips the check against the published key.
 
 on:
+  # TEMPORARY, remove before merging: a dry run of 6.6.4 to unstable on every push
+  # to the branch, since workflow_dispatch only works once the workflow is on master.
+  push:
+    branches:
+      - feature/rpm-pipeline
   workflow_dispatch:
     inputs:
       version:
@@ -49,6 +58,11 @@ on:
         options:
           - publish
           - unpublish
+      dry_run:
+        description: 'Dry run: build, test and sign, but do not upload or push'
+        required: false
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       version:
@@ -62,13 +76,17 @@ on:
         required: false
         default: publish
         type: string
+      dry_run:
+        required: false
+        default: false
+        type: boolean
     secrets:
       RPM_GPG_PRIVATE_KEY:
-        required: true
+        required: false
       RPM_GPG_PASSPHRASE:
         required: false
       RPM_REPO_TOKEN:
-        required: true
+        required: false
 
 permissions:
   contents: read
@@ -77,10 +95,17 @@ defaults:
   run:
     shell: bash
 
+# Inputs are empty on push, which runs the dry run below.
+env:
+  VERSION: ${{ inputs.version || '6.6.4' }}
+  CHANNEL: ${{ inputs.channel || 'unstable' }}
+  ACTION: ${{ inputs.action || 'publish' }}
+  DRY_RUN: ${{ github.event_name == 'push' || inputs.dry_run }}
+
 jobs:
   build:
     name: build el${{ matrix.el }}
-    if: inputs.action == 'publish'
+    if: (inputs.action || 'publish') == 'publish'
     runs-on: ubuntu-latest
     container: rockylinux:${{ matrix.el }}
     strategy:
@@ -88,8 +113,6 @@ jobs:
       matrix:
         el: [ '8', '9' ]
     env:
-      VERSION: ${{ inputs.version }}
-      CHANNEL: ${{ inputs.channel }}
       EL: el${{ matrix.el }}
     steps:
       - name: Check version
@@ -180,10 +203,6 @@ jobs:
     concurrency:
       group: rpm-publish
       cancel-in-progress: false
-    env:
-      VERSION: ${{ inputs.version }}
-      CHANNEL: ${{ inputs.channel }}
-      ACTION: ${{ inputs.action }}
     steps:
       - name: Check inputs
         run: |
@@ -200,7 +219,7 @@ jobs:
           dnf -y -q install git createrepo_c rpm-sign gnupg2 gh
 
       - uses: actions/download-artifact@v7
-        if: inputs.action == 'publish'
+        if: env.ACTION == 'publish'
         with:
           pattern: rpm-el*
           path: rpms
@@ -214,7 +233,15 @@ jobs:
           mkdir -p ~/.gnupg
           echo "allow-loopback-pinentry" > ~/.gnupg/gpg-agent.conf
           printf '%s' "$RPM_GPG_PASSPHRASE" > ~/.gnupg/passphrase
-          printf '%s\n' "$RPM_GPG_PRIVATE_KEY" | gpg --batch --import
+          if [ -n "$RPM_GPG_PRIVATE_KEY" ]; then
+            printf '%s\n' "$RPM_GPG_PRIVATE_KEY" | gpg --batch --import
+          elif [ "$DRY_RUN" = true ]; then
+            echo "::warning::Dry run without RPM_GPG_PRIVATE_KEY: signing with a throwaway key"
+            gpg --batch --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
+                --quick-gen-key "Dry run <dry-run@invalid>" rsa3072 sign 1d
+          else
+            echo "::error::RPM_GPG_PRIVATE_KEY is not set"; exit 1
+          fi
           KEY_ID=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^sec/ {print $5; exit}')
           test -n "$KEY_ID" || { echo "::error::no secret key imported"; exit 1; }
           echo "KEY_ID=$KEY_ID" >> "$GITHUB_ENV"
@@ -230,8 +257,11 @@ jobs:
           curl -fsSL https://membrane.github.io/rpm/pgp-key.public -o published-key.asc
           SECRET_FPR=$(gpg --batch --with-colons --show-keys signing-key.asc | awk -F: '/^fpr/ {print $10; exit}')
           PUBLISHED_FPR=$(gpg --batch --with-colons --show-keys published-key.asc | awk -F: '/^fpr/ {print $10; exit}')
-          [ "$SECRET_FPR" = "$PUBLISHED_FPR" ] \
-            || { echo "::error::RPM_GPG_PRIVATE_KEY ($SECRET_FPR) is not the key published as rpm/pgp-key.public ($PUBLISHED_FPR)"; exit 1; }
+          if [ -z "$RPM_GPG_PRIVATE_KEY" ]; then
+            echo "Throwaway key: not compared with the published key ($PUBLISHED_FPR)."
+          elif [ "$SECRET_FPR" != "$PUBLISHED_FPR" ]; then
+            echo "::error::RPM_GPG_PRIVATE_KEY ($SECRET_FPR) is not the key published as rpm/pgp-key.public ($PUBLISHED_FPR)"; exit 1
+          fi
 
       # Only the script is needed from this repository.
       - uses: actions/checkout@v7
@@ -242,26 +272,32 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: membrane/membrane.github.io
-          token: ${{ secrets.RPM_REPO_TOKEN }}
+          # A dry run without the secret only reads the public repository.
+          token: ${{ secrets.RPM_REPO_TOKEN || github.token }}
           path: site
 
       # Order per package: sign, upload, then add it to the metadata, so the metadata
       # never points to an asset that is missing. A failed run can be repeated: an
       # uploaded asset is reused.
       - name: Publish packages
-        if: inputs.action == 'publish'
+        if: env.ACTION == 'publish'
         working-directory: site
         env:
-          GH_TOKEN: ${{ secrets.RPM_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.RPM_REPO_TOKEN || github.token }}
         run: |
           REPO=../gateway/.github/scripts/rpm-repo.sh
           SITE=membrane/membrane.github.io
           TAG="rpm-v$VERSION"
           BASE="https://github.com/$SITE/releases/download/$TAG/"
-          gh release view "$TAG" -R "$SITE" > /dev/null 2>&1 \
-            || gh release create "$TAG" -R "$SITE" --target main \
-                 --title "Membrane $VERSION RPMs" \
-                 --notes "RPM packages of Membrane $VERSION, served by the repositories at https://membrane.github.io/rpm/."
+          if gh release view "$TAG" -R "$SITE" > /dev/null 2>&1; then
+            :
+          elif [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would create the release $TAG in $SITE"
+          else
+            gh release create "$TAG" -R "$SITE" --target main \
+              --title "Membrane $VERSION RPMs" \
+              --notes "RPM packages of Membrane $VERSION, served by the repositories at https://membrane.github.io/rpm/."
+          fi
           # True if $1 carries a valid signature from the signing key.
           signed_by_us() {
             local brief verbose
@@ -282,7 +318,8 @@ jobs:
               continue
             fi
             upload=false
-            assets=$(gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name')
+            # Empty when the release does not exist yet (only possible in a dry run).
+            assets=$(gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name' 2>/dev/null || true)
             if grep -qxF "$file" <<< "$assets"; then
               # Use the stored asset itself, so the metadata matches its bytes.
               gh release download "$TAG" -R "$SITE" --pattern "$file" --dir ../assets --clobber
@@ -300,7 +337,9 @@ jobs:
             fi
             signed_by_us "../assets/$file" \
               || { echo "::error::$file is not signed with the RPM signing key"; rpm -Kv "../assets/$file"; exit 1; }
-            if $upload; then
+            if $upload && [ "$DRY_RUN" = true ]; then
+              echo "Dry run: would upload $file to $TAG"
+            elif $upload; then
               gh release upload "$TAG" -R "$SITE" "../assets/$file"
             fi
             bash "$REPO" add "$CHANNEL" "$el" "../assets/$file" "$BASE"
@@ -318,7 +357,7 @@ jobs:
           printf '%s\n' "${changed[@]}" | sort -u > ../changed
 
       - name: Unpublish packages
-        if: inputs.action == 'unpublish'
+        if: env.ACTION == 'unpublish'
         working-directory: site
         run: |
           bash ../gateway/.github/scripts/rpm-repo.sh remove "$CHANNEL" "$VERSION" \
@@ -346,7 +385,15 @@ jobs:
           fi
           if [ "$ACTION" = publish ]; then WHAT=Published; else WHAT=Unpublished; fi
           git commit -m "$WHAT $VERSION ($CHANNEL)"
-          git push
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would push this commit"
+            git show --stat HEAD
+            for f in $(git diff --name-only --diff-filter=A HEAD~1 -- 'rpm/*/repodata/*-primary.xml.gz'); do
+              echo "== $f"; zcat "$f" | grep -o '<location[^>]*>'
+            done
+          else
+            git push
+          fi
 
       - name: Remove signing key
         if: always()
