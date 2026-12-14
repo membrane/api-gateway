@@ -31,11 +31,6 @@ name: Publish RPMs
 # throwaway key and skips the check against the published key.
 
 on:
-  # TEMPORARY, remove before merging: a dry run of 6.6.4 to unstable on every push
-  # to the branch, since workflow_dispatch only works once the workflow is on master.
-  push:
-    branches:
-      - feature/rpm-pipeline
   workflow_dispatch:
     inputs:
       version:
@@ -95,17 +90,16 @@ defaults:
   run:
     shell: bash
 
-# Inputs are empty on push, which runs the dry run below.
 env:
-  VERSION: ${{ inputs.version || '6.6.4' }}
-  CHANNEL: ${{ inputs.channel || 'unstable' }}
-  ACTION: ${{ inputs.action || 'publish' }}
-  DRY_RUN: ${{ github.event_name == 'push' || inputs.dry_run }}
+  VERSION: ${{ inputs.version }}
+  CHANNEL: ${{ inputs.channel }}
+  ACTION: ${{ inputs.action }}
+  DRY_RUN: ${{ inputs.dry_run }}
 
 jobs:
   build:
     name: build el${{ matrix.el }}
-    if: (inputs.action || 'publish') == 'publish'
+    if: inputs.action == 'publish'
     runs-on: ubuntu-latest
     container: rockylinux:${{ matrix.el }}
     strategy:
