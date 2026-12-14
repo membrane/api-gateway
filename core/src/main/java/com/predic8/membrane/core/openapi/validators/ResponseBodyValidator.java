@@ -24,7 +24,7 @@ import io.swagger.v3.oas.models.responses.ApiResponse;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static com.predic8.membrane.core.openapi.util.Utils.getComponentLocalNameFromRef;
+import static com.predic8.membrane.core.openapi.util.Utils.resolveRef;
 import static com.predic8.membrane.core.openapi.util.Utils.joinByComma;
 import static io.swagger.v3.oas.models.responses.ApiResponses.DEFAULT;
 import static java.lang.String.format;
@@ -116,42 +116,21 @@ public class ResponseBodyValidator extends AbstractBodyValidator {
         return new Pair<>(foundMatchingResponse.get(), errors);
     }
 
+    /**
+     * A missing body is always valid: the Response Object has no {@code required} field, and its {@code content}
+     * describes only "potential response payloads". See the Response Object in the OpenAPI specification, the same
+     * in 3.0, 3.1 and 3.2:
+     * <a href="https://spec.openapis.org/oas/v3.2.0#response-object">OpenAPI 3.2.0, Response Object</a>
+     */
     private ValidationErrors validateBody(ValidationContext ctx, ApiResponse responseSpec, Response<?> response) {
-        if (!response.hasBody()) {
-            if (mayHaveContent(ctx.getMethod(), response.getStatusCode()) && describesContent(responseSpec))
-                return ValidationErrors.error(ctx, "Response has no body, but the API specification describes one.");
-            return new ValidationErrors();
-        }
-
-        if (responseSpec.getContent() != null) {
-            return validateBodyInternal(ctx, response, responseSpec.getContent());
-        }
-
-        String ref = responseSpec.get$ref();
-        if (ref != null) {
-            return validateBodyInternal(ctx, response, api.getComponents().getResponses().get(getComponentLocalNameFromRef(ref)).getContent());
+        final var content = resolveRef(responseSpec, ApiResponse::get$ref, () -> api.getComponents().getResponses()).getContent();
+        if (content != null) {
+            return validateBodyInternal(ctx, response, content);
         }
 
         if (response.hasBody()) {
             return ValidationErrors.error(ctx, "Response shouldn't have a body. There is no content described in the API specification.");
         }
         return new ValidationErrors();
-    }
-
-    private boolean describesContent(final ApiResponse responseSpec) {
-        var content = responseSpec.getContent();
-        if (content == null && responseSpec.get$ref() != null)
-            content = api.getComponents().getResponses().get(getComponentLocalNameFromRef(responseSpec.get$ref())).getContent();
-        return content != null && !content.isEmpty();
-    }
-
-    /**
-     * RFC 9110, sections 9.3.2, 15.2, 15.3.5, 15.3.6 and 15.4.5: a response to HEAD and a 1xx, 204, 205 or 304
-     * response carry no content, whatever the API specification describes.
-     */
-    private static boolean mayHaveContent(final String method, final int statusCode) {
-        if ("HEAD".equalsIgnoreCase(method))
-            return false;
-        return statusCode >= 200 && statusCode != 204 && statusCode != 205 && statusCode != 304;
     }
 }

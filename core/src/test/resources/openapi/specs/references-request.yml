@@ -12,10 +12,31 @@ paths:
       responses:
         206:
           description: No Content
+  /chained-ref-request:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/ChainedCustomerRequest"
+      responses:
+        206:
+          description: No Content
+  /circular-ref-request:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/CircularA"
+      responses:
+        206:
+          description: No Content
 
 components:
   requestBodies:
+    ChainedCustomerRequest:
+      $ref: "#/components/requestBodies/CustomerRequest"
+    CircularA:
+      $ref: "#/components/requestBodies/CircularB"
+    CircularB:
+      $ref: "#/components/requestBodies/CircularA"
     CustomerRequest:
+      required: true
       content:
         application/json:
           schema:

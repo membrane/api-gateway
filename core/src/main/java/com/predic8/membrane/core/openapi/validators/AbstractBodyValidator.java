@@ -72,6 +72,14 @@ public abstract class AbstractBodyValidator {
         if ((isJsonBody(mediaType) || isXML(mediaType)) && mediaTypeObj.getSchema() == null)
             return errors;
 
+        // Other types that can't be validated against OpenAPI are Ok.
+        if (!isJsonBody(mediaType) && !isXML(mediaType) && !isWWWFormUrlEncoded(mediaType) && !isMultipartFormData(mediaType))
+            return errors;
+
+        // An empty body is valid, see RequestBodyValidator and ResponseBodyValidator
+        if (!message.hasBody())
+            return errors;
+
         // Use the value of the OpenAPI spec for comparison, so it can not
         // be influenced from the outside.
         if (isJsonBody(mediaType)) {
@@ -93,7 +101,6 @@ public abstract class AbstractBodyValidator {
         if(isMultipartFormData(mediaType)) {
             return errors.add(new MultipartFormDataValidator(api).validate(ctx.statusCode(getDefaultStatusCode()), mediaTypeObj, message));
         }
-        // Other types that can't be validated against OpenAPI are Ok.
         return errors;
     }
 
@@ -121,7 +128,8 @@ public abstract class AbstractBodyValidator {
         ValidationErrors errors = new ValidationErrors();
         // Check if the mediaType of the message is the same as the one declared for that status code
         // in the OpenAPI document.
-        if (!response.isOfMediaType(mediaType)) {
+        // An empty body is valid whatever its Content-Type
+        if (!response.isOfMediaType(mediaType) && response.hasBody()) {
             errors.add(ctx.entityType(MEDIA_TYPE)
                             .entity(response.getMediaType().toString()),
                     format("Message has media type %s instead of the expected type %s.", response.getMediaType(), mediaType));
@@ -135,14 +143,18 @@ public abstract class AbstractBodyValidator {
         if (content == null)
             return null;
 
+        // Whether the body is empty is only read where the result depends on it: for a streamed body that
+        // waits for its first bytes. An empty body is valid, see RequestBodyValidator and ResponseBodyValidator.
         ValidationErrors errors = validateContentTypeHeader(ctx.entityType(BODY), msg);
         if (!errors.isEmpty())
-            return errors;
+            return msg.hasBody() ? errors : new ValidationErrors();
 
         String mostSpecificMediaType;
         try {
             mostSpecificMediaType = getMostSpecificMediaType(msg.getMediaType().toString(), content.keySet()).orElseThrow();
         } catch (Exception e) {
+            if (!msg.hasBody())
+                return new ValidationErrors();
             return ValidationErrors.error(ctx.statusCode(getStatusCodeForWrongMediaType()).entityType(MEDIA_TYPE).entity(msg.getMediaType().toString()),  "The media type(Content-Type header) of the %s does not match any of %s.".formatted(getMessageName(), content.keySet()));
         }
 

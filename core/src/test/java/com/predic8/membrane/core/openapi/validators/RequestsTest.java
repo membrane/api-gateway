@@ -60,4 +60,14 @@ public class RequestsTest extends AbstractValidatorTest {
         assertTrue(e.getMessage().toLowerCase().contains("body"));
         assertEquals("REQUEST/BODY", e.getContext().getLocationForRequest());
     }
+
+    @Test
+    void optionalBodyMissingWithContentType() {
+        assertTrue(validator.validate(Request.post().path("/customers").json()).isEmpty());
+    }
+
+    @Test
+    void optionalBodyMissingWithoutContentType() {
+        assertTrue(validator.validate(Request.post().path("/customers")).isEmpty());
+    }
 }

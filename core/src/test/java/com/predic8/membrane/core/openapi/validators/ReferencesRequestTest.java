@@ -16,6 +16,7 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import com.predic8.membrane.core.openapi.OpenAPIParsingException;
 import com.predic8.membrane.core.openapi.model.*;
 import org.junit.jupiter.api.*;
 
@@ -46,5 +47,35 @@ protected String getOpenAPIFileName() {
         assertEquals("string",e.getContext().getSchemaType());
         assertEquals(400,e.getContext().getStatusCode());
         assertEquals("REQUEST/BODY#/name", e.getContext().getLocationForRequest());
+    }
+
+    @Test
+    void requiredBodyMissing() {
+        final var errors = validator.validate(Request.post().path("/ref-request").json());
+        assertEquals(1, errors.size());
+        final var e = errors.getFirst();
+        assertEquals(BODY, e.getContext().getValidatedEntityType());
+        assertEquals(400, e.getContext().getStatusCode());
+        assertEquals("Request body is required.", e.getMessage());
+    }
+
+    @Test
+    void chainedRefRequiredBodyMissing() {
+        final var errors = validator.validate(Request.post().path("/chained-ref-request").json());
+        assertEquals(1, errors.size());
+        assertEquals("Request body is required.", errors.getFirst().getMessage());
+    }
+
+    @Test
+    void chainedRefBodyIsValidated() {
+        final var errors = validator.validate(Request.post().path("/chained-ref-request").json().body("{\"name\":\"too long\"}"));
+        assertEquals(1, errors.size());
+        assertEquals("REQUEST/BODY#/name", errors.getFirst().getContext().getLocationForRequest());
+    }
+
+    @Test
+    void circularRef() {
+        final var e = assertThrows(OpenAPIParsingException.class, () -> validator.validate(Request.post().path("/circular-ref-request").json().body("{}")));
+        assertEquals("Circular reference #/components/requestBodies/CircularA.", e.getMessage());
     }
 }

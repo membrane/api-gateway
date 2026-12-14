@@ -177,9 +177,7 @@ public abstract class Message<T extends Body, S extends Message<T,S>> {
     }
 
     public boolean hasBody() {
-        if (body == null)
-            return false;
-        return !(body instanceof NoBody);
+        return body != null && !body.isEmpty();
     }
 
 

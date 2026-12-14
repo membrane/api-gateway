@@ -17,12 +17,11 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import com.predic8.membrane.core.openapi.model.Request;
-import com.predic8.membrane.core.openapi.util.Utils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 
-import static java.lang.Boolean.TRUE;
+import static com.predic8.membrane.core.openapi.util.Utils.resolveRef;
 
 public class RequestBodyValidator extends AbstractBodyValidator {
 
@@ -45,6 +44,11 @@ public class RequestBodyValidator extends AbstractBodyValidator {
         return 415;
     }
 
+    /**
+     * A missing body is an error only if the request body is declared {@code required: true}; {@code required}
+     * defaults to {@code false}. See the Request Body Object in the OpenAPI specification, the same in 3.0, 3.1 and 3.2:
+     * <a href="https://spec.openapis.org/oas/v3.2.0#request-body-object">OpenAPI 3.2.0, Request Body Object</a>
+     */
     ValidationErrors validate(ValidationContext ctx, Request<?> request, Operation operation) {
         ValidationErrors errors = new ValidationErrors();
         if (operation.getRequestBody() == null) {
@@ -54,33 +58,11 @@ public class RequestBodyValidator extends AbstractBodyValidator {
                 return errors.add(ctx.statusCode(400),"Request has a body although it shouldn't.");
         }
 
-        if (operation.getRequestBody().getContent() != null) {
-            errors.add(validateBody(ctx, request, operation.getRequestBody()));
-        } else {
-            String ref = operation.getRequestBody().get$ref();
-            if (ref != null) {
-                errors.add(validateBody(ctx, request, getRequestBodyFromSchema(ref)));
-            } else {
-                throw new RuntimeException("Should not happen!");
-            }
-        }
+        final var requestBody = resolveRef(operation.getRequestBody(), RequestBody::get$ref, () -> api.getComponents().getRequestBodies());
+        // Checked first: whether the body is empty is only read where the result depends on it
+        if (Boolean.TRUE.equals(requestBody.getRequired()) && !request.hasBody())
+            return errors.add(ctx.statusCode(400), "Request body is required.");
 
-        return errors;
-    }
-
-    /**
-     * A request body is optional unless the spec declares it required, see the Request Body Object of
-     * the OpenAPI specification.
-     */
-    private ValidationErrors validateBody(final ValidationContext ctx, final Request<?> request, final RequestBody requestBody) {
-        if (request.hasBody())
-            return validateBodyInternal(ctx, request, requestBody.getContent());
-        if (TRUE.equals(requestBody.getRequired()))
-            return ValidationErrors.error(ctx.statusCode(getDefaultStatusCode()), "Request requires a body, but has none.");
-        return new ValidationErrors();
-    }
-
-    private RequestBody getRequestBodyFromSchema(String ref) {
-        return api.getComponents().getRequestBodies().get(Utils.getComponentLocalNameFromRef(ref));
+        return errors.add(validateBodyInternal(ctx, request, requestBody.getContent()));
     }
 }

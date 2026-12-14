@@ -20,6 +20,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 
 public class NoBody implements Body {
     @Override
+    public boolean isEmpty() {
+        return true;
+    }
+
+    @Override
     public String asString() {
         return "";
     }
