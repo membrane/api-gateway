@@ -1,13 +1,20 @@
 name: Publish RPMs
 
 # Builds membrane-<version>-1.el8 and .el9 RPMs from a released zip, signs them and
-# publishes them to https://membrane.github.io/rpm/<channel>/el<N>/.
+# publishes them in the repositories https://membrane.github.io/rpm/<channel>/el<N>/.
 # Replaces the RPM build script that ran on an Azure VM.
 #
-# - publish to stable: an RPM that is already in unstable is promoted (copied) as is,
-#   so stable gets the same package that was tested in unstable; otherwise it is built.
-# - An RPM that is already published in the channel is never overwritten.
-# - unpublish: removes membrane-<version> from the channel and updates the repodata.
+# The RPM files are stored as assets of the release rpm-v<version> in
+# membrane/membrane.github.io; only the repository metadata is in git. Packages
+# published before that stay in git (rpm/<channel>/el<N>/packages/*.rpm).
+# .github/scripts/rpm-repo.sh describes the layout.
+#
+# - A package that already is a release asset is reused, not built again, so both
+#   channels get the same file. Publishing to stable also reuses a package that is
+#   still in git in unstable, and stores it as a release asset.
+# - A package that is already published in the channel is never replaced.
+# - unpublish: removes membrane-<version> from the channel's metadata. Its release
+#   assets stay, since the other channel may still use them.
 #
 # Only Membrane 6 (6.x.y) for now. Membrane 7 needs its own channel or a migration
 # path first, since a 7.x package would upgrade 6.x installations with "dnf update".
@@ -16,8 +23,8 @@ name: Publish RPMs
 #   RPM_GPG_PRIVATE_KEY     ASCII-armored private key matching rpm/pgp-key.public
 #                           in membrane.github.io (key id 7D5B64CD357FB466)
 #   RPM_GPG_PASSPHRASE      its passphrase (optional, leave unset if the key has none)
-#   RPM_REPO_DEPLOY_KEY     private SSH deploy key with write access to
-#                           membrane/membrane.github.io
+#   RPM_REPO_TOKEN          fine-grained token for membrane/membrane.github.io with
+#                           "Contents: read and write", to push and to create releases
 
 on:
   workflow_dispatch:
@@ -60,7 +67,7 @@ on:
         required: true
       RPM_GPG_PASSPHRASE:
         required: false
-      RPM_REPO_DEPLOY_KEY:
+      RPM_REPO_TOKEN:
         required: true
 
 permissions:
@@ -93,16 +100,22 @@ jobs:
           [[ $VERSION =~ ^6\.[0-9]+\.[0-9]+$ ]] \
             || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
 
-      # Publishing to stable what is already in unstable: take that package as is.
-      - name: Promote from unstable
+      # A package that was published before is taken as is: the release asset, or,
+      # when publishing to stable, the package still in git in unstable.
+      - name: Reuse published package
         id: promote
         run: |
           RPM="membrane-$VERSION-1.$EL.x86_64.rpm"
-          URL="https://membrane.github.io/rpm/unstable/$EL/packages/$RPM"
-          if [ "$CHANNEL" = stable ] && curl -fsSL -o "$RPM" "$URL"; then
-            echo "Promoting $URL"
+          ASSET="https://github.com/membrane/membrane.github.io/releases/download/rpm-v$VERSION/$RPM"
+          IN_GIT="https://membrane.github.io/rpm/unstable/$EL/packages/$RPM"
+          if curl -fsSL -o "$RPM" "$ASSET"; then
+            echo "Reusing $ASSET"
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
+          elif [ "$CHANNEL" = stable ] && curl -fsSL -o "$RPM" "$IN_GIT"; then
+            echo "Reusing $IN_GIT"
             echo "promoted=true" >> "$GITHUB_OUTPUT"
           else
+            rm -f "$RPM"
             echo "promoted=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -174,7 +187,9 @@ jobs:
             || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
 
       - name: Install tools
-        run: dnf -y -q install git openssh-clients createrepo_c rpm-sign gnupg2
+        run: |
+          curl -fsSL https://cli.github.com/packages/rpm/gh-cli.repo -o /etc/yum.repos.d/gh-cli.repo
+          dnf -y -q install git createrepo_c rpm-sign gnupg2 gh
 
       - uses: actions/download-artifact@v7
         if: inputs.action == 'publish'
@@ -200,49 +215,64 @@ jobs:
           %_gpg_name $KEY_ID
           %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $HOME/.gnupg/passphrase
           EOF
-
-      # Promoted packages are signed again; that only replaces their signature.
-      - name: Sign RPMs
-        if: inputs.action == 'publish'
-        run: |
-          rpm --addsign rpms/*.rpm
-          # Verify against the published public key, not just against the imported secret key.
+          # Signatures are checked against the published public key, not just against
+          # the imported secret key.
           curl -fsSL https://membrane.github.io/rpm/pgp-key.public -o pgp-key.public
           rpm --import pgp-key.public
-          rpm -K rpms/*.rpm
-          if rpm -K rpms/*.rpm | grep -v 'signatures OK'; then
-            echo "::error::signature check failed"; exit 1
-          fi
+
+      # Only the script is needed from this repository.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          path: gateway
 
       - uses: actions/checkout@v7
         with:
           repository: membrane/membrane.github.io
-          ssh-key: ${{ secrets.RPM_REPO_DEPLOY_KEY }}
+          token: ${{ secrets.RPM_REPO_TOKEN }}
           path: site
 
-      - name: Remove packages
-        if: inputs.action == 'unpublish'
-        working-directory: site
-        run: |
-          shopt -s nullglob
-          files=(rpm/"$CHANNEL"/el*/packages/membrane-"$VERSION"-*.rpm)
-          [ ${#files[@]} -gt 0 ] || { echo "::error::membrane-$VERSION is not published in $CHANNEL"; exit 1; }
-          git rm "${files[@]}"
-          for dir in $(printf '%s\n' "${files[@]}" | xargs -n1 dirname | sort -u); do
-            createrepo_c --update "$dir"
-            gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
-                --local-user "$KEY_ID" --detach-sign --armor "$dir/repodata/repomd.xml"
-          done
-
-      - name: Update repositories
+      # Order per package: sign, upload, then add it to the metadata, so the metadata
+      # never points to an asset that is missing. A failed run can be repeated: an
+      # uploaded asset is reused.
+      - name: Publish packages
         if: inputs.action == 'publish'
         working-directory: site
+        env:
+          GH_TOKEN: ${{ secrets.RPM_REPO_TOKEN }}
         run: |
+          REPO=../gateway/.github/scripts/rpm-repo.sh
+          SITE=membrane/membrane.github.io
+          TAG="rpm-v$VERSION"
+          BASE="https://github.com/$SITE/releases/download/$TAG/"
+          gh release view "$TAG" -R "$SITE" > /dev/null 2>&1 \
+            || gh release create "$TAG" -R "$SITE" --target main \
+                 --title "Membrane $VERSION RPMs" \
+                 --notes "RPM packages of Membrane $VERSION, served by the repositories at https://membrane.github.io/rpm/."
+          mkdir -p ../assets
+          changed=()
           for f in ../rpms/*.rpm; do
+            file=$(basename "$f")
             el=$(rpm -qp --qf '%{RELEASE}' "$f" 2>/dev/null | sed -n 's/.*\.\(el[0-9]*\).*/\1/p')
-            test -n "$el" || { echo "::error::cannot tell the EL version of $f"; exit 1; }
+            test -n "$el" || { echo "::error::cannot tell the EL version of $file"; exit 1; }
             dir="rpm/$CHANNEL/$el"
-            mkdir -p "$dir/packages"
+            if bash "$REPO" has "$CHANNEL" "$el" "$file"; then
+              echo "::warning::$file is already published in $dir, keeping it"
+              continue
+            fi
+            if gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name' | grep -qxF "$file"; then
+              # Use the stored asset itself, so the metadata matches its bytes.
+              gh release download "$TAG" -R "$SITE" --pattern "$file" --dir ../assets --clobber
+            else
+              cp "$f" ../assets/
+              if ! rpm -K "../assets/$file" | grep -q 'signatures OK'; then
+                rpm --addsign "../assets/$file"
+              fi
+              rpm -K "../assets/$file" | grep -q 'signatures OK' \
+                || { echo "::error::signature check of $file failed"; rpm -Kv "../assets/$file"; exit 1; }
+              gh release upload "$TAG" -R "$SITE" "../assets/$file"
+            fi
+            bash "$REPO" add "$CHANNEL" "$el" "../assets/$file" "$BASE"
             if [ ! -f "$dir/membrane.repo" ]; then
               printf '%s\n' \
                 "[membrane-repo]" \
@@ -252,15 +282,26 @@ jobs:
                 "gpgcheck=1" \
                 "gpgkey=https://membrane.github.io/rpm/pgp-key.public" > "$dir/membrane.repo"
             fi
-            if [ -e "$dir/packages/$(basename "$f")" ]; then
-              echo "::warning::$dir/packages/$(basename "$f") is already published, keeping it"
-              continue
-            fi
-            cp "$f" "$dir/packages/"
-            createrepo_c --update "$dir/packages"
-            gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
-                --local-user "$KEY_ID" --detach-sign --armor "$dir/packages/repodata/repomd.xml"
+            changed+=("$el")
           done
+          printf '%s\n' "${changed[@]}" | sort -u > ../changed
+
+      - name: Unpublish packages
+        if: inputs.action == 'unpublish'
+        working-directory: site
+        run: |
+          bash ../gateway/.github/scripts/rpm-repo.sh remove "$CHANNEL" "$VERSION" \
+            | xargs -n1 basename > ../changed
+
+      - name: Rebuild and sign metadata
+        working-directory: site
+        run: |
+          while read -r el; do
+            [ -n "$el" ] || continue
+            bash ../gateway/.github/scripts/rpm-repo.sh rebuild "$CHANNEL" "$el"
+            gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
+                --local-user "$KEY_ID" --detach-sign --armor "rpm/$CHANNEL/$el/packages/repodata/repomd.xml"
+          done < ../changed
 
       - name: Commit and push
         working-directory: site
