@@ -108,14 +108,21 @@ jobs:
           RPM="membrane-$VERSION-1.$EL.x86_64.rpm"
           ASSET="https://github.com/membrane/membrane.github.io/releases/download/rpm-v$VERSION/$RPM"
           IN_GIT="https://membrane.github.io/rpm/unstable/$EL/packages/$RPM"
-          if curl -fsSL -o "$RPM" "$ASSET"; then
-            echo "Reusing $ASSET"
-            echo "promoted=true" >> "$GITHUB_OUTPUT"
-          elif [ "$CHANNEL" = stable ] && curl -fsSL -o "$RPM" "$IN_GIT"; then
-            echo "Reusing $IN_GIT"
+          # Downloads $1 to $RPM. Returns 1 only if the package does not exist (404):
+          # any other failure stops the job, so a temporary error never causes a rebuild.
+          fetch() {
+            local code
+            code=$(curl -sSL --retry 3 -o "$RPM" -w '%{http_code}' "$1") \
+              || { echo "::error::Could not download $1"; exit 1; }
+            case "$code" in
+              200) echo "Reusing $1" ;;
+              404) rm -f "$RPM"; return 1 ;;
+              *) echo "::error::Downloading $1 failed with HTTP status $code"; exit 1 ;;
+            esac
+          }
+          if fetch "$ASSET" || { [ "$CHANNEL" = stable ] && fetch "$IN_GIT"; }; then
             echo "promoted=true" >> "$GITHUB_OUTPUT"
           else
-            rm -f "$RPM"
             echo "promoted=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -158,7 +165,8 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: rpm-el${{ matrix.el }}
+          # The publish job signs only packages built here, never reused ones.
+          name: rpm-el${{ matrix.el }}-${{ steps.promote.outputs.promoted == 'true' && 'reused' || 'built' }}
           path: membrane-*.rpm
           if-no-files-found: error
 
@@ -196,7 +204,6 @@ jobs:
         with:
           pattern: rpm-el*
           path: rpms
-          merge-multiple: true
 
       - name: Import signing key
         env:
@@ -215,10 +222,16 @@ jobs:
           %_gpg_name $KEY_ID
           %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $HOME/.gnupg/passphrase
           EOF
-          # Signatures are checked against the published public key, not just against
-          # the imported secret key.
-          curl -fsSL https://membrane.github.io/rpm/pgp-key.public -o pgp-key.public
-          rpm --import pgp-key.public
+          # Signatures are checked against the public part of the secret key, not
+          # against a key from membrane.github.io, which a push could replace.
+          gpg --batch --armor --export "$KEY_ID" > signing-key.asc
+          rpm --import signing-key.asc
+          # Clients verify with the published key, so it must be the same key.
+          curl -fsSL https://membrane.github.io/rpm/pgp-key.public -o published-key.asc
+          SECRET_FPR=$(gpg --batch --with-colons --show-keys signing-key.asc | awk -F: '/^fpr/ {print $10; exit}')
+          PUBLISHED_FPR=$(gpg --batch --with-colons --show-keys published-key.asc | awk -F: '/^fpr/ {print $10; exit}')
+          [ "$SECRET_FPR" = "$PUBLISHED_FPR" ] \
+            || { echo "::error::RPM_GPG_PRIVATE_KEY ($SECRET_FPR) is not the key published as rpm/pgp-key.public ($PUBLISHED_FPR)"; exit 1; }
 
       # Only the script is needed from this repository.
       - uses: actions/checkout@v7
@@ -249,10 +262,18 @@ jobs:
             || gh release create "$TAG" -R "$SITE" --target main \
                  --title "Membrane $VERSION RPMs" \
                  --notes "RPM packages of Membrane $VERSION, served by the repositories at https://membrane.github.io/rpm/."
+          # True if $1 carries a valid signature from the signing key.
+          signed_by_us() {
+            local brief verbose
+            brief=$(rpm -K "$1") && verbose=$(rpm -Kv "$1") || return 1
+            grep -q 'signatures OK' <<< "$brief" \
+              && grep -qi "Signature, key ID ${KEY_ID: -8}: OK" <<< "$verbose"
+          }
           mkdir -p ../assets
           changed=()
-          for f in ../rpms/*.rpm; do
+          for f in ../rpms/*/*.rpm; do
             file=$(basename "$f")
+            origin=$(basename "$(dirname "$f")")   # rpm-elN-built or rpm-elN-reused
             el=$(rpm -qp --qf '%{RELEASE}' "$f" 2>/dev/null | sed -n 's/.*\.\(el[0-9]*\).*/\1/p')
             test -n "$el" || { echo "::error::cannot tell the EL version of $file"; exit 1; }
             dir="rpm/$CHANNEL/$el"
@@ -260,16 +281,26 @@ jobs:
               echo "::warning::$file is already published in $dir, keeping it"
               continue
             fi
-            if gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name' | grep -qxF "$file"; then
+            upload=false
+            assets=$(gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name')
+            if grep -qxF "$file" <<< "$assets"; then
               # Use the stored asset itself, so the metadata matches its bytes.
               gh release download "$TAG" -R "$SITE" --pattern "$file" --dir ../assets --clobber
             else
+              upload=true
               cp "$f" ../assets/
-              if ! rpm -K "../assets/$file" | grep -q 'signatures OK'; then
-                rpm --addsign "../assets/$file"
-              fi
-              rpm -K "../assets/$file" | grep -q 'signatures OK' \
-                || { echo "::error::signature check of $file failed"; rpm -Kv "../assets/$file"; exit 1; }
+              # Only a package built in this run gets signed. A reused one must already be
+              # signed with the key: else a push to membrane.github.io could get any
+              # package signed.
+              case "$origin" in
+                *-built) rpm --addsign "../assets/$file" ;;
+                *-reused) ;;
+                *) echo "::error::unexpected artifact $origin"; exit 1 ;;
+              esac
+            fi
+            signed_by_us "../assets/$file" \
+              || { echo "::error::$file is not signed with the RPM signing key"; rpm -Kv "../assets/$file"; exit 1; }
+            if $upload; then
               gh release upload "$TAG" -R "$SITE" "../assets/$file"
             fi
             bash "$REPO" add "$CHANNEL" "$el" "../assets/$file" "$BASE"
