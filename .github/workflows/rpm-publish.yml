@@ -2,6 +2,12 @@ name: Publish RPMs
 
 # Builds membrane-<version>-1.el8 and .el9 RPMs from a released zip, signs them and
 # publishes them to https://membrane.github.io/rpm/<channel>/el<N>/.
+# Replaces the RPM build script that ran on an Azure VM.
+#
+# - publish to stable: an RPM that is already in unstable is promoted (copied) as is,
+#   so stable gets the same package that was tested in unstable; otherwise it is built.
+# - An RPM that is already published in the channel is never overwritten.
+# - unpublish: removes membrane-<version> from the channel and updates the repodata.
 #
 # Runs on demand only for now: the RPM repository still serves the 6.x line, and
 # publishing a 7.x release into the same channel would upgrade those installations
@@ -10,7 +16,7 @@ name: Publish RPMs
 # Secrets:
 #   RPM_GPG_PRIVATE_KEY     ASCII-armored private key matching rpm/pgp-key.public
 #                           in membrane.github.io (key id 7D5B64CD357FB466)
-#   RPM_GPG_PASSPHRASE      its passphrase
+#   RPM_GPG_PASSPHRASE      its passphrase (optional, leave unset if the key has none)
 #   RPM_REPO_DEPLOY_KEY     private SSH deploy key with write access to
 #                           membrane/membrane.github.io
 
@@ -29,6 +35,14 @@ on:
         options:
           - unstable
           - stable
+      action:
+        description: 'publish, or unpublish to remove the version from the channel'
+        required: true
+        default: publish
+        type: choice
+        options:
+          - publish
+          - unpublish
   workflow_call:
     inputs:
       version:
@@ -38,20 +52,29 @@ on:
         required: false
         default: unstable
         type: string
+      action:
+        required: false
+        default: publish
+        type: string
     secrets:
       RPM_GPG_PRIVATE_KEY:
         required: true
       RPM_GPG_PASSPHRASE:
-        required: true
+        required: false
       RPM_REPO_DEPLOY_KEY:
         required: true
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     name: build el${{ matrix.el }}
+    if: inputs.action == 'publish'
     runs-on: ubuntu-latest
     container: rockylinux:${{ matrix.el }}
     strategy:
@@ -60,6 +83,8 @@ jobs:
         el: [ '8', '9' ]
     env:
       VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+      EL: el${{ matrix.el }}
     steps:
       - name: Check version
         run: |
@@ -67,14 +92,30 @@ jobs:
           echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
             || { echo "::error::'$VERSION' is not a release version (x.y.z)"; exit 1; }
 
+      # Publishing to stable what is already in unstable: take that package as is.
+      - name: Promote from unstable
+        id: promote
+        run: |
+          RPM="membrane-$VERSION-1.$EL.x86_64.rpm"
+          URL="https://membrane.github.io/rpm/unstable/$EL/packages/$RPM"
+          if [ "$CHANNEL" = stable ] && curl -fsSL -o "$RPM" "$URL"; then
+            echo "Promoting $URL"
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.promote.outputs.promoted != 'true'
 
       - name: Install build tools
+        if: steps.promote.outputs.promoted != 'true'
         run: dnf -y -q install rpm-build systemd systemd-rpm-macros wget unzip gnupg2
 
       # The spec of the checked-out branch is used for every version, so fixes to the
       # spec (e.g. the Java dependency) also apply when packaging an older release.
       - name: Build RPM
+        if: steps.promote.outputs.promoted != 'true'
         run: |
           test -s membrane-release-key.asc \
             || { echo "::error::membrane-release-key.asc is missing next to membrane.spec"; exit 1; }
@@ -106,6 +147,8 @@ jobs:
 
   publish:
     needs: build
+    # Also runs for unpublish, when build is skipped.
+    if: always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.action == 'unpublish'))
     runs-on: ubuntu-latest
     container: rockylinux:9
     # Two publishes at once would race on the same repodata.
@@ -115,15 +158,20 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       CHANNEL: ${{ inputs.channel }}
+      ACTION: ${{ inputs.action }}
     steps:
-      - name: Check channel
+      - name: Check inputs
         run: |
           case "$CHANNEL" in stable|unstable) ;; *) echo "::error::unknown channel '$CHANNEL'"; exit 1 ;; esac
+          case "$ACTION" in publish|unpublish) ;; *) echo "::error::unknown action '$ACTION'"; exit 1 ;; esac
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            || { echo "::error::'$VERSION' is not a release version (x.y.z)"; exit 1; }
 
       - name: Install tools
         run: dnf -y -q install git openssh-clients createrepo_c rpm-sign gnupg2
 
       - uses: actions/download-artifact@v7
+        if: inputs.action == 'publish'
         with:
           pattern: rpm-el*
           path: rpms
@@ -147,7 +195,9 @@ jobs:
           %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $HOME/.gnupg/passphrase
           EOF
 
+      # Promoted packages are signed again; that only replaces their signature.
       - name: Sign RPMs
+        if: inputs.action == 'publish'
         run: |
           rpm --addsign rpms/*.rpm
           # Verify against the published public key, not just against the imported secret key.
@@ -164,7 +214,22 @@ jobs:
           ssh-key: ${{ secrets.RPM_REPO_DEPLOY_KEY }}
           path: site
 
+      - name: Remove packages
+        if: inputs.action == 'unpublish'
+        working-directory: site
+        run: |
+          shopt -s nullglob
+          files=(rpm/"$CHANNEL"/el*/packages/membrane-"$VERSION"-*.rpm)
+          [ ${#files[@]} -gt 0 ] || { echo "::error::membrane-$VERSION is not published in $CHANNEL"; exit 1; }
+          git rm "${files[@]}"
+          for dir in $(printf '%s\n' "${files[@]}" | xargs -n1 dirname | sort -u); do
+            createrepo_c --update "$dir"
+            gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
+                --local-user "$KEY_ID" --detach-sign --armor "$dir/repodata/repomd.xml"
+          done
+
       - name: Update repositories
+        if: inputs.action == 'publish'
         working-directory: site
         run: |
           for f in ../rpms/*.rpm; do
@@ -181,6 +246,10 @@ jobs:
                 "gpgcheck=1" \
                 "gpgkey=https://membrane.github.io/rpm/pgp-key.public" > "$dir/membrane.repo"
             fi
+            if [ -e "$dir/packages/$(basename "$f")" ]; then
+              echo "::warning::$dir/packages/$(basename "$f") is already published, keeping it"
+              continue
+            fi
             cp "$f" "$dir/packages/"
             createrepo_c --update "$dir/packages"
             gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
@@ -192,8 +261,13 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-          git add rpm
-          git commit -m "Published $VERSION ($CHANNEL)"
+          git add -A rpm
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          if [ "$ACTION" = publish ]; then WHAT=Published; else WHAT=Unpublished; fi
+          git commit -m "$WHAT $VERSION ($CHANNEL)"
           git push
 
       - name: Remove signing key
