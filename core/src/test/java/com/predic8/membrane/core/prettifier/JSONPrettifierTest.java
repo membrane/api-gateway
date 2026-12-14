@@ -14,7 +14,11 @@
 
 package com.predic8.membrane.core.prettifier;
 
+import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.json.*;
 import org.junit.jupiter.api.*;
+
+import java.io.*;
 
 import static java.nio.charset.StandardCharsets.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,6 +34,23 @@ class JSONPrettifierTest {
     @BeforeEach
     void setUp() {
         beautifier = JSONPrettifier.INSTANCE;
+    }
+
+    /**
+     * Bodies follow <code>jsonLimits</code>; JSON the gateway provides itself keeps the defaults.
+     */
+    @Test
+    void jsonLimitsApplyToBodiesOnly() throws IOException {
+        final var limits = new JsonLimits();
+        limits.setMaxDepth(2);
+        JsonReadLimits.apply(limits);
+        try {
+            assertThrows(IOException.class, () -> beautifier.prettify(new ByteArrayInputStream(s), UTF_8));
+            assertTrue(new String(beautifier.prettify(s, UTF_8), UTF_8).contains("\n"));
+        } finally {
+            JsonReadLimits.reset();
+        }
+        assertTrue(new String(beautifier.prettify(new ByteArrayInputStream(s), UTF_8), UTF_8).contains("\n"));
     }
 
     @Test

@@ -16,6 +16,8 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -53,7 +55,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 @SuppressWarnings("rawtypes")
 public class FormUrlEncodedValidator {
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
     private final OpenAPI api;
 
@@ -260,7 +262,7 @@ public class FormUrlEncodedValidator {
     private JsonNode toNode(String value, Schema schema) {
         if (isObjectOrArray(api, schema)) {
             try {
-                return om.readTree(value);
+                return om.get().readTree(value);
             } catch (Exception e) {
                 return JsonNodeFactory.instance.textNode(value);
             }

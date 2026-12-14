@@ -14,7 +14,10 @@
 
 package com.predic8.membrane.core.interceptor.schemavalidation;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonParseException;
+import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.fge.jsonschema.core.report.ProcessingMessage;
 import com.github.fge.jsonschema.core.report.ProcessingReport;
@@ -43,7 +46,12 @@ public class JSONSchemaValidator extends AbstractMessageValidator {
 
     private static final Logger log = LoggerFactory.getLogger(JSONSchemaValidator.class);
 
-    private static final ObjectMapper om = new ObjectMapper();
+    private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
+
+    /**
+     * The schema is configuration, so it keeps Jackson's default limits instead of <code>jsonLimits</code>.
+     */
+    private static final ObjectMapper schemaMapper = new ObjectMapper();
 
     private JsonSchema schema;
     private final Resolver resolver;
@@ -86,13 +94,13 @@ public class JSONSchemaValidator extends AbstractMessageValidator {
 
         List<String> errors;
         try {
-            ProcessingReport report = schema.validateUnchecked(om.readTree(msg.getBodyAsStreamDecoded()));
+            ProcessingReport report = schema.validateUnchecked(om.get().readTree(msg.getBodyAsStreamDecoded()));
             if (report.isSuccess()) {
                 valid.incrementAndGet();
                 return CONTINUE;
             }
             errors = getErrors(report);
-        } catch (JsonParseException e) {
+        } catch (JsonParseException | StreamConstraintsException e) {
             errors = List.of(e.getOriginalMessage() != null ? e.getOriginalMessage() : e.getMessage());
         }
 
@@ -132,7 +140,7 @@ public class JSONSchemaValidator extends AbstractMessageValidator {
     private void createValidators() {
         JsonSchemaFactory factory = JsonSchemaFactory.byDefault();
         try {
-            schema = factory.getJsonSchema(om.readTree(resolver.resolve(jsonSchema)));
+            schema = factory.getJsonSchema(schemaMapper.readTree(resolver.resolve(jsonSchema)));
         } catch (Exception e) {
             throw new ConfigurationException("Cannot create JSON Schema Validator for Schema: %s".formatted(jsonSchema), e);
         }

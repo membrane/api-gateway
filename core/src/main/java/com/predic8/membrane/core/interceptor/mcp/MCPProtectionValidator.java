@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.interceptor.mcp;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -36,7 +38,7 @@ import static com.predic8.membrane.core.mcp.MCPToolsCall.from;
 final class MCPProtectionValidator {
 
     private static final Logger log = LoggerFactory.getLogger(MCPProtectionValidator.class);
-    private static final ObjectMapper OM = new ObjectMapper();
+    private static final Limited<ObjectMapper> OM = limited(ObjectMapper::new);
 
     private final MCPProtectionMethods methods;
     private final List<Rule> toolRules;
@@ -53,7 +55,7 @@ final class MCPProtectionValidator {
 
         JsonNode root;
         try {
-            root = OM.readTree(body);
+            root = OM.get().readTree(body);
         } catch (JsonProcessingException e) {
             log.debug("Invalid MCP JSON payload.", e);
             return new ValidationError(null, false, 400, ERR_PARSE_ERROR, "Invalid JSON payload.");

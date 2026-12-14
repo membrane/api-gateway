@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.interceptor.json.rpc;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,7 +42,7 @@ import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.*;
 public class JsonRPCValidator {
 
     private static final Logger log = LoggerFactory.getLogger(JsonRPCValidator.class);
-    private static final ObjectMapper om = new ObjectMapper().enable(FAIL_ON_TRAILING_TOKENS);
+    private static final Limited<ObjectMapper> om = limited(factory -> new ObjectMapper(factory).enable(FAIL_ON_TRAILING_TOKENS));
 
     private final BatchRule batchRule;
     private final List<Rule> rules;
@@ -59,7 +61,7 @@ public class JsonRPCValidator {
 
         try {
             var payloadType = getPayloadType(body);
-            var root = om.readTree(body);
+            var root = om.get().readTree(body);
             return validateRequest(root, payloadType);
         } catch (JsonProcessingException e) {
             log.debug("Invalid JSON-RPC request payload.", e);
@@ -82,7 +84,7 @@ public class JsonRPCValidator {
         }
 
         try {
-            var root = om.readTree(body);
+            var root = om.get().readTree(body);
             return validateResponse(root, context);
         } catch (Exception e) {
             log.debug("Invalid JSON-RPC response payload.", e);
@@ -322,7 +324,7 @@ public class JsonRPCValidator {
         if (params == null) {
             return NullNode.instance;
         }
-        return om.valueToTree(params);
+        return om.get().valueToTree(params);
     }
 
     private JsonNode getResultNode(JSONRPCResponse response) {
@@ -330,7 +332,7 @@ public class JsonRPCValidator {
         if (result == null) {
             return NullNode.instance;
         }
-        return om.valueToTree(result);
+        return om.get().valueToTree(result);
     }
 
     public static PayloadType getPayloadType(String body) {

@@ -16,6 +16,8 @@
 
 package com.predic8.membrane.core.openapi.model;
 
+import com.predic8.membrane.core.router.JsonLimits;
+import com.predic8.membrane.core.util.json.JsonReadLimits;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -51,5 +53,20 @@ class StringBodyTest {
     void nonEmptyStringIsNotEmpty() {
         assertFalse(new StringBody(" ").isEmpty());
         assertTrue(Request.post().body("x").hasBody());
+    }
+
+    @Test
+    void configuredJsonLimitsApply() throws IOException {
+        final var body = """
+                {"name":"Bob Bobson"}""";
+        final var limits = new JsonLimits();
+        limits.setMaxStringLength(5);
+        JsonReadLimits.apply(limits);
+        try {
+            assertThrows(IOException.class, () -> new StringBody(body).getJson());
+        } finally {
+            JsonReadLimits.reset();
+        }
+        assertEquals("Bob Bobson", new StringBody(body).getJson().get("name").asText());
     }
 }

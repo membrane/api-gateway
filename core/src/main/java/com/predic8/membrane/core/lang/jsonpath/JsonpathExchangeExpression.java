@@ -14,6 +14,8 @@
 
 package com.predic8.membrane.core.lang.jsonpath;
 
+import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
+import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
@@ -56,12 +58,12 @@ public class JsonpathExchangeExpression extends AbstractExchangeExpression {
      */
     private static final Object EMPTY_DOCUMENT = emptyMap();
 
-    private final ObjectMapper om = new ObjectMapper();
+    private final Limited<ObjectMapper> om = limited(ObjectMapper::new);
 
     /**
      * Rejects content after the value, so that form data starting with <code>true</code> is not read as <code>true</code>.
      */
-    private final ObjectReader scalarReader = om.readerFor(Object.class).with(FAIL_ON_TRAILING_TOKENS);
+    private final Limited<ObjectReader> scalarReader = limited(factory -> new ObjectMapper(factory).readerFor(Object.class).with(FAIL_ON_TRAILING_TOKENS));
 
     /**
      * Compiled once: the static {@code JsonPath.read(json, String)} looks the path up in Jayway's
@@ -163,7 +165,7 @@ public class JsonpathExchangeExpression extends AbstractExchangeExpression {
      */
     private Object scalarOrEmptyDocument(Message msg, BodyKind kind) {
         try {
-            return scalarReader.readValue(msg.getBodyAsStreamDecoded());
+            return scalarReader.get().readValue(msg.getBodyAsStreamDecoded());
         } catch (JsonProcessingException | CharConversionException e) {
             if (kind == FORM)
                 logFormBody();
@@ -183,7 +185,7 @@ public class JsonpathExchangeExpression extends AbstractExchangeExpression {
     }
 
     private Object readBody(Message msg) throws IOException {
-        return om.readValue(msg.getBodyAsStreamDecoded(), Object.class);
+        return om.get().readValue(msg.getBodyAsStreamDecoded(), Object.class);
     }
 
     private <T> @Nullable T castType(Object document, Class<T> type) {
