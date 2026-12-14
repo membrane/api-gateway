@@ -12,6 +12,10 @@ License:          Membrane
 Group:            System
 Packager:         predic8 GmbH
 BuildRoot:        %{_tmppath}/build-%{name}-%{version}
+# Public key that signs the release zips (fingerprint 2FB0F3ED57EF0A8A9CE847C18A006E355B8A65F6).
+# Kept next to this spec because keys.openpgp.org serves it without a user ID,
+# and gpg refuses to import a key without one.
+Source1:          membrane-release-key.asc
 # Not plain "java-headless >= 21": on EL8 only java-1.8.0-openjdk-headless provides
 # java-headless (as 1:1.8.0), and its epoch 1 satisfies ">= 21", so dnf would install Java 8.
 Requires:         (java-headless >= 1:21 or java-21-headless or java-25-headless)
@@ -20,6 +24,7 @@ Requires(post):   systemd
 Requires(preun):  systemd
 Requires(postun): systemd
 BuildRequires:    wget
+BuildRequires:    gnupg2
 BuildRequires:    unzip
 BuildRequires:    systemd
 %{?systemd_requires}
@@ -36,9 +41,12 @@ BuildRequires:    systemd
 %setup -q -c -T
 wget %{url}/releases/download/v%{version}/%{zip_name}.zip
 wget %{url}/releases/download/v%{version}/%{zip_name}.zip.asc
-wget https://keys.openpgp.org/vks/v1/by-fingerprint/2FB0F3ED57EF0A8A9CE847C18A006E355B8A65F6
-gpg --no-tty --import "2FB0F3ED57EF0A8A9CE847C18A006E355B8A65F6.asc"
-gpg --no-tty "%{zip_name}.zip.asc"
+export GNUPGHOME=$(mktemp -d)
+gpg --batch --no-tty --import %{SOURCE1}
+gpg --batch --no-tty --verify "%{zip_name}.zip.asc" "%{zip_name}.zip"
+gpg --batch --no-tty --status-fd 1 --verify "%{zip_name}.zip.asc" "%{zip_name}.zip" 2>/dev/null \
+  | grep -q "VALIDSIG 2FB0F3ED57EF0A8A9CE847C18A006E355B8A65F6 "
+rm -rf "$GNUPGHOME"
 unzip %{zip_name}.zip
 
 %{__cat} <<EOF > %{name}.service
@@ -69,7 +77,7 @@ EOF
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-4.2.xsd
                       http://membrane-soa.org/proxies/1/ http://membrane-soa.org/schemas/proxies-1.xsd">
-  <router hotDeploy="false">
+  <router>
 
     <!-- <api port="2000">
       <target url="https://api.predic8.de" />

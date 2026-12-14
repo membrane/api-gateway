@@ -1,0 +1,201 @@
+name: Publish RPMs
+
+# Builds membrane-<version>-1.el8 and .el9 RPMs from a released zip, signs them and
+# publishes them to https://membrane.github.io/rpm/<channel>/el<N>/.
+#
+# Runs on demand only for now: the RPM repository still serves the 6.x line, and
+# publishing a 7.x release into the same channel would upgrade those installations
+# to 7.x with the next "dnf update".
+#
+# Secrets:
+#   RPM_GPG_PRIVATE_KEY     ASCII-armored private key matching rpm/pgp-key.public
+#                           in membrane.github.io (key id 7D5B64CD357FB466)
+#   RPM_GPG_PASSPHRASE      its passphrase
+#   RPM_REPO_DEPLOY_KEY     private SSH deploy key with write access to
+#                           membrane/membrane.github.io
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Released version, e.g. 7.9.0 (the GitHub release v<version> must exist)'
+        required: true
+        type: string
+      channel:
+        description: 'Repository channel'
+        required: true
+        default: unstable
+        type: choice
+        options:
+          - unstable
+          - stable
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      channel:
+        required: false
+        default: unstable
+        type: string
+    secrets:
+      RPM_GPG_PRIVATE_KEY:
+        required: true
+      RPM_GPG_PASSPHRASE:
+        required: true
+      RPM_REPO_DEPLOY_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build el${{ matrix.el }}
+    runs-on: ubuntu-latest
+    container: rockylinux:${{ matrix.el }}
+    strategy:
+      fail-fast: true
+      matrix:
+        el: [ '8', '9' ]
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check version
+        run: |
+          # RPM versions must not contain '-', so SNAPSHOT builds cannot be packaged.
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            || { echo "::error::'$VERSION' is not a release version (x.y.z)"; exit 1; }
+
+      - uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: dnf -y -q install rpm-build systemd systemd-rpm-macros wget unzip gnupg2
+
+      # The spec of the checked-out branch is used for every version, so fixes to the
+      # spec (e.g. the Java dependency) also apply when packaging an older release.
+      - name: Build RPM
+        run: |
+          test -s membrane-release-key.asc \
+            || { echo "::error::membrane-release-key.asc is missing next to membrane.spec"; exit 1; }
+          mkdir -p ~/rpmbuild/SPECS ~/rpmbuild/SOURCES
+          cp membrane-release-key.asc ~/rpmbuild/SOURCES/
+          sed "s/^Version:.*/Version:          $VERSION/" membrane.spec > ~/rpmbuild/SPECS/membrane.spec
+          rpmbuild -bb ~/rpmbuild/SPECS/membrane.spec
+          find ~/rpmbuild/RPMS -name '*.rpm' -exec cp {} . \;
+          ls -l ./*.rpm
+          rpm -qpi ./*.rpm
+          rpm -qpR ./*.rpm
+
+      - name: Test installation
+        run: |
+          dnf -y -q install ./membrane-*.rpm
+          test -x /usr/share/membrane/membrane.sh
+          test -f /etc/membrane/proxies.xml
+          java -version
+          # Start Membrane as the service would, with the packaged default configuration.
+          timeout 60 runuser -u membrane -- /usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml > run.log 2>&1 || true
+          cat run.log
+          grep -q "up and running" run.log || { echo "::error::Membrane did not start"; exit 1; }
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rpm-el${{ matrix.el }}
+          path: membrane-*.rpm
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    container: rockylinux:9
+    # Two publishes at once would race on the same repodata.
+    concurrency:
+      group: rpm-publish
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ inputs.channel }}
+    steps:
+      - name: Check channel
+        run: |
+          case "$CHANNEL" in stable|unstable) ;; *) echo "::error::unknown channel '$CHANNEL'"; exit 1 ;; esac
+
+      - name: Install tools
+        run: dnf -y -q install git openssh-clients createrepo_c rpm-sign gnupg2
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: rpm-el*
+          path: rpms
+          merge-multiple: true
+
+      - name: Import signing key
+        env:
+          RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
+          RPM_GPG_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
+        run: |
+          umask 077
+          mkdir -p ~/.gnupg
+          echo "allow-loopback-pinentry" > ~/.gnupg/gpg-agent.conf
+          printf '%s' "$RPM_GPG_PASSPHRASE" > ~/.gnupg/passphrase
+          printf '%s\n' "$RPM_GPG_PRIVATE_KEY" | gpg --batch --import
+          KEY_ID=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^sec/ {print $5; exit}')
+          test -n "$KEY_ID" || { echo "::error::no secret key imported"; exit 1; }
+          echo "KEY_ID=$KEY_ID" >> "$GITHUB_ENV"
+          cat > ~/.rpmmacros <<EOF
+          %_gpg_name $KEY_ID
+          %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $HOME/.gnupg/passphrase
+          EOF
+
+      - name: Sign RPMs
+        run: |
+          rpm --addsign rpms/*.rpm
+          # Verify against the published public key, not just against the imported secret key.
+          curl -fsSL https://membrane.github.io/rpm/pgp-key.public -o pgp-key.public
+          rpm --import pgp-key.public
+          rpm -K rpms/*.rpm
+          if rpm -K rpms/*.rpm | grep -v 'signatures OK'; then
+            echo "::error::signature check failed"; exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          repository: membrane/membrane.github.io
+          ssh-key: ${{ secrets.RPM_REPO_DEPLOY_KEY }}
+          path: site
+
+      - name: Update repositories
+        working-directory: site
+        run: |
+          for f in ../rpms/*.rpm; do
+            el=$(rpm -qp --qf '%{RELEASE}' "$f" 2>/dev/null | sed -n 's/.*\.\(el[0-9]*\).*/\1/p')
+            test -n "$el" || { echo "::error::cannot tell the EL version of $f"; exit 1; }
+            dir="rpm/$CHANNEL/$el"
+            mkdir -p "$dir/packages"
+            if [ ! -f "$dir/membrane.repo" ]; then
+              printf '%s\n' \
+                "[membrane-repo]" \
+                "name=Membrane's RPM Repo" \
+                "baseurl=https://membrane.github.io/$dir/packages" \
+                "enabled=1" \
+                "gpgcheck=1" \
+                "gpgkey=https://membrane.github.io/rpm/pgp-key.public" > "$dir/membrane.repo"
+            fi
+            cp "$f" "$dir/packages/"
+            createrepo_c --update "$dir/packages"
+            gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
+                --local-user "$KEY_ID" --detach-sign --armor "$dir/packages/repodata/repomd.xml"
+          done
+
+      - name: Commit and push
+        working-directory: site
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add rpm
+          git commit -m "Published $VERSION ($CHANNEL)"
+          git push
+
+      - name: Remove signing key
+        if: always()
+        run: rm -rf ~/.gnupg ~/.rpmmacros
