@@ -55,8 +55,10 @@ class PeerFlowControlTest {
     void streamCloseFailsReserveWaitingForConnectionWindow() throws Exception {
         final var flowControl = sender.getConnectionFlowControl();
         flowControl.reserve(settings.getInitialWindowSize(), stream);
-        final var blocked = reserveAsync(flowControl, new AtomicReference<>());
-        assertThrows(TimeoutException.class, () -> blocked.get(200, TimeUnit.MILLISECONDS));
+        final var thread = new AtomicReference<Thread>();
+        final var blocked = reserveAsync(flowControl, thread);
+        // Reset only once the writer waits: before that, it would fail on the closed stream without waiting.
+        awaitWaitingOn(flowControl, thread);
 
         stream.sendHeaders();
         stream.sendRstStream();

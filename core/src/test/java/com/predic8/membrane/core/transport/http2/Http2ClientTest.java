@@ -94,6 +94,9 @@ class Http2ClientTest {
     /** RST_STREAM frame on stream 1 with error code REFUSED_STREAM. */
     private static final byte[] RST_STREAM_1_REFUSED_STREAM = {0, 0, 4, 0x3, 0, 0, 0, 0, 1, 0, 0, 0, 0x7};
 
+    /** RST_STREAM frame on stream 1 with error code NO_ERROR. */
+    private static final byte[] RST_STREAM_1_NO_ERROR = {0, 0, 4, 0x3, 0, 0, 0, 0, 1, 0, 0, 0, 0};
+
     /** RST_STREAM frame on stream 1 with error code CANCEL. */
     private static final byte[] RST_STREAM_1_CANCEL = {0, 0, 4, 0x3, 0, 0, 0, 0, 1, 0, 0, 0, 0x8};
 
@@ -354,6 +357,31 @@ class Http2ClientTest {
             peer.getOutputStream().write(RST_STREAM_1_CANCEL);
             peer.getOutputStream().flush();
         });
+    }
+
+    /** A peer may answer before the whole body arrived and then stop the upload with NO_ERROR (RFC 9113 §8.1). */
+    @Test
+    void completeResponseThenResetKeepsResponseOfUploadBlockedByStreamWindow() throws Exception {
+        final var response = blockedUpload((client, peer) -> {
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.getOutputStream().write(RST_STREAM_1_NO_ERROR);
+            peer.getOutputStream().flush();
+        }, call -> call.get(2, TimeUnit.SECONDS));
+        assertEquals(200, response.getStatusCode());
+    }
+
+    @Test
+    void completeResponseThenResetKeepsResponseOfUploadBlockedByConnectionWindow() throws Exception {
+        final var response = blockedUpload((client, peer) -> {
+            peer.getOutputStream().write(WINDOW_UPDATE_1_INITIAL_WINDOW_SIZE);
+            peer.getOutputStream().flush();
+            // Read the whole connection window: the dropped DATA then gives window back and wakes the writer.
+            readDataBytes(peer.getInputStream(), INITIAL_WINDOW_SIZE % MAX_FRAME_SIZE);
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.getOutputStream().write(RST_STREAM_1_NO_ERROR);
+            peer.getOutputStream().flush();
+        }, call -> call.get(2, TimeUnit.SECONDS));
+        assertEquals(200, response.getStatusCode());
     }
 
     @Test
@@ -1062,6 +1090,14 @@ class Http2ClientTest {
     }
 
     private static Throwable assertBlockedUploadFails(Termination termination) throws Exception {
+        return blockedUpload(termination, call -> assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS)).getCause().getCause());
+    }
+
+    private interface Outcome<T> {
+        T of(CompletableFuture<Response> call) throws Exception;
+    }
+
+    private static <T> T blockedUpload(Termination termination, Outcome<T> outcome) throws Exception {
         final var router = new DefaultRouter();
         try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             backend.setSoTimeout(2000);
@@ -1079,7 +1115,7 @@ class Http2ClientTest {
                 readDataBytes(in, INITIAL_WINDOW_SIZE / MAX_FRAME_SIZE * MAX_FRAME_SIZE);
                 termination.terminate(client, peer);
 
-                return assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS)).getCause().getCause();
+                return outcome.of(call);
             }
         } finally {
             router.stop();

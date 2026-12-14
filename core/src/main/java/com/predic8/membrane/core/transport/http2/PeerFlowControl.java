@@ -74,8 +74,8 @@ public class PeerFlowControl {
      *
      * @param streamInfo the stream that wants to send, which may differ from this window's stream for the connection window
      * @return the number of bytes reserved, between 1 and {@code wantLength}
-     * @throws IOException if the frame sender stops or the stream is closed while waiting, as the peer will not grant
-     *                     more window then
+     * @throws StreamClosedException if the stream is closed while waiting, as the peer will not grant more window then
+     * @throws IOException if the frame sender stops while waiting, for the same reason
      */
     public synchronized int reserve(int wantLength, StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
@@ -84,7 +84,7 @@ public class PeerFlowControl {
             if (sender.isStopped())
                 throw new IOException("HTTP/2 frame sender stopped while stream %d waited for flow-control window".formatted(streamId));
             if (streamInfo.isClosed())
-                throw new IOException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
+                throw new StreamClosedException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
             if (!warned) {
                 log.warn("stream " + streamId + " blocked because of flow control on stream " + this.streamId + ".");
                 warned = true;
@@ -99,7 +99,7 @@ public class PeerFlowControl {
         // Woken by window that the closed stream's dropped DATA gave back. A writer that did not wait goes on, as a
         // response may have arrived before the reset (RFC 9113 §8.1).
         if (warned && streamInfo.isClosed())
-            throw new IOException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
+            throw new StreamClosedException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
 
         final var length = (int) Math.min(wantLength, available());
         used(length);

@@ -95,6 +95,12 @@ public class Http2Client implements Runnable, AutoCloseable {
             cdl.await();
             return failure instanceof StreamNotProcessedException notProcessed ? notProcessed : null;
         }
+
+        /** @return the response that completed the call, else null. Waits for the completion. */
+        Response completedResponse() throws InterruptedException {
+            cdl.await();
+            return failure == null ? response : null;
+        }
     }
 
     public Http2Client(Connection con, boolean showSSLExceptions) {
@@ -210,6 +216,14 @@ public class Http2Client implements Runnable, AutoCloseable {
                     final var notProcessed = ri.notProcessed();
                     if (notProcessed != null)
                         throw new StreamNotProcessedException(notProcessed.getMessage(), notProcessed);
+                    // The peer may answer completely and then reset the stream with NO_ERROR while the body still
+                    // waits for window. The client must not discard that response (RFC 9113 §8.1).
+                    // The body writer wraps the exception, see AbstractBody.write
+                    if (e instanceof StreamClosedException || e.getCause() instanceof StreamClosedException) {
+                        final var response = ri.completedResponse();
+                        if (response != null)
+                            return response;
+                    }
                 }
             }
             throw e;
