@@ -31,7 +31,7 @@ public final class SpelEvaluator {
         try {
             value = eval(expression, SPEL_CTX);
         } catch (RuntimeException e) {
-            throw new ConfigurationParsingException("Invalid SpEL expression: %s".formatted(e.getMessage()));
+            throw new ConfigurationParsingException("Invalid SpEL expression: %s".formatted(e.getMessage()), e, null);
         }
 
         if (value == null)
