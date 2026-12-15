@@ -19,6 +19,7 @@ package com.predic8.membrane.core.openapi.validators;
 import com.predic8.membrane.core.http.MimeType;
 import com.predic8.membrane.core.openapi.OpenAPIParsingException;
 import com.predic8.membrane.core.openapi.model.Request;
+import com.predic8.membrane.core.openapi.model.Response;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.*;
@@ -655,6 +656,53 @@ public class MultipartFormDataValidatorTest extends AbstractValidatorTest {
                     .mediaType(MultipartBuilder.CONTENT_TYPE)
                     .body(builder.build()));
         }
+    }
+
+    @Test
+    void responseMissingRequiredPartIs500() throws ParseException {
+        final var body = new MultipartBuilder()
+                .part("metadata", null, APPLICATION_JSON, null, """
+                        {"id": 1, "name": "Alice"}""")
+                .build();
+        assertAllStatus(500, "Required multipart property 'file' is missing", validateDownload(body));
+    }
+
+    @Test
+    void requestMissingRequiredPartIs400() throws ParseException {
+        final var body = new MultipartBuilder()
+                .part("metadata", null, APPLICATION_JSON, null, """
+                        {"id": 1, "name": "Alice"}""")
+                .build();
+        assertAllStatus(400, "Required multipart property 'file' is missing", validateUpload(body));
+    }
+
+    @Test
+    void responsePartWithInvalidJsonIs500() throws ParseException {
+        final var body = new MultipartBuilder()
+                .part("metadata", null, APPLICATION_JSON, null, "{not json")
+                .part("file", "data.bin", APPLICATION_OCTET_STREAM, null, "binary-content")
+                .build();
+        assertAllStatus(500, "could not be parsed as JSON", validateDownload(body));
+    }
+
+    @Test
+    void responsePartWithWrongContentTypeIs500() throws ParseException {
+        final var body = new MultipartBuilder()
+                .part("metadata", null, TEXT_PLAIN, null, """
+                        {"id": 1, "name": "Alice"}""")
+                .part("file", "data.bin", APPLICATION_OCTET_STREAM, null, "binary-content")
+                .build();
+        assertAllStatus(500, "but the encoding requires", validateDownload(body));
+    }
+
+    private ValidationErrors validateDownload(String body) throws ParseException {
+        return validator.validateResponse(Request.get().path("/download"),
+                Response.statusCode(200).mediaType(MultipartBuilder.CONTENT_TYPE).body(body));
+    }
+
+    private static void assertAllStatus(int expected, String message, ValidationErrors errors) {
+        assertTrue(errors.stream().anyMatch(e -> e.getMessage().contains(message)), errors::toString);
+        errors.stream().forEach(e -> assertEquals(expected, e.getContext().getStatusCode(), e::toString));
     }
 
     private static String encodeBase64(String customer) {

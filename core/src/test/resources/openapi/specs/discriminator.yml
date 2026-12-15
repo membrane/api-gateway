@@ -35,6 +35,29 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/PrivateTransport"
+  /public-transport-response:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicTransport"
+  /unresolvable-mapping:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UnresolvableMapping"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UnresolvableMapping"
 
 components:
   schemas:
@@ -101,3 +124,9 @@ components:
               type: string
             wheels:
               type: integer
+    UnresolvableMapping:
+      type: object
+      discriminator:
+        propertyName: kind
+        mapping:
+          GHOST: '#/components/schemas/DoesNotExist'

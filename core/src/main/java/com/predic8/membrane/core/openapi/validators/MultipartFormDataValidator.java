@@ -163,7 +163,7 @@ public class MultipartFormDataValidator {
             return err;
         for (var required : schema.getRequired()) {
             if (!parts.containsKey(required.toString()))
-                err.add(ctx.statusCode(400), "Required multipart property '%s' is missing.".formatted(required));
+                err.add(ctx, "Required multipart property '%s' is missing.".formatted(required));
         }
         return err;
     }
@@ -186,7 +186,7 @@ public class MultipartFormDataValidator {
                 // An undeclared part is validated against an additionalProperties schema.
                 var additional = SchemaUtil.getAdditionalProperties(schema);
                 if (FALSE.equals(additional))
-                    err.add(ctx.statusCode(400), "The multipart/form-data body contains an unexpected property '%s'.".formatted(name));
+                    err.add(ctx, "The multipart/form-data body contains an unexpected property '%s'.".formatted(name));
                 if (!(additional instanceof Schema<?> additionalSchema))
                     continue;
                 schemas.add(additionalSchema);
@@ -200,7 +200,7 @@ public class MultipartFormDataValidator {
             // Array occurrences represent one array value; a scalar schema cannot validate its items
             // instead of the array, which would incorrectly allow incompatible types to pass.
             if (resolvedSchemas.stream().anyMatch(s -> !allowsArrayChoice(s, array))) {
-                err.add(partCtx.statusCode(400), "Multipart property '%s' has incompatible array and non-array schemas.".formatted(name));
+                err.add(partCtx, "Multipart property '%s' has incompatible array and non-array schemas.".formatted(name));
                 continue;
             }
             if (array)
@@ -383,9 +383,9 @@ public class MultipartFormDataValidator {
     private ValidationErrors validateArrayCardinality(ValidationContext ctx, Schema arraySchema, int count) {
         var err = new ValidationErrors();
         if (arraySchema.getMinItems() != null && count < arraySchema.getMinItems())
-            err.add(ctx.statusCode(400), "Array has %d items. This is less than minItems of %d.".formatted(count, arraySchema.getMinItems()));
+            err.add(ctx, "Array has %d items. This is less than minItems of %d.".formatted(count, arraySchema.getMinItems()));
         if (arraySchema.getMaxItems() != null && count > arraySchema.getMaxItems())
-            err.add(ctx.statusCode(400), "Array has %d items. This is more than maxItems of %d.".formatted(count, arraySchema.getMaxItems()));
+            err.add(ctx, "Array has %d items. This is more than maxItems of %d.".formatted(count, arraySchema.getMaxItems()));
         return err;
     }
 
@@ -397,20 +397,20 @@ public class MultipartFormDataValidator {
             final var contentType = new ContentType(part.contentType);
             if (contentType.getPrimaryType() == null || contentType.getPrimaryType().isBlank()
                     || contentType.getSubType() == null || contentType.getSubType().isBlank())
-                return err.add(ctx.statusCode(400), "Part '%s' has an invalid Content-Type '%s'.".formatted(name, part.contentType));
+                return err.add(ctx, "Part '%s' has an invalid Content-Type '%s'.".formatted(name, part.contentType));
         } catch (ParseException e) {
-            return err.add(ctx.statusCode(400), "Part '%s' has an invalid Content-Type '%s'.".formatted(name, part.contentType));
+            return err.add(ctx, "Part '%s' has an invalid Content-Type '%s'.".formatted(name, part.contentType));
         }
         // A media range like application/* would match any declared encoding, but a part has one concrete type.
         if (isMediaRange(part.contentType))
-            return err.add(ctx.statusCode(400), "Part '%s' has the media range '%s' as Content-Type, a concrete media type is required.".formatted(name, part.contentType));
+            return err.add(ctx, "Part '%s' has the media range '%s' as Content-Type, a concrete media type is required.".formatted(name, part.contentType));
         if (encodings == null)
             return err;
         var encoding = encodings.get(name);
         if (encoding == null || encoding.getContentType() == null)
             return err;
         if (!isOfAnyMediaType(encoding.getContentType(), part.contentType))
-            err.add(ctx.statusCode(400), "Part '%s' has Content-Type '%s' but the encoding requires '%s'.".formatted(name, part.contentType, encoding.getContentType()));
+            err.add(ctx, "Part '%s' has Content-Type '%s' but the encoding requires '%s'.".formatted(name, part.contentType, encoding.getContentType()));
         return err;
     }
 
@@ -421,7 +421,7 @@ public class MultipartFormDataValidator {
         // A false schema (e.g. items: false or prefixItems: [false]) allows no part at all. Without a
         // type it would fall through the content-type dispatch below unvalidated. See #3479.
         if (schemas.stream().anyMatch(s -> FALSE.equals(resolveSchema(s).getBooleanSchemaValue())))
-            return err.add(ctx.statusCode(400), "The schema is false and does not allow any value.");
+            return err.add(ctx, "The schema is false and does not allow any value.");
 
         // Binary file uploads (type: string, format: binary/byte) are opaque, only their presence is checked.
         // Other matching schemas that are not binary still apply to the content as text.
@@ -442,7 +442,7 @@ public class MultipartFormDataValidator {
                 // Only a JSON type derived from the schema may fall back; a declared application/json must parse.
                 if (part.contentType == null && !declaredContentType && allowsPlainStringAlternative(propertySchema))
                     return validateScalarPart(ctx, schemas, new Schema<>().type("string"), new String(part.content, UTF_8));
-                return err.add(ctx.statusCode(400), "Part '%s' is declared as %s but its content could not be parsed as JSON.".formatted(part.name, contentType));
+                return err.add(ctx, "Part '%s' is declared as %s but its content could not be parsed as JSON.".formatted(part.name, contentType));
             }
             return err.add(validateDecodedPart(ctx, schemas, json));
         }
@@ -464,7 +464,7 @@ public class MultipartFormDataValidator {
         // A structured part must not escape its schema through a Content-Type chosen by the client.
         if (declaredContentType || !isObjectOrArray(api, propertySchema))
             return err;
-        return err.add(ctx.statusCode(400), "Part '%s' has Content-Type '%s', which cannot be validated against the schema.".formatted(part.name, contentType));
+        return err.add(ctx, "Part '%s' has Content-Type '%s', which cannot be validated against the schema.".formatted(part.name, contentType));
     }
 
     private boolean allowsPlainStringAlternative(Schema<?> schema) {
@@ -524,9 +524,9 @@ public class MultipartFormDataValidator {
                 var json = new XmlToJsonConverter(api).convert(xml, schema);
                 errors.add(new SchemaValidator(api, schema).validate(ctx, json));
             } catch (MixedContentException | MultipleElementsException | UndeclaredContentException e) {
-                errors.add(ctx.statusCode(400), "Part '%s': %s".formatted(partName, e.getMessage()));
+                errors.add(ctx, "Part '%s': %s".formatted(partName, e.getMessage()));
             } catch (SAXException | XmlParseException | IOException e) {
-                errors.add(ctx.statusCode(400), "Part '%s' is declared as %s but its content could not be parsed as XML.".formatted(partName, contentType));
+                errors.add(ctx, "Part '%s' is declared as %s but its content could not be parsed as XML.".formatted(partName, contentType));
             }
         }
         return errors;
