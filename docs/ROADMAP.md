@@ -274,6 +274,21 @@
   - Idea: reject `authentication` in the global `httpClientConfig` (and in the transport's `httpClient`, which also applies to every API) with a `ConfigurationException` that names the alternatives. Keep it in the local `httpClientConfig` of `call` and `shadowing`.
   - To decide: whether targets need a way to set Basic credentials without writing the header by hand.
   - **Breaking**: configurations that rely on global Basic credentials have to set them per API.
+- To discuss: one form for resource locations (#3907)
+  - Story: `ResolverMap.combine(base, child)` returns a location in one of three forms, depending on the base location:
+    - an absolute POSIX path with its escapes kept (`/opt/membrane/conf/cache%2Dv1`)
+    - a literal canonical path for a relative base location and for every Windows path (`C:\membrane\conf\cache%2Dv1`)
+    - a `file:` URI for a `file:` base location, e.g. `membrane.sh -c file:/...` or an embedded router (`file:/opt/membrane/conf/cache%2Dv1`)
+
+    The resolvers decode every form once, so most callers don't notice. But the same string means different things: `%2D` is an escape in the first form and literal text in the second, and nothing in the string tells them apart. A child is a URI reference for an absolute POSIX, `http:` or `classpath:` base, and a literal path for a relative or Windows base. Callers that use the string itself see different values for the same configuration depending on OS and startup: XSD/WSDL system IDs (`AbstractIncludeImport`, `XmlSchemaMapping`), the base URI for JSON Schema `$ref`s, WSDL path rewriting (`SOAPProxy`, `WSDLPublisherInterceptor`), the `webServer` docBase check, and error messages. `URIUtil.toLocalPath` papers over this for the callers that need a file (`cache`, `login`), but a literal `%` in a directory name still breaks in the `file:` branch, which decodes the parent and re-encodes only spaces.
+  - Idea: a location is always an absolute, encoded URI (`file:///opt/...`, `file:///C:/...`, `classpath:/...`, `http://...`).
+    - `combine()` converts a literal base path with `Path.toUri()` (so a `%` in it becomes `%25`) and resolves a relative child against it as a URI reference, accepting a space and `\` as written.
+    - Every resolver decodes once with `URIUtil.decodePath`. Filesystem callers use `Path.of(URI)`, which replaces the hand-written drive-letter and `localhost` handling in `URIUtil`.
+  - To decide:
+    - Is a relative child in the configuration a URI reference, where `%` must be written as `%25`, or a literal path? XSD/WSDL imports are URI references by spec.
+    - How error and log messages show locations: as URIs, or converted back to local paths.
+    - Which callers rely on the current string forms, e.g. as keys or prefixes. `ResolverMapCombineTest` pins all three forms; the Windows cases need Windows CI.
+  - **Breaking**: `combine()` returns a `file:` URI for a relative or Windows base location, where it returns a literal path today. Callers that use the string itself (XSD/WSDL system IDs, `$ref` base URIs, error messages, string keys) see `file:///…` with `%` escapes instead. Files opened through the resolvers are not affected: the resolvers already decode every form once.
 - To discuss:
   - validator/ValidatorInterceptor is for WSDL, XSD, Schematron, JSON Schema?
   - Maybe we should split that to wsdlValidator, xmlSchemaValidator, jsonSchemaValidator?

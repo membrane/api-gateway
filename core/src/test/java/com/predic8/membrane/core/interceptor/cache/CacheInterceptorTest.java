@@ -15,13 +15,22 @@
 package com.predic8.membrane.core.interceptor.cache;
 
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.cache.CacheInterceptor.FileStore;
 import com.predic8.membrane.core.interceptor.cache.CacheInterceptor.InMemoryStore;
+import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.test.TestAppender.captureLog;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CacheInterceptorTest {
@@ -58,5 +67,49 @@ class CacheInterceptorTest {
 
         assertTrue(log.contains("'Unsupported' header"), log.getMessages().toString());
         assertFalse(log.contains("secret"), log.getMessages().toString());
+    }
+
+    /**
+     * The directory is the one the file resolver would open for the combined location, whichever form
+     * {@code combine()} returns for the base location.
+     */
+    @Test
+    void fileStoreDirIsResolvedAgainstEveryBaseLocationForm(@TempDir Path dir) {
+        final var config = dir.resolve("apis.yaml");
+        for (final var base : List.of(config.toString(), config.toUri().toString())) {
+            assertEquals(dir.resolve("cache"), initFileStore("cache", base), base);
+            assertEquals(dir.resolve("cache v1"), initFileStore("cache v1", base), base);
+            assertEquals(dir.resolve("cache+v1"), initFileStore("cache+v1", base), base);
+            assertEquals(dir.resolve("cache-v1"), initFileStore("cache%2Dv1", base), base);
+        }
+    }
+
+    /**
+     * With {@code retryInit}, a failed API is initialized again with the same interceptors, so the store
+     * resolves its configured {@code dir} a second time.
+     */
+    @Test
+    void fileStoreDirIsResolvedAlikeOnRepeatedInit(@TempDir Path dir) {
+        final var store = new FileStore();
+        store.setDir("cache%25v1");
+        final var base = dir.resolve("apis.yaml").toString();
+        store.init(null, base);
+        store.init(null, base);
+        assertEquals(dir.resolve("cache%v1"), store.getDirectory());
+        assertEquals("cache%25v1", store.getDir());
+    }
+
+    @Test
+    void fileStoreDirMustBeLocal() {
+        assertThrows(ConfigurationException.class, () -> initFileStore("cache", "classpath:/conf/apis.yaml"));
+    }
+
+    private static Path initFileStore(String dir, String baseLocation) {
+        final var store = new FileStore();
+        store.setDir(dir);
+        store.init(null, baseLocation);
+        final var path = store.getDirectory();
+        assertTrue(Files.isDirectory(path), path.toString());
+        return path;
     }
 }

@@ -141,6 +141,40 @@ public class URIUtilTest {
     }
 
     @Test
+    void plusInFileLocationIsAPlus() {
+        assertEquals("/opt/conf/a+b.xsd", pathFromFileURI("file:///opt/conf/a+b.xsd"));
+        assertEquals("/opt/conf/a+b.xsd", pathFromFileURI("/opt/conf/a+b.xsd"));
+    }
+
+    /**
+     * {@link com.predic8.membrane.core.resolver.ResolverMap#combine} returns an absolute path with escapes kept,
+     * or a {@code file:} URI. Both name the file that the file resolver opens.
+     */
+    @Test
+    void localPathOfCombinedLocations() {
+        assertEquals(Path.of("/opt/conf/cache-v1"), toLocalPath("/opt/conf/cache%2Dv1"));
+        assertEquals(Path.of("/opt/conf/cache-v1"), toLocalPath("file:/opt/conf/cache%2Dv1"));
+        assertEquals(Path.of("/opt/conf/cache v1"), toLocalPath("file:/opt/conf/cache%20v1"));
+        assertEquals(Path.of("/opt/conf/cache v1"), toLocalPath("/opt/conf/cache v1"));
+        assertEquals(Path.of("/opt/conf/cache+v1"), toLocalPath("/opt/conf/cache+v1"));
+        assertEquals(Path.of("/opt/conf/cache+v1"), toLocalPath("file:///opt/conf/cache+v1"));
+    }
+
+    @Test
+    void localPathOfOtherSchemeIsNull() {
+        assertNull(toLocalPath("classpath:/conf/cache"));
+        assertNull(toLocalPath("http://example.com/cache"));
+        assertNull(toLocalPath("internal:/cache"));
+    }
+
+    @Test
+    @EnabledOnOs(WINDOWS)
+    void localPathOfWindowsLocations() {
+        assertEquals(Path.of("C:\\conf\\cache-v1"), toLocalPath("C:\\conf\\cache%2Dv1"));
+        assertEquals(Path.of("C:\\conf\\cache+v1"), toLocalPath("file:///C:/conf/cache+v1"));
+    }
+
+    @Test
     void leadingSlashes() {
         assertEquals("foo", removeLeadingSlashes("foo"));
         assertEquals("foo", removeLeadingSlashes("/foo"));
