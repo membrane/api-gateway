@@ -51,6 +51,7 @@ import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
 import static com.predic8.membrane.core.util.URIUtil.decodePath;
 import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
 import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
+import static com.predic8.membrane.core.util.URIValidationUtil.isPchar;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
@@ -214,15 +215,23 @@ public class WebServerInterceptor extends AbstractInterceptor {
 
     /**
      * The decoded request path as a location, which is an encoded URI: every resolver decodes it once when it
-     * opens it. So {@code %} is escaped again, and so are the characters that would end the path or change its
-     * meaning: {@code +}, which the file resolver decodes as a space, the space, {@code ?} and {@code #}.
+     * opens it. So {@code %} is escaped again, and so is every other ASCII character a URI path may not contain,
+     * like the space, {@code ?}, {@code #}, {@code [} or {@code |}, and {@code +}, which the file resolver decodes
+     * as a space. The backslash stays, because it separates directories on Windows.
      */
     private static String toLocation(String path) {
-        return path.replace("%", "%25")
-                .replace("+", "%2B")
-                .replace(" ", "%20")
-                .replace("?", "%3F")
-                .replace("#", "%23");
+        final var location = new StringBuilder(path.length());
+        for (final var c : path.toCharArray()) {
+            if (c >= 0x80 || isPathCharacter(c))
+                location.append(c);
+            else
+                location.append("%%%02X".formatted((int) c));
+        }
+        return location.toString();
+    }
+
+    private static boolean isPathCharacter(char c) {
+        return c != '+' && isPchar(c) || c == '/' || c == '\\';
     }
 
     /**

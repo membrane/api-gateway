@@ -384,7 +384,9 @@ class WebServerInterceptorTest {
                 "/a+b.txt", "a%2Bb.txt",
                 "/a%20b.txt", "a%20b.txt",
                 "/a%3Fb.txt", "a%3Fb.txt",
-                "/a%23b.txt", "a%23b.txt").entrySet().stream().map(entry -> () -> {
+                "/a%23b.txt", "a%23b.txt",
+                "/a%5B1%5D.txt", "a%5B1%5D.txt",
+                "/a%7Cb%5E.txt", "a%7Cb%5E.txt").entrySet().stream().map(entry -> () -> {
             resolved.clear();
             request(entry.getKey());
             assertEquals(List.of("http://backend.example.com/www/" + entry.getValue()), resolved, entry.getKey());
@@ -406,6 +408,35 @@ class WebServerInterceptorTest {
             Files.writeString(www.resolve("a?b.txt"), "question");
             names.put("/a%3Fb.txt", "question");
         }
+
+        ws.setDocBase(www.toUri().toString());
+        assertServesEncodedNames(names);
+
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(dir.toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("www");
+        assertServesEncodedNames(names);
+    }
+
+    /**
+     * A decoded character that a URI may not contain is part of the file name. Windows does not allow
+     * {@code "}, {@code <}, {@code >} or {@code |} in a file name.
+     */
+    @Test
+    void fileNamesWithCharactersNotAllowedInUris(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectory(dir.resolve("www"));
+        final var names = new HashMap<>(Map.of(
+                "/a%5B1%5D.txt", "a[1].txt",
+                "/a%7Bb%7D.txt", "a{b}.txt",
+                "/a%5Eb.txt", "a^b.txt",
+                "/a%60b.txt", "a`b.txt"));
+        if (!WINDOWS.isCurrentOs()) {
+            names.put("/a%7Cb.txt", "a|b.txt");
+            names.put("/a%22b%3C%3E.txt", "a\"b<>.txt");
+        }
+        for (final var name : names.values())
+            Files.writeString(www.resolve(name), name);
 
         ws.setDocBase(www.toUri().toString());
         assertServesEncodedNames(names);
