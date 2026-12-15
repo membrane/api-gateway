@@ -121,6 +121,9 @@ rateLimiter:
   trustedProxyCount: 1   # a single load balancer, before: 0
 ```
 
+Membrane logs a warning at startup when `trustForwardedFor` is true and `trustedProxyCount` is 0
+without a `trustedProxyList`.
+
 # Migrate to Membrane 7.8.1
 
 See `distribution/release-notes/7.8.1.md` for the complete list of changes.

@@ -26,6 +26,8 @@ import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.util.URIFactory;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.LogEvent;
 import org.jetbrains.annotations.NotNull;
 import org.jose4j.jwt.JwtClaims;
 import org.junit.jupiter.api.Test;
@@ -49,6 +51,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.ratelimit.RateLimitInterceptor.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.JSONPATH;
+import static com.predic8.membrane.test.TestAppender.captureLog;
 import static java.lang.Long.parseLong;
 import static java.lang.Thread.sleep;
 import static java.time.Duration.ofHours;
@@ -874,6 +877,60 @@ public class RateLimitInterceptorTest {
 	@Test
 	void rateLimitInitWithoutKeyExpression() {
 		new RateLimitInterceptor().init();
+	}
+
+	@Test
+	void warnsWhenForwardedForTrustedButProxyCountZero() throws Exception {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustForwardedFor(true);
+		interceptor.setTrustedProxyCount(0);
+
+		final var warnings = proxyCountWarnings(interceptor);
+
+		assertEquals(1, warnings.size());
+		assertEquals(Level.WARN, warnings.getFirst().getLevel());
+	}
+
+	@Test
+	void noProxyCountWarningForCountOne() throws Exception {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustForwardedFor(true);
+		interceptor.setTrustedProxyCount(1);
+
+		assertTrue(proxyCountWarnings(interceptor).isEmpty());
+	}
+
+	@Test
+	void noProxyCountWarningWithTrustedProxyList() throws Exception {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustForwardedFor(true);
+		interceptor.setTrustedProxyCount(0);
+		interceptor.setTrustedProxyList("10.0.0.1");
+
+		assertTrue(proxyCountWarnings(interceptor).isEmpty());
+	}
+
+	@Test
+	void noProxyCountWarningWithoutTrustForwardedFor() throws Exception {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustedProxyCount(0);
+
+		assertTrue(proxyCountWarnings(interceptor).isEmpty());
+	}
+
+	@Test
+	void noProxyCountWarningWithoutProxyCount() throws Exception {
+		final var interceptor = new RateLimitInterceptor();
+		interceptor.setTrustForwardedFor(true);
+
+		assertTrue(proxyCountWarnings(interceptor).isEmpty());
+	}
+
+	private static List<LogEvent> proxyCountWarnings(RateLimitInterceptor interceptor) throws Exception {
+		return captureLog(() -> {
+			interceptor.init(new DummyTestRouter());
+			return null;
+		}).eventsContaining("trustedProxyCount");
 	}
 
 

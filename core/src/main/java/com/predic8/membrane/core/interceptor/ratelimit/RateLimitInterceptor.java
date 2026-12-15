@@ -121,6 +121,22 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
     }
 
     @Override
+    public void init() {
+        super.init();
+        warnIfForwardedForIgnored();
+    }
+
+    /**
+     * Before #3744, <code>trustedProxyCount</code> excluded the connecting proxy, so 0 was right behind a single load
+     * balancer. Now 0 ignores <code>X-Forwarded-For</code>, which contradicts <code>trustForwardedFor</code>.
+     */
+    private void warnIfForwardedForIgnored() {
+        if (!trustForwardedFor || trustedProxyCount != 0 || (trustedProxyList != null && !trustedProxyList.isEmpty()))
+            return;
+        log.warn("rateLimiter: trustForwardedFor is true, but trustedProxyCount 0 ignores X-Forwarded-For, so requests are counted by the address of the connection. The count includes the proxy that connects to Membrane: use 1 for a single load balancer. See the migration guide.");
+    }
+
+    @Override
     protected ExchangeExpression getExchangeExpression() {
         // If there is no expression use the client IP
         if (expression.isEmpty())
@@ -426,7 +442,8 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
      * e.g. 1 for a single load balancer. For a count of N greater than 0, the client address is the Nth entry from the
      * right in the <code>X-Forwarded-For</code> header as received by Membrane. If the count is 0 or the header contains
      * fewer than N entries, the address of the connection is used. Applies only when <code>trustForwardedFor</code> is
-     * true; <code>trustedProxyList</code> takes precedence.
+     * true; <code>trustedProxyList</code> takes precedence. A count of 0 together with <code>trustForwardedFor</code>
+     * and without <code>trustedProxyList</code> logs a warning at startup.
      * @default not set
      * @example 1
      */
