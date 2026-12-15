@@ -327,7 +327,8 @@ class WebServerInterceptorTest {
             "/a+b.txt", "plus",
             "/a%20b.txt", "space",
             "/a%2541.txt", "percent-41",
-            "/a%41.txt", "letter-a");
+            "/a%41.txt", "letter-a",
+            "/caf%C3%A9.txt", "non-ascii");
 
     private static void writeEncodedNameFiles(Path dir) throws Exception {
         Files.createDirectory(dir);
@@ -335,6 +336,7 @@ class WebServerInterceptorTest {
         Files.writeString(dir.resolve("a b.txt"), "space");
         Files.writeString(dir.resolve("a%41.txt"), "percent-41");
         Files.writeString(dir.resolve("aA.txt"), "letter-a");
+        Files.writeString(dir.resolve("caf\u00e9.txt"), "non-ascii");
     }
 
     /**
@@ -386,7 +388,9 @@ class WebServerInterceptorTest {
                 "/a%3Fb.txt", "a%3Fb.txt",
                 "/a%23b.txt", "a%23b.txt",
                 "/a%5B1%5D.txt", "a%5B1%5D.txt",
-                "/a%7Cb%5E.txt", "a%7Cb%5E.txt").entrySet().stream().map(entry -> () -> {
+                "/a%7Cb%5E.txt", "a%7Cb%5E.txt",
+                "/caf%C3%A9.txt", "caf%C3%A9.txt",
+                "/a%F0%9F%98%80.txt", "a%F0%9F%98%80.txt").entrySet().stream().map(entry -> () -> {
             resolved.clear();
             request(entry.getKey());
             assertEquals(List.of("http://backend.example.com/www/" + entry.getValue()), resolved, entry.getKey());

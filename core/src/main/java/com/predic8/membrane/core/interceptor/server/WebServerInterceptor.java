@@ -56,6 +56,7 @@ import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static java.lang.System.currentTimeMillis;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * @description Serves static files from a directory, a classpath location, or a URL, based on
@@ -217,12 +218,14 @@ public class WebServerInterceptor extends AbstractInterceptor {
      * The decoded request path as a location, which is an encoded URI: every resolver decodes it once when it
      * opens it. So {@code %} is escaped again, and so is every other ASCII character a URI path may not contain,
      * like the space, {@code ?}, {@code #}, {@code [} or {@code |}, and {@code +}, which the file resolver decodes
-     * as a space. The backslash stays, because it separates directories on Windows.
+     * as a space. A non-ASCII character is escaped as its UTF-8 bytes, because a URI may not contain it either.
+     * The backslash stays, because it separates directories on Windows.
      */
     private static String toLocation(String path) {
         final var location = new StringBuilder(path.length());
-        for (final var c : path.toCharArray()) {
-            if (c >= 0x80 || isPathCharacter(c))
+        for (final var b : path.getBytes(UTF_8)) {
+            final var c = (char) (b & 0xFF);
+            if (isPathCharacter(c))
                 location.append(c);
             else
                 location.append("%%%02X".formatted((int) c));
