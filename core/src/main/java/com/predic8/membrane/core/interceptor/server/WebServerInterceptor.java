@@ -194,13 +194,12 @@ public class WebServerInterceptor extends AbstractInterceptor {
         }
         log.debug("request: {}", path);
 
-        String encodedPath = path.replace(" ", "%20");
         try {
-            if (escapesPath(encodedPath) || escapesPath(router.getConfiguration().getUriFactory().create(encodedPath).getPath())) {
+            if (escapesPath(path) || escapesPath(decodePath(path))) {
                 rejectPath(exc, path);
                 return null;
             }
-        } catch (URISyntaxException | IllegalArgumentException e) {
+        } catch (IllegalArgumentException e) {
             // IllegalArgumentException: the decoded path contains a malformed escape, like "%zz"
             rejectPath(exc, path);
             return null;

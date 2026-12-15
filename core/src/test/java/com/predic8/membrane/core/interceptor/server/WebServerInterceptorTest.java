@@ -400,7 +400,8 @@ class WebServerInterceptorTest {
         final var www = Files.createDirectory(dir.resolve("www"));
         Files.writeString(www.resolve("a"), "wrong");
         Files.writeString(www.resolve("a#b.txt"), "hash");
-        final var names = new HashMap<>(Map.of("/a%23b.txt", "hash"));
+        Files.writeString(www.resolve("a#b#c.txt"), "two hashes");
+        final var names = new HashMap<>(Map.of("/a%23b.txt", "hash", "/a%23b%23c.txt", "two hashes"));
         if (!WINDOWS.isCurrentOs()) {
             Files.writeString(www.resolve("a?b.txt"), "question");
             names.put("/a%3Fb.txt", "question");
@@ -414,6 +415,16 @@ class WebServerInterceptorTest {
         ws = new WebServerInterceptor(router);
         ws.setDocBase("www");
         assertServesEncodedNames(names);
+    }
+
+    /**
+     * The decoded request path is checked for dot segments without parsing it as a URI, so a NUL is rejected by
+     * the resolver, not with a server error.
+     */
+    @Test
+    void nulInFileNameRejected() {
+        final var status = request("/a%00b.txt").getResponse().getStatusCode();
+        assertTrue(status >= 400 && status < 500, "status " + status);
     }
 
     private void assertServesEncodedNames(Map<String, String> names) {

@@ -3,4 +3,4 @@ type: fix
 area: Configuration
 ---
 - `classpath:` locations are decoded once before the resource is loaded, like file locations. A resource with a space in its name, for example an XSD or WSDL import or a file in a `webServer` with a `classpath:` `docBase`, is now found. [#3907](https://github.com/membrane/api-gateway/issues/3907)
-- `webServer`: with an `http:` `docBase`, the backend decodes the request path only once. Before, `/a%2541.txt` fetched `aA.txt` instead of `a%41.txt`. An encoded `?` or `#` in the path could cut off the rest of the file name.
+- `webServer`: with an `http:` `docBase`, the backend decodes the request path only once. Before, `/a%2541.txt` fetched `aA.txt` instead of `a%41.txt`. An encoded `?` or `#` in the path could cut off the rest of the file name, and a second `#` was rejected with 400.
