@@ -184,13 +184,16 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         if (exchange.getResponse().getStatusCode() != 426)
             return List.of();
         return exchange.getResponse().getHeader().getSingleValues(UPGRADE)
-                .filter(protocol -> acceptsUpgradeTo(exchange.getProxy(), protocolName(protocol)))
+                .filter(protocol -> acceptsUpgradeTo(exchange.getProxy(), protocol))
                 .toList();
     }
 
     /**
      * Looks at the configured plugins rather than at {@link Exchange#ALLOW_WEBSOCKET} and {@link Exchange#ALLOW_TCP}:
      * those are only set for a request that asks for an upgrade, while a 426 usually answers one that does not.
+     * <p>
+     * The whole protocol token is compared, as for a request: a protocol with a version, such as
+     * <code>websocket/13</code>, would be refused when the client asks for it.
      */
     private static boolean acceptsUpgradeTo(Proxy proxy, String protocol) {
         if (proxy == null)
@@ -200,14 +203,6 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         if (TCP.equalsIgnoreCase(protocol))
             return proxy.getFlow().stream().anyMatch(TCPInterceptor.class::isInstance);
         return false;
-    }
-
-    /**
-     * @param protocol a protocol of <code>Upgrade</code>, with an optional version, e.g. <code>websocket/13</code>
-     */
-    private static String protocolName(String protocol) {
-        final var slash = protocol.indexOf('/');
-        return slash < 0 ? protocol : protocol.substring(0, slash);
     }
 
     private void applyKeepAliveHeader(Response response, Connection con) {

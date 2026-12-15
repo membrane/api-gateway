@@ -607,7 +607,9 @@ class HttpServerHandlerTest {
         static Stream<Arguments> upgradeRequiredWithPlugin() {
             return Stream.of(
                     Arguments.of("websocket", new WebSocketInterceptor(), "websocket"),
-                    Arguments.of("h2c, WebSocket/13", new WebSocketInterceptor(), "WebSocket/13"),
+                    Arguments.of("h2c, WebSocket", new WebSocketInterceptor(), "WebSocket"),
+                    Arguments.of("websocket/13, websocket", new WebSocketInterceptor(), "websocket"),
+                    Arguments.of("tcp/1, tcp", new TCPInterceptor(), "tcp"),
                     Arguments.of("tcp, websocket", new TCPInterceptor(), "tcp"));
         }
 
@@ -618,6 +620,20 @@ class HttpServerHandlerTest {
         @Test
         void upgradeRequiredDropsProtocolsTheApiRefuses() throws Exception {
             final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", upgradeRequired("websocket, tcp"));
+
+            final var header = forwarded.response().getHeader();
+            assertEquals(426, forwarded.response().getStatusCode());
+            assertNull(header.getFirstValue(UPGRADE));
+            assertNull(header.getFirstValue(CONNECTION));
+        }
+
+        /**
+         * A request for <code>websocket/13</code> is denied with 403, so the client is not offered it either.
+         */
+        @Test
+        void upgradeRequiredDropsProtocolsWithVersion() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", upgradeRequired("websocket/13"),
+                    new WebSocketInterceptor());
 
             final var header = forwarded.response().getHeader();
             assertEquals(426, forwarded.response().getStatusCode());
