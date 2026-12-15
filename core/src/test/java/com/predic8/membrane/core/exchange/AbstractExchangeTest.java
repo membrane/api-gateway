@@ -181,6 +181,30 @@ class AbstractExchangeTest {
     }
 
     /**
+     * E.g. a cache hit, a rejected authentication or a rate limit: the request was dispatched but never sent.
+     */
+    @Test
+    void callAnsweredByMembraneHasNoTarget() {
+        final var exc = new Exchange(null);
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(3000), "node1.example.com", 80));
+        exc.setDestinations(List.of("http://node1.example.com/orders"));
+        exc.setResponse(Response.ok().build());
+
+        assertNull(exc.getTargetUrl());
+        assertNull(exc.getTarget());
+    }
+
+    @Test
+    void failedCallKeepsTheDestinationItWasSentTo() {
+        final var exc = new Exchange(null);
+        exc.setDestinations(List.of("http://node1.example.com/orders"));
+        exc.setUsedDestination("http://node1.example.com/orders");
+        exc.setResponse(Response.badGateway("Connection refused").build());
+
+        assertEquals("http://node1.example.com", exc.getTarget());
+    }
+
+    /**
      * An API without target answers itself; its destination is only the path of the request.
      */
     @Test

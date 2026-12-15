@@ -340,6 +340,7 @@ public abstract class AbstractExchange {
 	/**
 	 * @return the URL the request was sent to, without user name and password. Before it was sent, the first of the
 	 *         {@link #getDestinations() destinations} if it is an absolute URL, otherwise the {@link #getServer() server}.
+	 *         Null if Membrane answered without sending it.
 	 */
 	public String getTargetUrl() {
 		final var url = getTargetUrlWithUserInfo();
@@ -349,6 +350,9 @@ public abstract class AbstractExchange {
 	private String getTargetUrlWithUserInfo() {
 		if (usedDestination != null)
 			return usedDestination;
+		// Answered by Membrane itself, e.g. a cache hit or a rejected request: the destinations were never called.
+		if (getResponse() != null)
+			return null;
 		if (!destinations.isEmpty() && destinations.getFirst() != null && destinations.getFirst().contains("://"))
 			return destinations.getFirst();
 		return getServer();

@@ -468,10 +468,16 @@ public class ElasticSearchExchangeStore extends AbstractPersistentExchangeStore 
     }
 
 
-    private JSONArray getSortJSONArray(String key, String sortOrder){
+    /**
+     * A keyword field is sorted as unmapped_type keyword, so an index that has no document with the field yet, e.g.
+     * target in an index created by an older version, is sorted instead of rejected.
+     */
+    JSONArray getSortJSONArray(String key, String sortOrder){
 
         sortOrder = getElasticSortOrder(sortOrder);
 
+        if (key.endsWith(".keyword"))
+            return new JSONArray().put(new JSONObject().put(key, new JSONObject().put("order", sortOrder).put("unmapped_type", "keyword")));
         return new JSONArray().put(new JSONObject().put(key, sortOrder));
     }
 

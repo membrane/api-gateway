@@ -165,7 +165,8 @@ var membrane = function() {
 		return [
 		   ["Time", escapeHtml(data.time)],
 		   ["Method", escapeHtml(data.method)],
-   		   ["Path", linkToTarget?createLink(data.targetUrl, data.path):escapeHtml(data.path)],
+   		   // targetUrl is already encoded, so it is only HTML-escaped and not passed through createLink's encodeURI.
+   		   ["Path", linkToTarget?'<a href="'+escapeHtml(data.targetUrl)+'">'+escapeHtml(data.path)+'</a>':escapeHtml(data.path)],
 		   ["Proxy", createLink(relativeRootPath + '/admin/service-proxy/show', data.proxy, [['name',data.identifier]])],
 		   ["Client", createLink(relativeRootPath + '/admin/calls',  data.client, [['client', data.client]])],
 		   ["Content Type", escapeHtml(data.reqContentType)],
