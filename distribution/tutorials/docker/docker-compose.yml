@@ -4,7 +4,7 @@
 # Stop:   Ctrl+C, then: docker compose down
 services:
   membrane:
-    image: predic8/membrane:7.9.0
+    image: predic8/membrane:7.10.0
     ports:
       - "2000:2000"
     volumes:
