@@ -266,6 +266,22 @@ class WebServerInterceptorTest {
     }
 
     /**
+     * The classpath resolver decodes a location when it opens it, too.
+     */
+    @Test
+    void encodedDotSegmentsStayInClasspathDocBase() {
+        ws.setDocBase("classpath:/html/");
+
+        var dot = ".";
+        for (var i = 0; i < 6; i++) {
+            dot = i == 0 ? "%2e" : dot.replace("%", "%25");
+            final var response = request("/%s%s/log4j2.xml".formatted(dot, dot));
+            assertNotEquals(200, response.getResponse().getStatusCode(), dot);
+            assertFalse(response.getResponse().getBodyAsStringDecoded().contains("<Configuration"), dot);
+        }
+    }
+
+    /**
      * Like {@link #encodedDotSegmentsStayInRelativeDocBase}, but over HTTP with a configuration loaded from a
      * file, so the request line goes through the same parsing as in production.
      */
@@ -344,15 +360,59 @@ class WebServerInterceptorTest {
     }
 
     /**
-     * The classpath resolver does not decode a location, so the request path is not escaped for it. A file with a
-     * space in its name cannot be served from the classpath, so {@code a b.txt} is only there to be missed.
+     * The classpath resolver decodes a location like the file resolver does.
      */
     @Test
     void encodedFileNamesDecodedOnceInClasspathDocBase() {
         ws.setDocBase("classpath:/webserver-encoded-names/");
 
-        final var names = new HashMap<>(ENCODED_NAMES);
-        names.remove("/a%20b.txt");
+        assertServesEncodedNames(ENCODED_NAMES);
+    }
+
+    /**
+     * The HTTP resolver sends the path of a location as it is, so the backend decodes the request path once.
+     */
+    @Test
+    void encodedFileNamesStayEncodedForHttpDocBase() {
+        final var resolved = new CopyOnWriteArrayList<String>();
+        r.getResolverMap().addSchemaResolver(new RecordingResolver("http", resolved));
+        ws.setDocBase("http://backend.example.com/www/");
+
+        assertAll(Map.of(
+                "/a%2541.txt", "a%2541.txt",
+                "/a%41.txt", "aA.txt",
+                "/a+b.txt", "a%2Bb.txt",
+                "/a%20b.txt", "a%20b.txt",
+                "/a%3Fb.txt", "a%3Fb.txt",
+                "/a%23b.txt", "a%23b.txt").entrySet().stream().map(entry -> () -> {
+            resolved.clear();
+            request(entry.getKey());
+            assertEquals(List.of("http://backend.example.com/www/" + entry.getValue()), resolved, entry.getKey());
+        }));
+    }
+
+    /**
+     * A decoded {@code ?} or {@code #} is part of the file name, not the start of a query or fragment.
+     * Windows does not allow {@code ?} in a file name.
+     */
+    @Test
+    void queryAndFragmentCharactersInFileNames(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectory(dir.resolve("www"));
+        Files.writeString(www.resolve("a"), "wrong");
+        Files.writeString(www.resolve("a#b.txt"), "hash");
+        final var names = new HashMap<>(Map.of("/a%23b.txt", "hash"));
+        if (!WINDOWS.isCurrentOs()) {
+            Files.writeString(www.resolve("a?b.txt"), "question");
+            names.put("/a%3Fb.txt", "question");
+        }
+
+        ws.setDocBase(www.toUri().toString());
+        assertServesEncodedNames(names);
+
+        final var router = new TestRouter();
+        router.getConfiguration().setBaseLocation(dir.toString() + File.separator);
+        ws = new WebServerInterceptor(router);
+        ws.setDocBase("www");
         assertServesEncodedNames(names);
     }
 

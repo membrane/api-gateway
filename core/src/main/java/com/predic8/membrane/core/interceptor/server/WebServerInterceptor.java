@@ -214,23 +214,16 @@ public class WebServerInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * The decoded request path in the form the resolver of the document base expects. The file resolver decodes a
-     * location once more when it opens it, and decodes {@code +} as a space, so for a local document base
-     * {@code %} and {@code +} are escaped again. Other resolvers, like the classpath resolver, take the location
-     * as it is.
+     * The decoded request path as a location, which is an encoded URI: every resolver decodes it once when it
+     * opens it. So {@code %} is escaped again, and so are the characters that would end the path or change its
+     * meaning: {@code +}, which the file resolver decodes as a space, the space, {@code ?} and {@code #}.
      */
-    private String toLocation(String path) {
-        final var location = isLocalDocBase() ? path.replace("%", "%25").replace("+", "%2B") : path;
-        return location.replace(" ", "%20");
-    }
-
-    private boolean isLocalDocBase() {
-        try {
-            return root().localPath() != null;
-        } catch (RuntimeException e) {
-            log.debug("Cannot resolve docBase {}", docBase, e);
-            return false;
-        }
+    private static String toLocation(String path) {
+        return path.replace("%", "%25")
+                .replace("+", "%2B")
+                .replace(" ", "%20")
+                .replace("?", "%3F")
+                .replace("#", "%23");
     }
 
     /**
