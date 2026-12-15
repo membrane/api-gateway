@@ -16,8 +16,12 @@ package com.predic8.membrane.core.resolver;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 
 import static com.predic8.membrane.core.resolver.HTTPSchemaResolverTest.clientAnswering;
@@ -82,6 +86,21 @@ class ResolverMapTest {
     void moreThanTwoLocationsAreFoldedLeftToRight() {
         var s = ResolverMap.combine("http://localhost:2000", "/a/", "b.xml");
         assertEquals("http://localhost:2000/a/b.xml", s);
+    }
+
+    /**
+     * A {@code +} in a file location is a plus, for every form {@link ResolverMap#combine} returns.
+     */
+    @Test
+    void fileWithPlusInNameIsResolved(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("a+b.txt"), "plus");
+        final var config = dir.resolve("apis.yaml");
+
+        for (final var base : List.of(config.toString(), config.toUri().toString())) {
+            try (final var in = new ResolverMap().resolve(ResolverMap.combine(base, "a+b.txt"))) {
+                assertEquals("plus", new String(in.readAllBytes(), UTF_8), base);
+            }
+        }
     }
 
     @Test

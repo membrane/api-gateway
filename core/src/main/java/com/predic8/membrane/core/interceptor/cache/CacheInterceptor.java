@@ -25,16 +25,19 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.util.ConfigurationException;
 import org.apache.commons.codec.binary.Base64;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
+import java.nio.file.Path;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
 import static com.predic8.membrane.core.resolver.ResolverMap.combine;
+import static com.predic8.membrane.core.util.URIUtil.toLocalPath;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
@@ -110,11 +113,23 @@ public class CacheInterceptor extends AbstractInterceptor {
 
 		@Override
 		public void init(Router router, String baseLocation) {
-			dir = combine(baseLocation, dir);
+			dir = toLocalDirectory(combine(baseLocation, dir)).toString();
 			File d = new File(dir);
 			if (!d.exists())
 				if (!d.mkdirs())
 					throw new RuntimeException("Could not create directory " + dir);
+		}
+
+		private static Path toLocalDirectory(String location) {
+			final Path path;
+			try {
+				path = toLocalPath(location);
+			} catch (IllegalArgumentException e) {
+				throw new ConfigurationException("fileStore: dir %s is not a valid path.".formatted(location), e);
+			}
+			if (path == null)
+				throw new ConfigurationException("fileStore: dir must be a local directory, but is %s.".formatted(location));
+			return path;
 		}
 
 		private String encode(String url) {

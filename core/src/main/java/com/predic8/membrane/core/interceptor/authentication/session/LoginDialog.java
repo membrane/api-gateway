@@ -37,6 +37,7 @@ import java.util.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.interceptor.oauth2.ConsentPageFile.*;
 import static com.predic8.membrane.core.interceptor.oauth2.OAuth2Util.*;
+import static com.predic8.membrane.core.util.URIUtil.toLocalPath;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.*;
 import static java.nio.charset.StandardCharsets.*;
 import static org.apache.commons.text.StringEscapeUtils.*;
@@ -90,7 +91,7 @@ public class LoginDialog {
 
 	public void init(Router router) {
 		String effectiveBaseLocation = locationBaseLocation == null ? router.getConfiguration().getBaseLocation() : locationBaseLocation;
-		String resolvedDialogBaseLocation = ResolverMap.combine(effectiveBaseLocation, dialogLocation);
+		String resolvedDialogBaseLocation = toDocBase(ResolverMap.combine(effectiveBaseLocation, dialogLocation));
 		wsi.setDocBase(resolvedDialogBaseLocation);
 		uriFactory = router.getConfiguration().getUriFactory();
 		wsi.init(router);
@@ -107,6 +108,20 @@ public class LoginDialog {
 			log.error("Cannot access index.html (baseLocation={}, docBase={})" , effectiveBaseLocation, dialogLocation, e);
         }
     }
+
+	/**
+	 * A local directory as a file URI. {@link ResolverMap#combine} returns it in a form whose escapes the web
+	 * server would take literally, while the check for {@code index.html} decodes them, so the two would look in
+	 * different directories.
+	 */
+	private String toDocBase(String location) {
+		try {
+			final var directory = toLocalPath(location);
+			return directory == null ? location : directory.toUri().toString();
+		} catch (IllegalArgumentException e) {
+			throw new ConfigurationException("Invalid login dialog location: %s".formatted(dialogLocation), e);
+		}
+	}
 
 	private static String asDirectory(String location) {
 		if (location == null || location.isEmpty())
