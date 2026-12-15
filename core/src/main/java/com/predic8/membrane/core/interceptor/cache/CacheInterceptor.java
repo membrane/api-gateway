@@ -99,6 +99,12 @@ public class CacheInterceptor extends AbstractInterceptor {
 	public static class FileStore extends Store {
 		private String dir;
 
+		/**
+		 * {@link #dir} resolved against the base location. {@code dir} keeps the configured value, because
+		 * {@link #init} can run again on the same instance, e.g. with {@code retryInit}.
+		 */
+		private Path directory;
+
 		public String getDir() {
 			return dir;
 		}
@@ -111,13 +117,17 @@ public class CacheInterceptor extends AbstractInterceptor {
 			this.dir = dir;
 		}
 
+		Path getDirectory() {
+			return directory;
+		}
+
 		@Override
 		public void init(Router router, String baseLocation) {
-			dir = toLocalDirectory(combine(baseLocation, dir)).toString();
-			File d = new File(dir);
+			directory = toLocalDirectory(combine(baseLocation, dir));
+			File d = directory.toFile();
 			if (!d.exists())
 				if (!d.mkdirs())
-					throw new RuntimeException("Could not create directory " + dir);
+					throw new RuntimeException("Could not create directory " + directory);
 		}
 
 		private static Path toLocalDirectory(String location) {
@@ -142,7 +152,7 @@ public class CacheInterceptor extends AbstractInterceptor {
 
 		@Override
 		public Node get(String url) {
-			File f = new File(dir, encode(url));
+			File f = directory.resolve(encode(url)).toFile();
 			if (!f.exists())
 				return null;
 			try {
@@ -158,7 +168,7 @@ public class CacheInterceptor extends AbstractInterceptor {
 		@Override
 		public void put(String url, Node node) {
 			try {
-				ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(new File(dir, encode(url))));
+				ObjectOutputStream oos = new ObjectOutputStream(new FileOutputStream(directory.resolve(encode(url)).toFile()));
 				oos.writeObject(node);
 				oos.close();
 			} catch (Exception e) {

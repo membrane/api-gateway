@@ -288,7 +288,7 @@
     - Is a relative child in the configuration a URI reference, where `%` must be written as `%25`, or a literal path? XSD/WSDL imports are URI references by spec.
     - How error and log messages show locations: as URIs, or converted back to local paths.
     - Which callers rely on the current string forms, e.g. as keys or prefixes. `ResolverMapCombineTest` pins all three forms; the Windows cases need Windows CI.
-  - **Breaking**: a literal `%xx` in a relative path in the configuration is decoded on every OS. Today it is decoded only for an absolute POSIX base location.
+  - **Breaking**: `combine()` returns a `file:` URI for a relative or Windows base location, where it returns a literal path today. Callers that use the string itself (XSD/WSDL system IDs, `$ref` base URIs, error messages, string keys) see `file:///…` with `%` escapes instead. Files opened through the resolvers are not affected: the resolvers already decode every form once.
 - To discuss:
   - validator/ValidatorInterceptor is for WSDL, XSD, Schematron, JSON Schema?
   - Maybe we should split that to wsdlValidator, xmlSchemaValidator, jsonSchemaValidator?

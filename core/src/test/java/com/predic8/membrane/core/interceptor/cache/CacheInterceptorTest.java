@@ -84,6 +84,21 @@ class CacheInterceptorTest {
         }
     }
 
+    /**
+     * With {@code retryInit}, a failed API is initialized again with the same interceptors, so the store
+     * resolves its configured {@code dir} a second time.
+     */
+    @Test
+    void fileStoreDirIsResolvedAlikeOnRepeatedInit(@TempDir Path dir) {
+        final var store = new FileStore();
+        store.setDir("cache%25v1");
+        final var base = dir.resolve("apis.yaml").toString();
+        store.init(null, base);
+        store.init(null, base);
+        assertEquals(dir.resolve("cache%v1"), store.getDirectory());
+        assertEquals("cache%25v1", store.getDir());
+    }
+
     @Test
     void fileStoreDirMustBeLocal() {
         assertThrows(ConfigurationException.class, () -> initFileStore("cache", "classpath:/conf/apis.yaml"));
@@ -93,7 +108,7 @@ class CacheInterceptorTest {
         final var store = new FileStore();
         store.setDir(dir);
         store.init(null, baseLocation);
-        final var path = Path.of(store.getDir());
+        final var path = store.getDirectory();
         assertTrue(Files.isDirectory(path), path.toString());
         return path;
     }
