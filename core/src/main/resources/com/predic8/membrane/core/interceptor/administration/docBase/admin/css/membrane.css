@@ -154,3 +154,35 @@ a.action {
 	border-color: #2191c0;
 	background: #e4f1fb;
 }
+
+/* Calls table: short values stay on one line, URLs and content types wrap anywhere, so the table fits the window. */
+#message-stat-table {
+	width: 100%;
+}
+
+#message-stat-table .mb-col-time {
+	min-width: 6.5em;
+}
+
+#message-stat-table .mb-col-nowrap {
+	white-space: nowrap;
+}
+
+#message-stat-table .mb-col-proxy {
+	min-width: 5em;
+}
+
+#message-stat-table .mb-col-url {
+	overflow-wrap: anywhere;
+	min-width: 6em;
+}
+
+#message-stat-table .mb-col-type {
+	overflow-wrap: break-word;
+	min-width: 5em;
+}
+
+#message-stat-table td.mb-col-number {
+	white-space: nowrap;
+	text-align: right;
+}

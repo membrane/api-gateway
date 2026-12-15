@@ -311,8 +311,7 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 		}
 
 		gen.writeStringField("client", getClientAddr(useXForwardedForAsClientAddr, exc));
-		gen.writeStringField("server", exc.getServer());
-		gen.writeNumberField("serverPort", getServerPort(exc));
+		gen.writeStringField("target", exc.getTarget());
 
 		if (exc.getRequest() != null && exc.getRequestContentLength() != -1) {
 			gen.writeNumberField("reqContentLength", exc.getRequestContentLength());
@@ -342,6 +341,7 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 	}
 
 	private static void writeExchangeDetailFields(AbstractExchange exc, JsonGenerator gen) throws IOException {
+		gen.writeStringField("targetUrl", exc.getTargetUrl());
 		List<String> destinations = exc.getDestinations();
 		if (destinations != null) {
 			gen.writeArrayFieldStart("destinations");
@@ -378,10 +378,6 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 
 	public static String getClientAddr(boolean useXForwardedForAsClientAddr, AbstractExchange exc) {
         return AdminApiInterceptor.getClientAddr(useXForwardedForAsClientAddr, exc);
-	}
-
-	private int getServerPort(AbstractExchange exc) {
-		return exc.getProxy()instanceof AbstractServiceProxy?((AbstractServiceProxy) exc.getProxy()).getTargetPort():-1;
 	}
 
 	private List<AbstractServiceProxy> getServiceProxies() {

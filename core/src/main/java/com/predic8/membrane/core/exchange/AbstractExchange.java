@@ -29,6 +29,8 @@ import java.text.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.exchange.ExchangeState.*;
+import static com.predic8.membrane.core.util.URLUtil.getSchemeAndAuthority;
+import static com.predic8.membrane.core.util.URLUtil.removeUserInfo;
 
 public abstract class AbstractExchange {
 	private static final Logger log = LoggerFactory.getLogger(AbstractExchange.class.getName());
@@ -61,6 +63,8 @@ public abstract class AbstractExchange {
 	private long tResReceived;
 
 	private List<String> destinations = new ArrayList<>();
+
+	private String usedDestination;
 
 
 	private String remoteAddr;
@@ -322,6 +326,46 @@ public abstract class AbstractExchange {
 		return "";
 	}
 
+	/**
+	 * @return the destination the request was sent to last, or null if it has not been sent to a backend.
+	 */
+	public String getUsedDestination() {
+		return usedDestination;
+	}
+
+	public void setUsedDestination(String usedDestination) {
+		this.usedDestination = usedDestination;
+	}
+
+	/**
+	 * @return the URL the request was sent to, without user name and password. Before it was sent, the first of the
+	 *         {@link #getDestinations() destinations} if it is an absolute URL, otherwise the {@link #getServer() server}.
+	 */
+	public String getTargetUrl() {
+		final var url = getTargetUrlWithUserInfo();
+		return url == null ? null : removeUserInfo(url);
+	}
+
+	private String getTargetUrlWithUserInfo() {
+		if (usedDestination != null)
+			return usedDestination;
+		if (!destinations.isEmpty() && destinations.getFirst() != null && destinations.getFirst().contains("://"))
+			return destinations.getFirst();
+		return getServer();
+	}
+
+	/**
+	 * @return scheme, host and port of the {@link #getTargetUrl() target URL}, e.g. "http://node1.example.com:8080",
+	 *         or the target itself if it is not a URL, e.g. a host name.
+	 */
+	public String getTarget() {
+		final var url = getTargetUrl();
+		if (url == null)
+			return null;
+		final var origin = getSchemeAndAuthority(url);
+		return origin.isEmpty() ? url : origin;
+	}
+
 	public long getResponseContentLength() {
 		long length = getResponse().getHeader().getContentLength();
 		if (length != -1)
@@ -440,6 +484,7 @@ public abstract class AbstractExchange {
 		copy.setTimeResSent(source.getTimeResSent());
 		copy.setTimeResReceived(source.getTimeResReceived());
 		copy.setDestinations(new ArrayList<>(source.getDestinations()));
+		copy.setUsedDestination(source.getUsedDestination());
 		copy.setRemoteAddr(source.getRemoteAddr());
 		copy.setRemoteAddrIp(source.getRemoteAddrIp());
 		copy.setInterceptorStack(new ArrayList<>(source.getInterceptorStack()));

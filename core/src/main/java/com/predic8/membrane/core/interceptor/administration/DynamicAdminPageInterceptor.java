@@ -720,9 +720,9 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 					option(s, s, Objects.equals(s, params.get("client")));
 				}
 				end(2);
-				filterSelect("Server", "server");
+				filterSelect("Target", "target");
 				option("*", "*", true);
-				for (String s : sort(propertyValues.getServers())) {
+				for (String s : sort(propertyValues.getTargets())) {
 					option(s==null?"undefined":s, s==null?"":s, false);
 				}
 				end(2);

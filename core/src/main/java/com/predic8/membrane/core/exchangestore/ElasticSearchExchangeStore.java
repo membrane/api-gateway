@@ -64,6 +64,7 @@ public class ElasticSearchExchangeStore extends AbstractPersistentExchangeStore 
     final ImmutableMap<String, String> queryToElasticMap = ImmutableMap.ofEntries(
             Map.entry("method", "request.method.keyword"),
             Map.entry("server", "server.keyword" ),
+            Map.entry("target", "target.keyword" ),
             Map.entry("client", "remoteAddr.keyword" ),
             Map.entry("respcontenttype", "response.header.Content-Type.keyword" ),
             Map.entry("reqcontenttype", "request.header.Content-Type.keyword" ),
@@ -489,7 +490,7 @@ public class ElasticSearchExchangeStore extends AbstractPersistentExchangeStore 
             ((PropertyValueCollector) collector).getReqContentTypes().addAll(getPropertyValueArray("request.header.Content-Type.keyword"));
             ((PropertyValueCollector) collector).getStatusCodes().addAll(getPropertyValueArray("response.statusCode").stream().map(Integer::parseInt).collect(Collectors.toSet()));
             ((PropertyValueCollector) collector).getRespContentTypes().addAll(getPropertyValueArray("response.header.Content-Type.keyword"));
-            ((PropertyValueCollector) collector).getServers().addAll(getPropertyValueArray("server.keyword"));
+            ((PropertyValueCollector) collector).getTargets().addAll(getPropertyValueArray("target.keyword"));
         } catch (Exception e) {
             log.error("", e);
         }

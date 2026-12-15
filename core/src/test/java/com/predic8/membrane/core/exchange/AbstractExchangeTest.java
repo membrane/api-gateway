@@ -18,15 +18,19 @@ import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.proxies.ServiceProxy;
+import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AbstractExchangeTest {
@@ -145,5 +149,83 @@ class AbstractExchangeTest {
         assertTrue(body.isRead(), "previous body must be discarded when the message is cleared");
     }
 
+    /**
+     * With failover the request may go to another node than the first destination.
+     */
+    @Test
+    void targetIsTheDestinationTheRequestWasSentTo() {
+        final var exc = new Exchange(null);
+        exc.setDestinations(List.of("http://node1.example.com/orders", "http://node2.example.com/orders"));
+        exc.setUsedDestination("http://node2.example.com/orders?token=secret");
 
+        assertEquals("http://node2.example.com/orders?token=secret", exc.getTargetUrl());
+        assertEquals("http://node2.example.com", exc.getTarget());
+    }
+
+    @Test
+    void targetHidesUserAndPassword() {
+        final var exc = new Exchange(null);
+        exc.setUsedDestination("http://user:secret@node1.example.com/orders?id=7");
+
+        assertEquals("http://node1.example.com/orders?id=7", exc.getTargetUrl());
+        assertEquals("http://node1.example.com", exc.getTarget());
+    }
+
+    @Test
+    void targetBeforeSendingIsTheFirstDestination() {
+        final var exc = new Exchange(null);
+        exc.setDestinations(List.of("http://node1.example.com/orders?id=7", "http://node2.example.com/orders"));
+
+        assertEquals("http://node1.example.com/orders?id=7", exc.getTargetUrl());
+        assertEquals("http://node1.example.com", exc.getTarget());
+    }
+
+    /**
+     * An API without target answers itself; its destination is only the path of the request.
+     */
+    @Test
+    void relativeDestinationIsNoTarget() {
+        final var exc = new Exchange(null);
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(3000), null, 0));
+        exc.setDestinations(List.of("/orders"));
+
+        assertNull(exc.getTarget());
+    }
+
+    @Test
+    void targetWithoutDestinationIsTheTargetHost() {
+        final var exc = new Exchange(null);
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(3000), "backend.example.com", 8080));
+
+        assertEquals("backend.example.com", exc.getTarget());
+    }
+
+    @Test
+    void targetWithHttpsAndPort() {
+        final var exc = new Exchange(null);
+        exc.setUsedDestination("https://user:secret@node1.example.com:8443/orders#top");
+
+        assertEquals("https://node1.example.com:8443", exc.getTarget());
+    }
+
+    @Test
+    void targetOfAnExchangeWithoutProxyIsEmpty() {
+        assertEquals("", new Exchange(null).getTarget());
+    }
+
+    @Test
+    void targetOfAnUnknownServerIsNull() {
+        final var exc = new Exchange(null);
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(3000), null, 0));
+
+        assertNull(exc.getTarget());
+    }
+
+    @Test
+    void snapshotKeepsTheUsedDestination() {
+        final var exc = new Exchange(null);
+        exc.setUsedDestination("http://node2.example.com/orders");
+
+        assertEquals("http://node2.example.com/orders", exc.createSnapshot(null, null, 0).getUsedDestination());
+    }
 }

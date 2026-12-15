@@ -139,6 +139,7 @@ public class RetryHandler {
         for (int attempt = 0; attempt <= retries; attempt++) {
             var dest = getDestination(exc, attempt);
             log.debug("Attempt #{} from #{} to {}", attempt, retries + 1, dest);
+            exc.setUsedDestination(dest);
             try {
                 if (call.execute(exc, dest, attempt)) {
                     reportStatusCode(exc, dest, exc.getResponse().getStatusCode());

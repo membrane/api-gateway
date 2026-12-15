@@ -161,11 +161,11 @@ var membrane = function() {
 		}, 'json');
 
 		$('#request-meta').dataTable(getMetaTableConfiguration(function(data) {
-			var fullPath = "http://"+data.server+":"+data.serverPort+data.path;
+			var linkToTarget = data.method==="GET" && /^https?:\/\//i.test(data.targetUrl);
 		return [
 		   ["Time", escapeHtml(data.time)],
 		   ["Method", escapeHtml(data.method)],
-   		   ["Path", data.method==="GET"?createLink(fullPath, data.path):escapeHtml(data.path)],
+   		   ["Path", linkToTarget?createLink(data.targetUrl, data.path):escapeHtml(data.path)],
 		   ["Proxy", createLink(relativeRootPath + '/admin/service-proxy/show', data.proxy, [['name',data.identifier]])],
 		   ["Client", createLink(relativeRootPath + '/admin/calls',  data.client, [['client', data.client]])],
 		   ["Content Type", escapeHtml(data.reqContentType)],
@@ -188,7 +188,7 @@ var membrane = function() {
 		
 		$('#response-meta').dataTable(getMetaTableConfiguration(function(data) { return [
 		   ["Status Code", escapeHtml(data.statusCode)],
-		   ["Server", escapeHtml(data.server)],
+		   ["Target", escapeHtml(data.targetUrl)],
 		   ["Content Type", escapeHtml(data.respContentType)],
 		   ["Length", escapeHtml(data.respContentLength)],
 		   ["Duration", escapeHtml(data.duration)]
@@ -352,10 +352,11 @@ $(function() {
 	$('.hovericon').on('click', function(){ $(this).toggleClass('ui-state-active'); });
 	$('.icons').append(' <a href="#">Toggle text</a>').find('a').on('click', function(){ $('.icon-collection li span.text').toggle(); return false; }).trigger('click');
 
-	function shorten(s) {
-		if (s.length < 80)
-			return membrane.escapeHtml(s);
-		return $.map(s.match(/.{1,80}/g), membrane.escapeHtml).join("<wbr/>");
+	// Lets the browser wrap URLs and content types after '/', '?', '&' and '+' instead of anywhere.
+	function breakable(s) {
+		if (s === null || s === undefined)
+			return '';
+		return $.map(String(s).split(/(?<=[\/?&+])/), membrane.escapeHtml).join("<wbr/>");
 	}
 
 	// The one pending refresh of the Calls table. Every load clears it, so an old timer cannot replace a newer load.
@@ -387,31 +388,31 @@ $(function() {
 	           },
 	           {
 	               "fnRender": function ( o, v ) {
-	            	   return shorten(v);
+	            	   return breakable(v);
 	               },
-	               "aTargets": [ 5 ]
+	               "aTargets": [ 4, 6, 7, 9 ]
 	           },
 	           {
 	               "fnRender": function ( o, v ) {
 	            	   return membrane.escapeHtml(v);
 	               },
-	               "aTargets": [ 1, 3, 4, 6, 7, 8, 9, 10, 11, 12 ]
+	               "aTargets": [ 1, 3, 5, 8, 10, 11 ]
 	           }
 		  ],
+		  "bAutoWidth": false,
 		  "aoColumns": [
-		                { "mDataProp": "time" },
-		                { "mDataProp": "statusCode" },
-		                { "mDataProp": "proxy" },
-		                { "mDataProp": "protocol" },
-		                { "mDataProp": "method" },
-		                { "mDataProp": "path" },
-		                { "mDataProp": "client" },
-		                { "mDataProp": "server" },
-		                { "mDataProp": "reqContentType" },
-		                { "mDataProp": "reqContentLength" },
-		                { "mDataProp": "respContentType" },
-		                { "mDataProp": "respContentLength" },
-		                { "mDataProp": "duration" }
+		                { "mDataProp": "time", "sClass": "mb-col-time" },
+		                { "mDataProp": "statusCode", "sClass": "mb-col-nowrap" },
+		                { "mDataProp": "proxy", "sClass": "mb-col-proxy" },
+		                { "mDataProp": "method", "sClass": "mb-col-nowrap" },
+		                { "mDataProp": "path", "sClass": "mb-col-url" },
+		                { "mDataProp": "client", "sClass": "mb-col-nowrap" },
+		                { "mDataProp": "target", "sClass": "mb-col-url" },
+		                { "mDataProp": "reqContentType", "sClass": "mb-col-type" },
+		                { "mDataProp": "reqContentLength", "sClass": "mb-col-number" },
+		                { "mDataProp": "respContentType", "sClass": "mb-col-type" },
+		                { "mDataProp": "respContentLength", "sClass": "mb-col-number" },
+		                { "mDataProp": "duration", "sClass": "mb-col-number" }
 		              ],
           "fnServerData": function ( sSource, aoData, fnCallback, oSettings ) {
         	  var queryData = [{name:'offset', value:getParam('iDisplayStart')}, 
@@ -436,7 +437,7 @@ $(function() {
         	  addFilterProps('method');
         	  addFilterProps('proxy');
         	  addFilterProps('client');
-        	  addFilterProps('server');
+        	  addFilterProps('target');
         	  addFilterProps('reqcontenttype');
         	  addFilterProps('respcontenttype');
 			  if ($("#message-filter-search").val() !== '') {
@@ -523,7 +524,7 @@ $(function() {
 			addFilterOption('statuscode', exc.statusCode);
 			addFilterOption('proxy', exc.proxy);
 			addFilterOption('client', exc.client);
-			addFilterOption('server', exc.server === null ? '' : exc.server);
+			addFilterOption('target', exc.target === null ? '' : exc.target);
 			addFilterOption('reqcontenttype', exc.reqContentType === null ? '' : exc.reqContentType);
 			if (exc.statusCode !== null) { // no response yet while the call is in progress
 				addFilterOption('respcontenttype', exc.respContentType === null ? '' : exc.respContentType);
