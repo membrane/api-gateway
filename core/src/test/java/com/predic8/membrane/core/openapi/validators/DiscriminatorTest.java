@@ -144,4 +144,47 @@ public class DiscriminatorTest extends AbstractValidatorTest {
         assertEquals(0,errors.size());
     }
 
+    @Test
+    void responseBodyNotAnObjectIs500() {
+        assertAllStatus(500, "is not an object", validator.validateResponse(Request.get().path("/public-transport-response"),
+                Response.statusCode(200).json().body("[1, 2]")));
+    }
+
+    @Test
+    void requestBodyNotAnObjectIs400() {
+        assertAllStatus(400, "is not an object", validator.validate(Request.post().path("/public-transports").json().body("[1, 2]")));
+    }
+
+    @Test
+    void responseDiscriminatorPropertyMissingIs500() {
+        assertAllStatus(500, "Discriminator property 'kind' is not set", validator.validateResponse(Request.get().path("/public-transport-response"),
+                Response.statusCode(200).json().body("""
+                        {"name": "Postbus", "seats": 45}""")));
+    }
+
+    @Test
+    void requestDiscriminatorPropertyMissingIs400() {
+        assertAllStatus(400, "Discriminator property 'kind' is not set", validator.validate(Request.post().path("/public-transports").json().body("""
+                {"name": "Postbus", "seats": 45}""")));
+    }
+
+    @Test
+    void responseDiscriminatorValueUnknownIs500() {
+        assertAllStatus(500, "is not a valid type", validator.validateResponse(Request.get().path("/public-transport-response"),
+                Response.statusCode(200).json().body("""
+                        {"kind": "Zeppelin", "name": "LZ 129", "seats": 72}""")));
+    }
+
+    @Test
+    void responseDiscriminatorMappingUnresolvableIs500() {
+        assertAllStatus(500, "Can't resolve reference", validator.validateResponse(Request.post().path("/unresolvable-mapping").json().body("{}"),
+                Response.statusCode(200).json().body("""
+                        {"kind": "GHOST"}""")));
+    }
+
+    private static void assertAllStatus(int expected, String message, ValidationErrors errors) {
+        assertTrue(errors.stream().anyMatch(e -> e.getMessage().contains(message)), errors::toString);
+        errors.stream().forEach(e -> assertEquals(expected, e.getContext().getStatusCode(), e::toString));
+    }
+
 }

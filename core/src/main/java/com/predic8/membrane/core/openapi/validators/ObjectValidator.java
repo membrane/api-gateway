@@ -68,7 +68,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         ctx = ctx.schemaType("object");
 
         if (canValidate(obj) == null || !(obj instanceof ObjectNode node)) {
-            return error(ctx.statusCode(400), mask -> format("Value %s is not an object.", v(obj, mask)));
+            return error(ctx, mask -> format("Value %s is not an object.", v(obj, mask)));
         }
 
         ValidationErrors errors = validateRequiredProperties(ctx, node);
@@ -89,7 +89,7 @@ public class ObjectValidator implements JsonSchemaValidator {
 
         String propertyValue = getBaseSchemaName(node, propertyName);
         if (propertyValue == null) {
-            return error(ctx.statusCode(400), format("Discriminator property '%s' is not set.", propertyName));
+            return error(ctx, format("Discriminator property '%s' is not set.", propertyName));
         }
         if (isMapped(propertyValue)) {
             propertyValue = schema.getDiscriminator().getMapping().get(propertyValue);
@@ -100,7 +100,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         Schema<?> baseSchema = getBaseSchema(propertyValue);
         if (baseSchema == null) {
             String value = propertyValue;
-            return error(ctx.statusCode(400), mask -> format("Discriminator value %s is not a valid type.", v(value, mask)));
+            return error(ctx, mask -> format("Discriminator value %s is not a valid type.", v(value, mask)));
         }
         return new SchemaValidator(api, baseSchema).validate(ctx, node);
     }
@@ -110,7 +110,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         if (refSchema == null) {
             String msg = format("Can't resolve reference %s.", propertyValue);
             log.warn(msg);
-            return error(ctx.statusCode(400), msg);
+            return error(ctx, msg);
         }
         return new SchemaValidator(api, refSchema).validate(ctx, node);
     }
@@ -177,7 +177,7 @@ public class ObjectValidator implements JsonSchemaValidator {
             return notAllowed(ctx, additionalProperties.keySet(), "additional");
         }
         // Unknown type – be safe and return an error
-        return errors.add(ctx.statusCode(400),
+        return errors.add(ctx,
                 format("Unsupported additionalProperties: %s", joinByComma(additionalProperties.keySet())));
     }
 
