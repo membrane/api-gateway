@@ -596,10 +596,7 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
 
     protected void writeResponse(Response res) throws IOException {
         final var keepAlive = canKeepConnectionAlive(res);
-        replaceConnectionOptions(res);
-        // An accepted upgrade must list it in Connection (RFC 9110 7.8); the connection is closed after the tunnel
-        if (!keepAlive && !isAcceptedUpgrade(res))
-            res.getHeader().setConnection(Header.CLOSE);
+        replaceConnectionOptions(res, keepAlive);
         if (headRequest)
             res.writeWithoutBody(srcOut);
         else
@@ -612,13 +609,29 @@ public class HttpServerHandler extends AbstractHttpHandler implements Runnable, 
     /**
      * Sends the response with Membrane's own options for the client connection instead of the backend's (RFC 9110,
      * section 7.6.1). A proxy in front of Membrane would otherwise remove the fields the backend named, among them
-     * fields the response flow added. An upgrade the backend accepted is sent on.
+     * fields the response flow added. An upgrade the backend accepted is sent on, and so are the protocols a 426
+     * offers.
      */
-    private static void replaceConnectionOptions(Response res) {
+    private static void replaceConnectionOptions(Response res, boolean keepAlive) {
+        // An accepted upgrade must list it in Connection (RFC 9110 7.8); the connection is closed after the tunnel
         if (isAcceptedUpgrade(res))
             res.getHeader().replaceConnection(UPGRADE);
-        else
+        else if (offersUpgrade(res) && keepAlive)
+            res.getHeader().replaceConnection(UPGRADE);
+        else if (offersUpgrade(res))
+            res.getHeader().replaceConnection(UPGRADE, Header.CLOSE);
+        else if (keepAlive)
             res.getHeader().replaceConnection();
+        else
+            res.getHeader().replaceConnection(Header.CLOSE);
+    }
+
+    /**
+     * A 426 lists the protocols to upgrade to in <code>Upgrade</code> (RFC 9110, section 15.5.22), which a sender
+     * lists in <code>Connection</code> (section 7.8). No tunnel is started.
+     */
+    private static boolean offersUpgrade(Response res) {
+        return res.getStatusCode() == 426 && res.getHeader().getFirstValue(UPGRADE) != null;
     }
 
     private static boolean isAcceptedUpgrade(Response res) {

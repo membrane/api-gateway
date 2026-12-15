@@ -22,6 +22,7 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.tunnel.TCPInterceptor;
 import com.predic8.membrane.core.interceptor.tunnel.WebSocketInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
@@ -584,6 +585,65 @@ class HttpServerHandlerTest {
             assertEquals(101, forwarded.response().getStatusCode());
             assertEquals(UPGRADE, forwarded.response().getHeader().getFirstValue(CONNECTION));
             assertEquals("websocket", forwarded.response().getHeader().getUpgradeProtocol());
+        }
+
+        /**
+         * RFC 9110, section 15.5.22: a 426 lists the acceptable protocols in <code>Upgrade</code>. A plain request gets
+         * the protocols from the backend's list that the API accepts for an upgrade, and <code>upgrade</code> in
+         * <code>Connection</code> (section 7.8).
+         */
+        @ParameterizedTest
+        @MethodSource("upgradeRequiredWithPlugin")
+        void upgradeRequiredKeepsProtocolsTheApiAccepts(final String offered, final Interceptor plugin, final String kept) throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", upgradeRequired(offered), plugin);
+
+            final var header = forwarded.response().getHeader();
+            assertEquals(426, forwarded.response().getStatusCode());
+            assertEquals(kept, header.getFirstValue(UPGRADE));
+            assertEquals(UPGRADE, header.getFirstValue(CONNECTION));
+            assertFalse(forwarded.clientConnectionClosed());
+        }
+
+        static Stream<Arguments> upgradeRequiredWithPlugin() {
+            return Stream.of(
+                    Arguments.of("websocket", new WebSocketInterceptor(), "websocket"),
+                    Arguments.of("h2c, WebSocket/13", new WebSocketInterceptor(), "WebSocket/13"),
+                    Arguments.of("tcp, websocket", new TCPInterceptor(), "tcp"));
+        }
+
+        /**
+         * <code>Upgrade</code> is hop-by-hop (RFC 9110, section 7.8): a protocol the API would refuse on the client
+         * connection is not offered to the client.
+         */
+        @Test
+        void upgradeRequiredDropsProtocolsTheApiRefuses() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", upgradeRequired("websocket, tcp"));
+
+            final var header = forwarded.response().getHeader();
+            assertEquals(426, forwarded.response().getStatusCode());
+            assertNull(header.getFirstValue(UPGRADE));
+            assertNull(header.getFirstValue(CONNECTION));
+        }
+
+        @Test
+        void upgradeRequiredKeepsUpgradeOptionWhenClientAsksToClose() throws Exception {
+            final var forwarded = forward("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                    upgradeRequired("websocket"), new WebSocketInterceptor());
+
+            final var header = forwarded.response().getHeader();
+            assertEquals("websocket", header.getFirstValue(UPGRADE));
+            assertEquals("%s, %s".formatted(UPGRADE, CLOSE), header.getFirstValue(CONNECTION));
+            assertTrue(forwarded.clientConnectionClosed());
+        }
+
+        private static String upgradeRequired(final String protocols) {
+            return """
+                    HTTP/1.1 426 Upgrade Required\r
+                    Connection: Upgrade\r
+                    Upgrade: %s\r
+                    Content-Length: 0\r
+                    \r
+                    """.formatted(protocols);
         }
 
         @Test
