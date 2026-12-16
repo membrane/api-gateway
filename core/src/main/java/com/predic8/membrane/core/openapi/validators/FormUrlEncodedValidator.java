@@ -227,9 +227,12 @@ public class FormUrlEncodedValidator {
      * Turns a raw form value into a JSON node according to the schema: object/array values are expected
      * as stringified JSON, everything else is parsed as a scalar. Unparseable JSON is kept as text so
      * the schema validator reports the type mismatch.
+     * <p>
+     * {@code properties} mark a value as JSON only if the schema declares no type: for e.g.
+     * {@code [string, object]} the effective type is {@code string}, so {@code 123} stays text.
      */
     private JsonNode toNode(String value, Schema schema) {
-        if (isObjectOrArray(api, schema)) {
+        if (isJson(schema)) {
             try {
                 return om.get().readTree(value);
             } catch (Exception e) {
@@ -237,5 +240,12 @@ public class FormUrlEncodedValidator {
             }
         }
         return SchemaUtil.parseScalar(value, schema);
+    }
+
+    private boolean isJson(Schema schema) {
+        final var type = SchemaUtil.getEffectiveType(schema);
+        if (type == null)
+            return isObjectOrArray(api, schema);
+        return "object".equals(type) || "array".equals(type);
     }
 }

@@ -336,6 +336,43 @@ public class FormUrlEncodedValidatorTest extends AbstractValidatorTest {
         assertFalse(validateSchema(schema, "counts=42&counts=43.5").isEmpty());
     }
 
+    /**
+     * The effective type of [string, object] is string, so the value stays text, even though the schema declares
+     * properties. Parsing 123 as JSON would give a number, which neither string nor object accepts.
+     */
+    @Test
+    void propertiesDoNotMakeAStringFieldJson() {
+        var schema = new ObjectSchema();
+        schema.addProperty("v", stringOrObjectWithProperties());
+        assertTrue(validateSchema(schema, "v=123").isEmpty(), () -> validateSchema(schema, "v=123").toString());
+        assertTrue(validateSchema(schema, "v=true").isEmpty(), () -> validateSchema(schema, "v=true").toString());
+    }
+
+    @Test
+    void propertiesDoNotMakeAStringArrayItemJson() {
+        var schema = new ObjectSchema();
+        schema.addProperty("v", new ArraySchema().items(stringOrObjectWithProperties()));
+        assertTrue(validateSchema(schema, "v=123&v=true").isEmpty(), () -> validateSchema(schema, "v=123&v=true").toString());
+    }
+
+    /** Without a type, properties still mark the value as a JSON object. */
+    @Test
+    void propertiesOfUntypedSchemaDecodeJson() {
+        var untyped = new Schema<>();
+        untyped.addProperty("a", new IntegerSchema());
+        var schema = new ObjectSchema();
+        schema.addProperty("v", untyped);
+        assertTrue(validateSchema(schema, "v={\"a\":1}").isEmpty());
+        assertFalse(validateSchema(schema, "v={\"a\":\"x\"}").isEmpty());
+    }
+
+    private static Schema<?> stringOrObjectWithProperties() {
+        var schema = new Schema<>();
+        schema.setTypes(new LinkedHashSet<>(List.of("string", "object")));
+        schema.addProperty("a", new IntegerSchema());
+        return schema;
+    }
+
     @Test
     void typelessPatternDoesNotHideDeclaredType() {
         var schema = new ObjectSchema().additionalProperties(false);
