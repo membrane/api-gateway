@@ -104,18 +104,14 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (SocketException e) {
-            internal(router.getConfiguration().isProduction(), getDisplayName())
-                    .title("Bad Gateway")
-                    .status(502)
+            badGateway(router.getConfiguration().isProduction(), getDisplayName())
                     .addSubSee("socket-exception")
                     .detail("Error communicating with target %s. Reason: %s".formatted(exc.getDestinations(), e.getMessage()))
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (EOFWhileReadingLineException e) {
-            internal(router.getConfiguration().isProduction(), getDisplayName())
-                    .title("Bad Gateway")
-                    .status(502)
+            badGateway(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Backend closed the connection before the response was complete.")
                     .addSubSee("socket-closed")
                     .stacktrace(false)

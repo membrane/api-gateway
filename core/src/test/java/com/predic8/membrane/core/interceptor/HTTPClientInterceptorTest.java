@@ -25,6 +25,7 @@ import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.transport.http.ConnectTimeoutException;
+import com.predic8.membrane.core.transport.http.EOFWhileReadingLineException;
 import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URISyntaxException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -294,6 +296,41 @@ class HTTPClientInterceptorTest {
 
             assertTrue(log.contains("Backend http://example.com/foo?api-key=*** returned a response with invalid framing: Invalid Content-Length header value: \"1\\nforged\"."), log.getMessages().toString());
             assertFalse(log.contains("secret"), log.getMessages().toString());
+        }
+
+        @Test
+        void connectionResetYields502OfTypeGateway() throws Exception {
+            final var exc = callFailingClient(new SocketException("Connection reset"));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("https://membrane-api.io/problems/gateway"), body);
+            assertTrue(body.contains("socket-exception"), body);
+        }
+
+        @Test
+        void connectionClosedBeforeTheResponseYields502OfTypeGateway() throws Exception {
+            final var exc = callFailingClient(new EOFWhileReadingLineException("HTTP/1.1 2"));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("https://membrane-api.io/problems/gateway"), body);
+            assertTrue(body.contains("socket-closed"), body);
+        }
+
+        private Exchange callFailingClient(Exception failure) throws Exception {
+            final var hci = new HTTPClientInterceptor(new HttpClient() {
+                @Override
+                public void call(Exchange exc) throws Exception {
+                    throw failure;
+                }
+            });
+            hci.init(router);
+            final var exc = get("http://example.com/").buildExchange();
+            exc.setProxy(new NullProxy());
+            exc.getDestinations().add("http://example.com/");
+            hci.handleRequest(exc);
+            return exc;
         }
 
         @Test

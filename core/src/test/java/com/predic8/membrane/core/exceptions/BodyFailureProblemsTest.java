@@ -68,7 +68,7 @@ class BodyFailureProblemsTest {
         assertEquals(502, r.getStatusCode());
         assertEquals("Bad Gateway", parseJson(r).get(TITLE).asText());
         // Nothing the sender can act on, so it is not dressed up as a decoding problem of theirs
-        assertEquals("https://membrane-api.io/problems/internal", parseJson(r).get(TYPE).asText());
+        assertEquals("https://membrane-api.io/problems/gateway", parseJson(r).get(TYPE).asText());
     }
 
     @Test
