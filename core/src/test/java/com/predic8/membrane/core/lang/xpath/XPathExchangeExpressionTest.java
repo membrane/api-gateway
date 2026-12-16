@@ -248,11 +248,11 @@ class XPathExchangeExpressionTest extends AbstractExchangeExpressionTest {
         }
 
         @Test
-        void bodyErrorIs400InRequestAnd502InResponse() throws URISyntaxException {
+        void bodyErrorIs400InRequestAnd500InResponse() throws URISyntaxException {
             var e = assertThrows(ExchangeExpressionException.class,
                     () -> eval("/a", post("/foo").contentType(APPLICATION_XML).body("<a><b></a>").buildExchange(), Boolean.class));
             assertEquals(400, e.problemDetails(false, "test", REQUEST).getStatus());
-            assertEquals(502, e.problemDetails(false, "test", RESPONSE).getStatus());
+            assertEquals(500, e.problemDetails(false, "test", RESPONSE).getStatus());
         }
 
         @Test
