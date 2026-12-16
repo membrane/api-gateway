@@ -20,6 +20,8 @@ import com.predic8.membrane.core.util.functionalInterfaces.*;
 import java.io.*;
 import java.util.*;
 
+import static com.predic8.membrane.core.util.URIUtil.decodePath;
+
 public class ClasspathSchemaResolver implements SchemaResolver {
 
 	@Override
@@ -27,9 +29,20 @@ public class ClasspathSchemaResolver implements SchemaResolver {
 		return Lists.newArrayList("classpath");
 	}
 
+	/**
+	 * A location is an encoded URI, like the locations {@link ResolverMap#combine} builds, so its path is decoded
+	 * once, as the file resolver does. A {@code +} stays a plus.
+	 */
 	@Override
 	public InputStream resolve(String url) throws ResourceRetrievalException {
-		InputStream is = getClass().getResourceAsStream(normalize(url));
+		final String name;
+		try {
+			name = decodePath(normalize(url));
+		} catch (IllegalArgumentException e) {
+			// A malformed escape, like "%zz"
+			throw new ResourceRetrievalException(url, e);
+		}
+		InputStream is = getClass().getResourceAsStream(name);
 		if (is == null)
 			throw new ResourceRetrievalException(url);
 		return is;

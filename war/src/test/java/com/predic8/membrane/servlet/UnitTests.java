@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.servlet;
 
+import org.junit.platform.suite.api.SelectClasses;
 import org.junit.platform.suite.api.SelectPackages;
 import org.junit.platform.suite.api.Suite;
 
@@ -21,5 +22,6 @@ import org.junit.platform.suite.api.Suite;
  */
 @Suite
 @SelectPackages("com.predic8.membrane.servlet.embedded")
+@SelectClasses(FileSchemaWebAppResolverTest.class)
 public class UnitTests {
 }

@@ -26,6 +26,8 @@ import com.google.common.collect.Lists;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.resolver.SchemaResolver;
 
+import static com.predic8.membrane.core.util.URIUtil.decodePath;
+
 public class FileSchemaWebAppResolver implements SchemaResolver {
 
 	private static final Logger log = LoggerFactory.getLogger(FileSchemaWebAppResolver.class.getName());
@@ -45,12 +47,24 @@ public class FileSchemaWebAppResolver implements SchemaResolver {
 		return Lists.newArrayList("file", null);
 	}
 
+	/**
+	 * A location is an encoded URI, like the locations {@link com.predic8.membrane.core.resolver.ResolverMap#combine}
+	 * builds, so its path is decoded once, as the file resolver does: the servlet context expects a decoded resource
+	 * path. A {@code +} stays a plus.
+	 */
 	@Override
 	public InputStream resolve(String url) throws ResourceRetrievalException {
 		if (url.startsWith("file:"))
 			url = url.substring(5);
-		log.debug("loading resource from: " + url);
-		InputStream is = ctx.getResourceAsStream(url);
+		final String path;
+		try {
+			path = decodePath(url);
+		} catch (IllegalArgumentException e) {
+			// A malformed escape, like "%zz"
+			throw new ResourceRetrievalException(url, e);
+		}
+		log.debug("loading resource from: {}", path);
+		InputStream is = ctx.getResourceAsStream(path);
 		if (is == null)
 			throw new ResourceRetrievalException(url);
 		return is;
