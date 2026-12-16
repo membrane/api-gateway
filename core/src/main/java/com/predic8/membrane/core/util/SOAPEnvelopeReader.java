@@ -15,7 +15,7 @@
 package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.core.http.Message;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
 import com.predic8.membrane.core.util.SOAPUtil.SOAPAnalysisResult;
 import com.predic8.membrane.core.util.SOAPUtil.SOAPEnvelopeValidation;
@@ -118,7 +118,7 @@ final class SOAPEnvelopeReader {
                 if (!reader.read(parser.nextEvent()))
                     break;
             }
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // As in isSOAP: a body that could not be read says nothing about whether it was SOAP.
             // Reporting it as "not SOAP" would turn a transport failure into a content verdict.
             throw e;

@@ -19,7 +19,7 @@ import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.util.xml.schema.UndeclaredElementException;
@@ -173,7 +173,7 @@ public class Xml2JsonInterceptor extends AbstractInterceptor {
         final byte[] json;
         try (var body = msg.getBodyAsStreamDecoded()) {
             json = mapping.toJson(XMLInputSourceUtil.getInputSource(body, msg.getHeader().getCharset()));
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // FlowController answers a body that could not be read; this is not a conversion error.
             throw e;
         } catch (UndeclaredElementException e) {

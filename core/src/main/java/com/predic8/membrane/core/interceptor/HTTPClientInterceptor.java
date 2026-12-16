@@ -18,7 +18,7 @@ import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.http.UnsupportedTransferCodingException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
@@ -218,7 +218,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // Not a problem with the backend: the request body could not be read, e.g. the client stopped
             // sending or it exceeded a limit. The flow controller describes it, see BodyFailureProblems.bodyFailure().
             throw e;

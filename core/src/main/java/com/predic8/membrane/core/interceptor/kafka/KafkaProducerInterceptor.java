@@ -18,7 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.annot.Required;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.lang.AbstractLanguageInterceptor;
@@ -159,7 +159,7 @@ public class KafkaProducerInterceptor extends AbstractLanguageInterceptor {
             return CONTINUE;
         } catch (Exception e) {
             // An unreadable body (e.g. invalid Content-Encoding) is answered by FlowController
-            final var bodyFailure = throwableOfType(e, ReadingBodyException.class);
+            final var bodyFailure = throwableOfType(e, MessageException.class);
             if (bodyFailure != null)
                 throw bodyFailure;
             log.error("Could not send message to Kafka topic {}.", topic, e);

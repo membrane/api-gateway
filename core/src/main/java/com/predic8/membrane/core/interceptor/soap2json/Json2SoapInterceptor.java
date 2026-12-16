@@ -20,7 +20,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.annot.Required;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -208,7 +208,7 @@ public class Json2SoapInterceptor extends AbstractInterceptor {
                 prepareResponse(exc, current);
             }
             return CONTINUE;
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // FlowController answers a body that could not be read; this is not a conversion error.
             throw e;
         } catch (JsonProcessingException e) {

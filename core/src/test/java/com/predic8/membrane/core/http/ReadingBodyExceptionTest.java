@@ -49,7 +49,8 @@ class ReadingBodyExceptionTest {
     @Test
     void invalidContentTypeExplainsItselfWithoutBeingAnIoError() {
         var cause = new InvalidContentTypeException("application/json; charset",
-                new jakarta.mail.internet.ParseException("In parameter list <; charset>, expected '=', got \"null\""));
+                new jakarta.mail.internet.ParseException("In parameter list <; charset>, expected '=', got \"null\""), null);
+        assertTrue(cause.exceptionMessageIsSufficient());
         assertTrue(new ReadingBodyException(cause).exceptionMessageIsSufficient());
     }
 

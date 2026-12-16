@@ -18,7 +18,7 @@ package com.predic8.membrane.core.openapi.serviceproxy;
 
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.openapi.OpenAPIParsingException;
@@ -155,7 +155,7 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
                     .exception(e)
                     .buildAndSetResponse(exc);
             return RETURN;
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // Reported centrally: a body that arrived undecodable is not the connection problem this
             // used to name, and the sender has to be told apart from the backend either way.
             bodyFailure(router.getConfiguration().isProduction(), getDisplayName(), exc, e)
@@ -211,7 +211,7 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
                     .exception(e)
                     .buildAndSetResponse(exc);
             return RETURN;
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             throw e;
         } catch (Throwable t /* On Purpose! Catch absolutely all */) {
             log.error("", t);

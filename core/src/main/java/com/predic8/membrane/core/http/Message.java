@@ -162,7 +162,7 @@ public abstract class Message {
 			if (m != null)
 				return m.getBodyAsStream(); // we know decoding is not necessary any more
 			return MessageUtil.getContentAsStream(this);
-		} catch (ReadingBodyException e) {
+		} catch (MessageException e) {
 			throw e;
 		} catch (Exception e) {
 			log.error("Could not decode body stream", e);

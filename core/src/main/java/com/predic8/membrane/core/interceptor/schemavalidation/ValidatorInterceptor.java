@@ -18,7 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.schemavalidation.WSDLValidator.HeaderValidation;
@@ -218,13 +218,13 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         try {
             if (exc.getMessage(flow).isBodyEmpty())
                 return CONTINUE;
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             return reportBodyFailure(exc, e);
         }
 
         try {
             return validator.validateMessage(exc, flow);
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // Reached through the SOAP sniff in SOAPUtil, which rethrows rather than reporting a body
             // it could not read as "not SOAP". Answering it below would call it a validation error.
             return reportBodyFailure(exc, e);
@@ -246,7 +246,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
      * the flow it surfaced in. A request body is logged at info, since a sender that keeps posting
      * undecodable bodies would otherwise fill the log with stack traces for its own mistake.
      */
-    private Outcome reportBodyFailure(Exchange exc, ReadingBodyException e) {
+    private Outcome reportBodyFailure(Exchange exc, MessageException e) {
         if (e.isRequestFailure(exc))
             log.info("Could not read the request body: {}", e.getMessage());
         else

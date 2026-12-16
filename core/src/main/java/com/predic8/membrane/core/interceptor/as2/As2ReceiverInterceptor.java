@@ -20,7 +20,7 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.config.security.Key;
 import com.predic8.membrane.core.config.security.KeyStore;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.as2.As2Keys.OwnKey;
@@ -212,7 +212,7 @@ public class As2ReceiverInterceptor extends AbstractInterceptor {
 
     private Outcome internalError(final Exchange exc, final Exception e, final String detail) {
         // An unreadable body (e.g. invalid Content-Encoding) is answered by FlowController
-        final var bodyFailure = throwableOfType(e, ReadingBodyException.class);
+        final var bodyFailure = throwableOfType(e, MessageException.class);
         if (bodyFailure != null)
             throw bodyFailure;
         log.error(detail, e);

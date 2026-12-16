@@ -18,6 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -148,7 +149,7 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
             }
             log.info("Blocked {} JSON body that exceeds the read limits: {}", flow, e.getMessage());
             return block(exc, flow, "its JSON body exceeds the read limits");
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // Not a scanner error, e.g. the client stopped sending the body: the flow controller describes
             // it, see BodyFailureProblems.bodyFailure()
             throw e;

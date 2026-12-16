@@ -15,6 +15,7 @@ package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
@@ -39,6 +40,8 @@ import java.util.concurrent.CountDownLatch;
 
 import static com.predic8.membrane.annot.Constants.CRLF;
 import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
+import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
+import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -57,6 +60,8 @@ class FlowControllerTest {
      * Released by the gateway just before it reads the backend's body, so it has received the headers.
      */
     private final CountDownLatch gatewayReadsBody = new CountDownLatch(1);
+
+    private static final String UNPARSABLE_CONTENT_TYPE = "application/json; charset";
 
     private Exchange exchange;
 
@@ -121,6 +126,56 @@ class FlowControllerTest {
 
         // "a" handles no responses, but an aborting chain unwinds it all the same
         assertEquals(List.of("c:response", "b:abort", "a:abort"), calls);
+    }
+
+    /**
+     * A plugin that reads a body whose Content-Type cannot be parsed: the header failure is attributed
+     * to its message, whichever plugin happened to read it.
+     */
+    @Test
+    void unparsableRequestContentTypeIsTheClientsError() throws Exception {
+        final var exc = new Request.Builder().post("/foo").contentType(UNPARSABLE_CONTENT_TYPE).body("{}").buildExchange();
+
+        assertEquals(ABORT, controller().invokeRequestHandlers(exc, List.of(readingBody(REQUEST))));
+
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("problems/user/content-type"),
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void unparsableResponseContentTypeIsTheBackendsError() throws Exception {
+        final var exc = new Request.Builder().get("/foo").buildExchange();
+        exc.setResponse(Response.ok().contentType(UNPARSABLE_CONTENT_TYPE).body("{}").build());
+
+        assertEquals(ABORT, controller().invokeResponseHandlers(exc, List.of(readingBody(RESPONSE))));
+
+        assertEquals(502, exc.getResponse().getStatusCode());
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("problems/gateway"),
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    private static Interceptor readingBody(Flow flow) {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                return read(exc);
+            }
+
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                return read(exc);
+            }
+
+            private Outcome read(Exchange exc) {
+                try (final var body = exc.getMessage(flow).getBodyAsStreamDecoded()) {
+                    body.readAllBytes();
+                } catch (IOException e) {
+                    throw new RuntimeException(e);
+                }
+                return CONTINUE;
+            }
+        };
     }
 
     @Test

@@ -21,17 +21,17 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
 /**
  * Indicates that the {@code Content-Type} header of a message cannot be parsed, so neither its
  * media type nor its charset is known.
- * <p>
- * Travels wrapped in a {@link ReadingBodyException}, whose source says which message the header
- * belongs to.
  */
-public class InvalidContentTypeException extends Exception {
+public class InvalidContentTypeException extends MessageException {
 
     private final String contentType;
 
-    public InvalidContentTypeException(String contentType, ParseException cause) {
+    /**
+     * @param source the message the header belongs to
+     */
+    public InvalidContentTypeException(String contentType, ParseException cause, Message source) {
         // Logged at info, so escape the parser's wording: it quotes the header value
-        super("Content-Type header could not be parsed: " + escapeControlCharsForLog(cause.getMessage()), cause);
+        super("Content-Type header could not be parsed: " + escapeControlCharsForLog(cause.getMessage()), cause, source);
         this.contentType = contentType;
     }
 

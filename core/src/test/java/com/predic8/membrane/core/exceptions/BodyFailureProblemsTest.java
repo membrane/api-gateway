@@ -169,8 +169,8 @@ class BodyFailureProblemsTest {
     @DisplayName("Production tells the sender that its Content-Type could not be parsed, but not the parser's wording")
     void unparsableContentTypeInProduction() throws Exception {
         Exchange exc = Request.post("/").body("x").buildExchange();
-        var failure = new ReadingBodyException(new InvalidContentTypeException("application/json; charset",
-                new jakarta.mail.internet.ParseException("In parameter list <; charset>, expected '=', got \"null\"")),
+        var failure = new InvalidContentTypeException("application/json; charset",
+                new jakarta.mail.internet.ParseException("In parameter list <; charset>, expected '=', got \"null\""),
                 exc.getRequest());
 
         Response r = bodyFailure(true, "validator", exc, failure).build();
@@ -189,8 +189,8 @@ class BodyFailureProblemsTest {
     @DisplayName("Production escapes control characters of an unparsable Content-Type before logging it")
     void unparsableContentTypeIsEscapedInLog() throws Exception {
         final var exc = Request.post("/").body("x").buildExchange();
-        final var failure = new ReadingBodyException(new InvalidContentTypeException("application/json; charset\u001b[31m",
-                new jakarta.mail.internet.ParseException("In parameter list <; charset\u001b[31m>, expected '=', got \"null\"")),
+        final var failure = new InvalidContentTypeException("application/json; charset\u001b[31m",
+                new jakarta.mail.internet.ParseException("In parameter list <; charset\u001b[31m>, expected '=', got \"null\""),
                 exc.getRequest());
 
         final var log = captureLog(() -> bodyFailure(true, "validator", exc, failure).build());

@@ -15,7 +15,7 @@
 package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.core.http.Message;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.schemavalidation.FaultDetailXMLFilter;
 import com.predic8.membrane.core.interceptor.schemavalidation.SOAPXMLFilter;
@@ -70,7 +70,7 @@ public class SOAPUtil {
                             "Envelope".equals(name.getLocalPart());
                 }
             }
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             throw e;
         } catch (Exception e) {
             log.warn("Ignoring exception: ", e);

@@ -18,7 +18,7 @@ import com.google.common.net.InetAddresses;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.lang.AbstractExchangeExpressionInterceptor;
 import com.predic8.membrane.core.lang.ExchangeExpression;
@@ -234,7 +234,7 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
         } catch (Exception e) {
             // A broken body is the client's error and is answered with 400 instead of being counted.
             // An unreadable body (e.g. invalid Content-Encoding) is answered by FlowController
-            var bodyFailure = throwableOfType(e, ReadingBodyException.class);
+            var bodyFailure = throwableOfType(e, MessageException.class);
             if (bodyFailure != null)
                 throw bodyFailure;
             if (e instanceof ExchangeExpressionException eee && eee.isBodyError())
