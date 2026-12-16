@@ -42,6 +42,16 @@ public class ProblemDetailsTest {
     class productionFalse {
 
         @Test
+        @DisplayName("An invalid response of the backend is a 502 that names neither the client nor the backend as the type")
+        void badGatewayIsA502OfTypeInternal() throws Exception {
+            final var j = parseJson(badGateway(false, "json 2 xml").build());
+
+            assertEquals(502, j.get(STATUS).asInt());
+            assertEquals("Bad Gateway", j.get(TITLE).asText());
+            assertEquals("https://membrane-api.io/problems/internal", j.get(TYPE).asText());
+        }
+
+        @Test
         void publicDetailIsShown() throws Exception {
             final var j = parseJson(security(false, "a")
                     .status(403)

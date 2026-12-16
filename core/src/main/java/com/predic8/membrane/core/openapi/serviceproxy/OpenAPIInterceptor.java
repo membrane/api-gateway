@@ -63,7 +63,7 @@ import static java.util.stream.Collectors.*;
  * by the <code>openapi</code> element's <code>validateRequests</code>, <code>validateResponses</code>, and
  * <code>validateSecurity</code> options (or the matching <code>x-membrane-validation</code> extension in the document).
  * A request matching no document is answered with 404, a request that violates its schema with a 4xx Problem Details,
- * and an invalid response with 500. Can only be used inside an api. See the tutorial
+ * and an invalid response with 500, or with 502 when its JSON body cannot be parsed. Can only be used inside an api. See the tutorial
  * tutorials/openapi/21-Validation-Advanced.apis.yaml.
  * @topic 5. OpenAPI
  * @yaml
@@ -502,11 +502,21 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
                 """.formatted(props.get("security"), props.get("requests"), props.get("responses"), props.get("details"));
     }
 
+    /**
+     * The status of the first error, unless a response could not be parsed: that makes it an invalid response of the
+     * backend whatever else was found in it, so its 502 wins.
+     */
+    private static int statusOf(ValidationErrors errors) {
+        if (errors.stream().anyMatch(error -> error.getContext().getStatusCode() == 502))
+            return 502;
+        return errors.getFirst().getContext().getStatusCode();
+    }
+
     private void createErrorResponse(Exchange exc, ValidationErrors errors, ValidationErrors.Direction direction, boolean validationDetails, boolean maskValues) {
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .title("OpenAPI message validation failed")
                 .addSubType("validation")
-                .status(errors.get(0).getContext().getStatusCode())
+                .status(statusOf(errors))
                 .flow(getFlowFromDirection(direction))
                 .topLevel("validation", getErrorMap(errors, direction, validationDetails, maskValues))
                 .buildAndSetResponse(exc);

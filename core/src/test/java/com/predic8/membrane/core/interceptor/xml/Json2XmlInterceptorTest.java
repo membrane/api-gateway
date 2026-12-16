@@ -201,13 +201,13 @@ public class Json2XmlInterceptorTest {
     }
 
     @Test
-    void invalidJsonFromTheBackendIsA500ThatHidesIt() throws URISyntaxException {
+    void invalidJsonFromTheBackendIsA502ThatHidesIt() throws URISyntaxException {
         final var exc = get("/invalid").buildExchange();
         exc.setResponse(Response.ok().json("{\"db-host-3\" 1}").build());
         interceptor.getRouter().getConfiguration().setProduction(true);
 
         assertEquals(ABORT, interceptor.handleResponse(exc));
-        assertEquals(500, exc.getResponse().getStatusCode());
+        assertEquals(502, exc.getResponse().getStatusCode());
         assertFalse(exc.getResponse().getBodyAsStringDecoded().contains("db-host-3"));
     }
 
@@ -226,12 +226,12 @@ public class Json2XmlInterceptorTest {
     }
 
     @Test
-    void inputAfterTheJsonFromTheBackendIsA500() throws URISyntaxException {
+    void inputAfterTheJsonFromTheBackendIsA502() throws URISyntaxException {
         final var exc = get("/invalid").buildExchange();
         exc.setResponse(Response.ok().json("{\"price\":9.99} {\"price\":12}").build());
 
         assertEquals(ABORT, interceptor.handleResponse(exc));
-        assertEquals(500, exc.getResponse().getStatusCode());
+        assertEquals(502, exc.getResponse().getStatusCode());
     }
 
     @Nested
@@ -255,12 +255,12 @@ public class Json2XmlInterceptorTest {
 
         @ParameterizedTest
         @MethodSource("interceptors")
-        void anEmptyResponseIsA500(Json2XmlInterceptor json2Xml) throws URISyntaxException {
+        void anEmptyResponseIsA502(Json2XmlInterceptor json2Xml) throws URISyntaxException {
             final var exc = get("/empty").buildExchange();
             exc.setResponse(Response.ok().json("").build());
 
             assertEquals(ABORT, json2Xml.handleResponse(exc));
-            assertEquals(500, exc.getResponse().getStatusCode());
+            assertEquals(502, exc.getResponse().getStatusCode());
         }
 
         @ParameterizedTest

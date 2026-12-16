@@ -238,6 +238,16 @@ public class ValidationContext {
         return ctx;
     }
 
+    /**
+     * For content that cannot be parsed. In a request it is the sender's error and the status stays. In a response,
+     * whose errors carry a 5xx status, it is an invalid response of the backend, which a gateway answers with 502
+     * (RFC 9110, section 15.6.3). Not used for XML: a SOAP or XML backend answers with 500, so XML that cannot be
+     * parsed stays a 500 as well.
+     */
+    public ValidationContext unparsable() {
+        return statusCode >= 500 ? statusCode(502) : this;
+    }
+
     public ValidationContext statusCode(int statusCode) {
         ValidationContext ctx = this.deepCopy();
         ctx.statusCode = statusCode;

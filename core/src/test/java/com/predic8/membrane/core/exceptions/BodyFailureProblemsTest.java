@@ -57,16 +57,30 @@ class BodyFailureProblemsTest {
     }
 
     @Test
-    @DisplayName("The same failure on a backend response body is ours, not the sender's")
+    @DisplayName("The same failure on a backend response body is an invalid response of the backend, not the sender's error")
     void undecodableResponseBody() throws Exception {
         Exchange exc = Request.post("/").body("x").buildExchange();
         exc.setResponse(Response.ok().body("x").build());
 
         Response r = bodyFailure(false, "validator", exc, decodingFailure(exc.getResponse())).build();
 
-        assertEquals(500, r.getStatusCode());
+        // RFC 9110, 15.6.3: a gateway that received an invalid response from the server answers 502
+        assertEquals(502, r.getStatusCode());
+        assertEquals("Bad Gateway", parseJson(r).get(TITLE).asText());
         // Nothing the sender can act on, so it is not dressed up as a decoding problem of theirs
         assertEquals("https://membrane-api.io/problems/internal", parseJson(r).get(TYPE).asText());
+    }
+
+    @Test
+    @DisplayName("A body failure of a message that is neither the request nor the response is not charged to the backend")
+    void failureOfAnotherMessageIsA500() throws Exception {
+        Exchange exc = Request.post("/").body("x").buildExchange();
+        exc.setResponse(Response.ok().body("x").build());
+
+        Response r = bodyFailure(false, "call", exc, decodingFailure(Response.ok().body("x").build())).build();
+
+        assertEquals(500, r.getStatusCode());
+        assertEquals("Could not read the message body.", parseJson(r).get(DETAIL).asText());
     }
 
     @Test

@@ -363,6 +363,30 @@ class OpenAPIInterceptorTest {
         testValidationResults(getMapFromResponse(exc), "RESPONSE");
     }
 
+    /**
+     * The headers of a response are validated before its body, so the error of the missing header comes first. A body
+     * that does not parse still makes the response invalid, and that decides the status: 502, not the 500 of the
+     * header error.
+     */
+    @Test
+    void unparsableResponseBodyIsBadGatewayEvenAfterAHeaderError() throws Exception {
+        final var spec = new OpenAPISpec();
+        spec.location = getPathFromResource("openapi/specs/response-header-and-body.yml");
+        spec.validateResponses = YES;
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, spec));
+        interceptor.init(router);
+
+        final var exc = new Request.Builder().get("/orders").buildExchange();
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("{\"id\": ").build());
+
+        assertEquals(RETURN, interceptor.handleResponse(exc));
+        assertEquals(502, exc.getResponse().getStatusCode());
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("X-Request-Id"), body);
+        assertTrue(body.contains("cannot be parsed as JSON"), body);
+    }
+
     @Test
     void requestValidationDisabledResponseValidationEnabled() throws Exception {
         specCustomers.validateResponses = YES;

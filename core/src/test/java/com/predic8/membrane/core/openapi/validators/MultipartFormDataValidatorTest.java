@@ -677,12 +677,19 @@ public class MultipartFormDataValidatorTest extends AbstractValidatorTest {
     }
 
     @Test
-    void responsePartWithInvalidJsonIs500() throws ParseException {
+    void responsePartWithInvalidJsonIs502() throws ParseException {
         final var body = new MultipartBuilder()
                 .part("metadata", null, APPLICATION_JSON, null, "{not json")
                 .part("file", "data.bin", APPLICATION_OCTET_STREAM, null, "binary-content")
                 .build();
-        assertAllStatus(500, "could not be parsed as JSON", validateDownload(body));
+        assertAllStatus(502, "could not be parsed as JSON", validateDownload(body));
+    }
+
+    @Test
+    void responseThatCannotBeSplitIntoPartsIs502() throws ParseException {
+        final var body = "--" + MultipartBuilder.BOUNDARY + "\r\nContent-Type: text/plain\r\n\r\nno name\r\n--"
+                         + MultipartBuilder.BOUNDARY + "--\r\n";
+        assertAllStatus(502, "cannot be parsed", validateDownload(body));
     }
 
     @Test

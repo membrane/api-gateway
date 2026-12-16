@@ -194,7 +194,7 @@ public abstract class AbstractBodyValidator {
         try {
             body = message.getBody().asString();
         } catch (IOException e) {
-            return errors.add(ctx.statusCode(getDefaultStatusCode()).entityType(BODY),
+            return errors.add(ctx.statusCode(getDefaultStatusCode()).unparsable().entityType(BODY),
                     getMessageName() + " body cannot be read.");
         }
 
@@ -202,7 +202,7 @@ public abstract class AbstractBodyValidator {
         for (SequentialItem item : extractor.apply(body)) {
             ValidationContext itemCtx = ctx.addJSONpointerSegment(String.valueOf(index));
             if (item.error() != null) {
-                errors.add(itemCtx.statusCode(getDefaultStatusCode()).entityType(BODY),
+                errors.add(itemCtx.statusCode(getDefaultStatusCode()).unparsable().entityType(BODY),
                         format("Item %d of the sequential body %s", index, item.error()));
             } else {
                 errors.add(new SchemaValidator(api, itemSchema).validate(itemCtx, item.node()));

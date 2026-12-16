@@ -49,4 +49,14 @@ public class ValidationContextTest {
                         .addJSONpointerSegment("0")
                         .getJSONpointer());
     }
+
+    @Test
+    void unparsableResponseContentIsBadGateway() {
+        assertEquals(502, ValidationContext.create().statusCode(500).unparsable().getStatusCode());
+    }
+
+    @Test
+    void unparsableRequestContentKeepsItsStatus() {
+        assertEquals(400, ValidationContext.create().statusCode(400).unparsable().getStatusCode());
+    }
 }

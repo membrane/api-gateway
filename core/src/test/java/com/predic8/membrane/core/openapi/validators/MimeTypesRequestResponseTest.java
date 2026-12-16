@@ -91,14 +91,15 @@ protected String getOpenAPIFileName() {
     }
 
     /**
-     * A response the backend sent is the backend's fault: 500, not 400, and not reported as the request.
+     * A response the backend sent is the backend's fault: an invalid response, 502, not 400, and not reported as
+     * the request.
      */
     @Test
-    void unparsablePlusJsonResponseBodyIsServerError() throws ParseException {
+    void unparsablePlusJsonResponseBodyIsBadGateway() throws ParseException {
         final var errors = validator.validateResponse(Request.post().path("/plus-json"),
                 Response.statusCode(200).mediaType("application/problem+json").body("{ not-json"));
         assertEquals(1, errors.size());
-        assertEquals(500, errors.getFirst().getContext().getStatusCode());
+        assertEquals(502, errors.getFirst().getContext().getStatusCode());
         assertTrue(errors.getFirst().getMessage().contains("cannot be parsed as JSON"), errors.getFirst().getMessage());
         assertNotEquals("REQUEST", errors.getFirst().getContext().getValidatedEntity());
         assertFalse(errors.getFirst().getMessage().contains("Request"), errors.getFirst().getMessage());

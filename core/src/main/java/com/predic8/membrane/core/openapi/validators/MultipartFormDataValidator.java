@@ -96,7 +96,7 @@ public class MultipartFormDataValidator {
 
         var boundary = getBoundary(message);
         if (boundary == null) {
-            return err.add(ctx, "Content-Type 'multipart/form-data' is missing the required 'boundary' parameter.");
+            return err.add(ctx.unparsable(), "Content-Type 'multipart/form-data' is missing the required 'boundary' parameter.");
         }
 
         Map<String, List<FormPart>> parts;
@@ -104,7 +104,7 @@ public class MultipartFormDataValidator {
             parts = parseParts(message, boundary);
         } catch (Exception e) {
             log.info("Cannot parse multipart/form-data body.", e);
-            return err.add(ctx, "The multipart/form-data body cannot be parsed: " + e.getMessage());
+            return err.add(ctx.unparsable(), "The multipart/form-data body cannot be parsed: " + e.getMessage());
         }
 
         err.add(validateRequiredParts(ctx, schema, parts));
@@ -442,7 +442,7 @@ public class MultipartFormDataValidator {
                 // Only a JSON type derived from the schema may fall back; a declared application/json must parse.
                 if (part.contentType == null && !declaredContentType && allowsPlainStringAlternative(propertySchema))
                     return validateScalarPart(ctx, schemas, new Schema<>().type("string"), new String(part.content, UTF_8));
-                return err.add(ctx, "Part '%s' is declared as %s but its content could not be parsed as JSON.".formatted(part.name, contentType));
+                return err.add(ctx.unparsable(), "Part '%s' is declared as %s but its content could not be parsed as JSON.".formatted(part.name, contentType));
             }
             return err.add(validateDecodedPart(ctx, schemas, json));
         }

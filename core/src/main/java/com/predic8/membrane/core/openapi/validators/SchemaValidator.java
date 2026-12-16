@@ -109,12 +109,12 @@ public class SchemaValidator implements JsonSchemaValidator {
             log.info("Cannot parse XML body. " + e);
             return errors.add(new ValidationError(ctx.entityType(BODY), "Body cannot be parsed as XML"));
         } catch (StreamConstraintsException e) {
-            // The context already carries the status and entity of the message: 400 for a request, 500 for a response
+            // The context already carries the status and entity of the message: 400 for a request, 502 for a response
             log.info("Body exceeds the JSON limits. {}", e.getOriginalMessage());
-            return errors.add(new ValidationError(ctx.entityType(BODY), "Body exceeds the JSON limits (configuration: jsonLimits)."));
+            return errors.add(new ValidationError(ctx.unparsable().entityType(BODY), "Body exceeds the JSON limits (configuration: jsonLimits)."));
         } catch (IOException e) {
             log.info("Cannot parse body. " + e);
-            return errors.add(new ValidationError(ctx.entityType(BODY), "Body cannot be parsed as JSON"));
+            return errors.add(new ValidationError(ctx.unparsable().entityType(BODY), "Body cannot be parsed as JSON"));
         }
 
         // The $ref has to be resolved before the composition keywords are read: a schema object that

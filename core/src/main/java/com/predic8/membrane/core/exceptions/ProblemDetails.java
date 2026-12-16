@@ -121,6 +121,17 @@ public class ProblemDetails {
                 .component(component);
     }
 
+    /**
+     * The backend sent a response that cannot be used, e.g. a body that cannot be read or does not parse: a
+     * gateway that received an invalid response answers 502 (RFC 9110, section 15.6.3). Typed as internal,
+     * since what the backend sent is nothing the client can act on.
+     */
+    public static ProblemDetails badGateway(boolean production, String component) {
+        return internal(production, component)
+                .status(502)
+                .title("Bad Gateway");
+    }
+
     public static ProblemDetails gateway(boolean production, String component) {
         return problemDetails("gateway", production)
                 .status(500)

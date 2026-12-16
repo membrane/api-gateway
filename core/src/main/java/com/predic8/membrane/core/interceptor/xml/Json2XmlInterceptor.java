@@ -30,6 +30,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 
+import static com.predic8.membrane.core.exceptions.ProblemDetails.badGateway;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_XML;
@@ -203,7 +204,8 @@ public class Json2XmlInterceptor extends AbstractInterceptor {
         log.info("Could not convert JSON {} to XML: {}", flowNoun(flow), reason);
         log.debug("", e);
         final var production = router.getConfiguration().isProduction();
-        (flow == REQUEST ? user(production, getDisplayName()) : internal(production, getDisplayName()))
+        // Content of the backend that does not parse is an invalid response: 502 (RFC 9110, 15.6.3)
+        (flow == REQUEST ? user(production, getDisplayName()) : badGateway(production, getDisplayName()))
                 .flow(flow)
                 // Fixed text the client that sent the request may see; a response error stays hidden.
                 .detail("The JSON %s could not be converted to XML.".formatted(flowNoun(flow)), flow == REQUEST)
@@ -287,8 +289,9 @@ public class Json2XmlInterceptor extends AbstractInterceptor {
      * are written in the order the schema declares them and in their namespace, an array becomes
      * repeated elements, <code>@</code>-prefixed keys become attributes, <code>$value</code> becomes
      * the element's text, and <code>null</code> becomes <code>xsi:nil="true"</code>. Invalid JSON, or a
-     * root key the schema does not declare, is rejected with <code>400</code> in the request flow and
-     * <code>500</code> in the response flow. Cannot be combined with <code>root</code>,
+     * root key the schema does not declare, is rejected with <code>400</code> in the request flow. In the
+     * response flow, invalid JSON is answered with <code>502</code> and an undeclared root key with
+     * <code>500</code>. Cannot be combined with <code>root</code>,
      * <code>array</code> or <code>item</code>.
      * @example books.xsd
      */
