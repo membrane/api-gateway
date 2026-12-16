@@ -278,6 +278,23 @@ public class FormUrlEncodedValidatorTest extends AbstractValidatorTest {
     }
 
     /**
+     * Both schemas accept 1.5. Decoding it as integer would keep it as text, which [integer, number] rejects.
+     */
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void fractionIsDecodedAsNumberWhenAllSchemasAllowNumber(boolean reverse) {
+        var stringOrNumber = new Schema<>();
+        stringOrNumber.setTypes(new LinkedHashSet<>(List.of("string", "number")));
+        var integerOrNumber = new Schema<>();
+        integerOrNumber.setTypes(new LinkedHashSet<>(List.of("integer", "number")));
+        var schema = new ObjectSchema();
+        schema.addProperty("count", reverse ? integerOrNumber : stringOrNumber);
+        schema.addPatternProperty("^count$", reverse ? stringOrNumber : integerOrNumber);
+        assertTrue(validateSchema(schema, "count=1.5").isEmpty(), () -> validateSchema(schema, "count=1.5").toString());
+        assertTrue(validateSchema(schema, "count=1").isEmpty(), () -> validateSchema(schema, "count=1").toString());
+    }
+
+    /**
      * No non-null value satisfies both schemas. The value is decoded as integer in both orders, so the error is
      * always reported against the string schema.
      */

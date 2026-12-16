@@ -180,6 +180,8 @@ public class SchemaUtil {
      *       as it is, so its {@code format} and {@code items} still guide decoding.</li>
      *   <li>Otherwise a new schema with a non-null type every typed schema allows, e.g. {@code integer} for
      *       {@code [number, string]} and {@code [boolean, integer]}.</li>
+     *   <li>{@code integer} is not chosen if every typed schema allows {@code number}: then {@code 1.5} is
+     *       valid for all of them, and decoding it as {@code integer} would keep it as text.</li>
      *   <li>If no such type exists, no value but {@code null} can satisfy all schemas. A schema whose
      *       effective type is {@code integer}, {@code number} or {@code boolean} is preferred then, so e.g.
      *       {@code [string, null]} and {@code [integer, null]} decode the same in either order. That is safe
@@ -192,18 +194,24 @@ public class SchemaUtil {
         if (typed.isEmpty())
             return schemas.isEmpty() ? new Schema<>() : schemas.getFirst();
         final var preferred = typed.stream()
-                .filter(candidate -> allowedByAll(typed, getEffectiveType(candidate)))
+                .filter(candidate -> isDecodingType(typed, getEffectiveType(candidate)))
                 .findFirst();
         if (preferred.isPresent())
             return preferred.get();
         for (final var schema : typed)
             for (final var type : declaredTypes(schema))
-                if (!"null".equals(type) && allowedByAll(typed, type))
+                if (!"null".equals(type) && isDecodingType(typed, type))
                     return new Schema<>().type(type);
         return typed.stream()
                 .filter(s -> isScalar(s) && !"string".equals(getEffectiveType(s)))
                 .findFirst()
                 .orElse(typed.getFirst());
+    }
+
+    private static boolean isDecodingType(List<Schema> schemas, String type) {
+        if ("integer".equals(type) && allowedByAll(schemas, "number"))
+            return false;
+        return allowedByAll(schemas, type);
     }
 
     private static boolean allowedByAll(List<Schema> schemas, String type) {

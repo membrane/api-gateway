@@ -1005,6 +1005,29 @@ class XmlToJsonConverterTest {
             }
         }
 
+        /**
+         * A property of type [string, number] and a pattern of type [integer, number] both accept 1.5, so the value
+         * has to be converted to a number, whatever the order of the schemas.
+         */
+        @Test
+        void propertyAndPatternShareNumberInEitherOrder() throws Exception {
+            final var stringOrNumber = new Schema();
+            stringOrNumber.setTypes(new LinkedHashSet<>(List.of("string", "number")));
+            final var integerOrNumber = new Schema();
+            integerOrNumber.setTypes(new LinkedHashSet<>(List.of("integer", "number")));
+
+            final var first = obj().addProperty("R", stringOrNumber);
+            first.setPatternProperties(Map.of("^R$", integerOrNumber));
+            final var second = obj().addProperty("R", integerOrNumber);
+            second.setPatternProperties(Map.of("^R$", stringOrNumber));
+
+            for (final var schema : List.of(first, second)) {
+                final var r = converter.convert("<o><R>1.5</R></o>", schema).get("R");
+                assertTrue(r.isNumber(), r::toString);
+                assertEquals(0, new BigDecimal("1.5").compareTo(r.decimalValue()));
+            }
+        }
+
         @Test
         void malformedXmlThrows() {
             assertThrows(XmlParseException.class,

@@ -166,6 +166,21 @@ class SchemaUtilTest {
         assertEquals("integer", SchemaUtil.getEffectiveType(SchemaUtil.decodingSchema(schemas)));
     }
 
+    /**
+     * Both schemas accept 1.5, so the value must be decoded as number. Decoding it as integer would keep 1.5 as
+     * text, which [integer, number] rejects.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void numberIsPreferredOverIntegerWhenAllAllowNumber(boolean reverse) {
+        final var stringOrNumber = types("string", "number");
+        final var integerOrNumber = types("integer", "number");
+        final var schemas = reverse
+                ? List.<Schema>of(integerOrNumber, stringOrNumber)
+                : List.<Schema>of(stringOrNumber, integerOrNumber);
+        assertEquals("number", SchemaUtil.getEffectiveType(SchemaUtil.decodingSchema(schemas)));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void conflictingTypesDoNotFallBackToString(boolean reverse) {
