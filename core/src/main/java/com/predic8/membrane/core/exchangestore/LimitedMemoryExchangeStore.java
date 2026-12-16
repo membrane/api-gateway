@@ -217,6 +217,8 @@ public class LimitedMemoryExchangeStore extends AbstractExchangeStore {
 			newEx.setId(ex.getId());
 			newEx.setRequest(ex.getRequest());
 			newEx.setProxy(ex.getProxy());
+			newEx.setDestinations(new ArrayList<>(ex.getDestinations()));
+			newEx.setUsedDestination(ex.getUsedDestination());
 			newEx.setRemoteAddr(ex.getRemoteAddr());
 			newEx.setTime(ex.getTime());
 			newEx.setTimeReqSent(ex.getTimeReqSent() != 0 ? ex.getTimeReqSent() : ex.getTimeReqReceived());

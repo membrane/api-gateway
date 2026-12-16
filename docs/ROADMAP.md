@@ -123,6 +123,17 @@
   - It stores every message in memory. And evicts older ones.
   - It is only used for the calls of the admin console
   - Maybe we could make so that it is only used when the admin console is configured. By program or by documentation.
+- `adminConsole` and `adminApi`: option to mask sensitive data in the calls (`maskSensitive`)
+  - Story: the details of a call show user name and password in the target URL (`targetUrl`) and in `destinations`, and the header fields (e.g. `Authorization`, `Cookie`) and the raw message unmasked. That helps to debug a failing authentication, but not everyone who can open the console should see credentials. #3931 (PR #3935) hides them only in the Target column and its filter.
+  - Idea: an attribute named like the one on `log`:
+    ```yaml
+    - adminConsole:
+        maskSensitive: true
+    ```
+    - `true`: mask user name and password in `targetUrl`, in `destinations` (call details and the node status table), the header fields and the raw message, with `SensitiveDataFilter` and `URLParamUtil`. Message bodies stay as they are.
+    - `false`: show everything, as today.
+  - The same for `adminApi`, which serves calls and their details as JSON (`/calls`, `/exchange/<id>`).
+  - To decide: the default. `false` keeps today's behavior; `true` matches `log`, which masks by default, but is **breaking** for users who debug with the console.
 - Remove `ExchangeStore.removeAllExchanges(AbstractExchange[])`
   - Story: nothing in Membrane calls it since #3353 removed the last caller, a test. All stores still implement it: `MemoryExchangeStore`, `LimitedMemoryExchangeStore`, `FileExchangeStore`, `MongoDBExchangeStore`, `ElasticSearchExchangeStore`, `LokiExchangeStore` and `ForgetfulExchangeStore`.
   - Remove it from the interface and from all stores. `removeAllExchanges(Proxy)` stays: `RuleManager.removeRule()` and `replaceRule()` use it.
@@ -152,6 +163,13 @@
 - Remove deprecated finalize blocks
   - Remove `Header.getContentEncoding()` (deprecated in #3819): it reads only the first `Content-Encoding` field line. Callers, including scripts, use `getContentCodings()`.
 - Remove XML configuration
+- Remove WAR support (the `war` module)
+  - Story: the `war` module packages Membrane for a servlet container (Tomcat, Jetty): `MembraneServlet` with `ServletTransport`, `MembraneServletContextListener`, and `FileSchemaWebAppResolver`, which reads locations through `ServletContext.getResourceAsStream`.
+  - It loads its configuration only as `proxies.xml` through Spring's `XmlWebApplicationContext` (`proxiesXml` init parameter), so it stops working with the removal of the XML configuration anyway, unless it is ported to YAML.
+  - It has its own resolver, transport and Jetty integration tests (`ServletIntegrationTests`), which have to follow every change to locations, resolvers and the HTTP handling, e.g. #3907 (PR #3940).
+  - Alternatives: the standalone distribution, the Docker image, or embedding `core` in an application.
+  - Remove the module from the root `pom.xml`, the `war` directory, the servlet dependencies only it uses, and the step for `service-proxy-war` in the comment of `NamespaceHandler`. Check the release workflow and Maven Central publishing for the `service-proxy-war` artifact.
+  - **Breaking**: deployments in a servlet container have to move to the standalone gateway or Docker.
 - Remove the XML-only deprecation mechanism `excludeFromJson` from `@MCAttribute` and `@MCChildElement`
   - Story: `excludeFromJson = true` keeps a deprecated attribute or child element in the XSD, but hides it from the JSON Schema and from the YAML parser (`McYamlIntrospector`). The only user is `return`'s `statusCode`, the deprecated alias for `status` (`ReturnInterceptor.setStatusCode`). Once the XML configuration is gone, the mechanism has nothing left to do.
   - Remove `setStatusCode`/`getStatusCode`, then the annotation attribute and everything that reads it: `AttributeInfo.excludedFromJsonSchema()`, `ChildElementInfo.excludedFromJsonSchema()`, the filters in `JsonSchemaGenerator` and `McYamlIntrospector`, the `excludeFromJson` attribute written by `HelpReference` (check whether the membrane-api.io doc generator reads it), `HelpReferenceTest` and the two rows in `docs/DEVELOPING.md`.

@@ -30,7 +30,7 @@ public class PropertyValueCollector implements ExchangeCollector{
 	final Set<String> respContentTypes = new HashSet<>();
 	final Set<String> methods = new HashSet<>();
 	final Set<String> clients = new HashSet<>();
-	final Set<String> servers = new HashSet<>();
+	final Set<String> targets = new HashSet<>();
 
     boolean useXForwardedForAsClientAddr;
 
@@ -47,7 +47,7 @@ public class PropertyValueCollector implements ExchangeCollector{
 		respContentTypes.add(exc.getResponseContentType());
 		methods.add(exc.getRequest().getMethod());
 		clients.add(getClientAddr(useXForwardedForAsClientAddr, exc));
-		servers.add(exc.getServer());
+		targets.add(exc.getTarget());
 	}
 
 	public Set<Integer> getStatusCodes() {
@@ -74,7 +74,7 @@ public class PropertyValueCollector implements ExchangeCollector{
 		return clients;
 	}
 
-	public Set<String> getServers() {
-		return servers;
+	public Set<String> getTargets() {
+		return targets;
 	}
 }

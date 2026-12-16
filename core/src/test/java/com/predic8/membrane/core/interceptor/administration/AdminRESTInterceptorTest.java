@@ -23,6 +23,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -31,6 +32,7 @@ import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.SPRING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AdminRESTInterceptorTest {
@@ -105,6 +107,30 @@ class AdminRESTInterceptorTest {
         final var json = new ObjectMapper().readTree(res.getBodyAsStringDecoded());
         assertEquals("Orders", json.get("proxy").asText());
         assertEquals("order-api", json.get("identifier").asText());
+    }
+
+    /**
+     * The list shows the scheme, host and port the request was sent to; the details of a call show
+     * the full URL.
+     */
+    @Test
+    void exchangeShowsTheTargetItWasSentTo() throws Exception {
+        final var exc = post("/foo").body("x").buildExchange();
+        exc.setProxy(orderApi());
+        exc.setDestinations(List.of("http://node1.example.com:8080/orders?token=secret", "http://node2.example.com:8080/orders?token=secret"));
+        exc.setUsedDestination("http://node2.example.com:8080/orders?token=secret");
+        store.snap(exc, REQUEST);
+
+        final var list = new ObjectMapper().readTree(interceptor.getExchanges(params("/admin/rest/exchanges", "/admin/rest/exchanges(/?\\?.*)?"), "").getBodyAsStringDecoded())
+                .get("exchanges").get(0);
+        assertEquals("http://node2.example.com:8080", list.get("target").asText());
+        assertFalse(list.has("targetUrl"));
+        assertFalse(list.has("server"));
+        assertFalse(list.has("serverPort"));
+
+        final var detail = new ObjectMapper().readTree(interceptor.getExchange(params("/admin/rest/exchanges/" + exc.getId(), "/admin/rest/exchanges/(-?\\d+)"), "").getBodyAsStringDecoded());
+        assertEquals("http://node2.example.com:8080", detail.get("target").asText());
+        assertEquals("http://node2.example.com:8080/orders?token=secret", detail.get("targetUrl").asText());
     }
 
     private static ServiceProxy orderApi() {

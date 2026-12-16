@@ -37,6 +37,8 @@ public class ComparatorFactory {
             return new PropertyComparator<>(order, AbstractExchange::getRemoteAddr);
         } else if ("server".equals(propName)) {
             return new PropertyComparator<>(order, AbstractExchange::getServer);
+        } else if ("target".equals(propName)) {
+            return new PropertyComparator<>(order, AbstractExchange::getTarget);
         } else if ("reqContentType".equals(propName)) {
             return new PropertyComparator<>(order, AbstractExchange::getRequestContentType);
         } else if ("reqContentLength".equals(propName)) {
