@@ -372,6 +372,29 @@ public class Json2XmlInterceptorTest {
         assertFalse(exc.getResponse().getBodyAsStringDecoded().contains("db-host-3"));
     }
 
+    /**
+     * Valid JSON that does not have the shape the XML Schema mapping needs violates the schema; it is not an invalid
+     * response, so it stays a 500 like an undeclared root key.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"[1]", "{\"library\": {}, \"magazine\": {}}", "{}", "1"})
+    void validJsonOfTheWrongShapeFromTheBackendIsA500(String json) throws Exception {
+        final var exc = get("/x").buildExchange();
+        exc.setResponse(Response.ok().json(json).build());
+
+        assertEquals(ABORT, withSchema("classpath:/xml-schema/library.xsd").handleResponse(exc));
+        assertEquals(500, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void invalidJsonFromTheBackendIsA502WithAnXmlSchema() throws Exception {
+        final var exc = get("/x").buildExchange();
+        exc.setResponse(Response.ok().json("{\"library\": ").build());
+
+        assertEquals(ABORT, withSchema("classpath:/xml-schema/library.xsd").handleResponse(exc));
+        assertEquals(502, exc.getResponse().getStatusCode());
+    }
+
     @Test
     void rootCannotBeCombinedWithAnXmlSchema() {
         final var interceptor = new Json2XmlInterceptor();

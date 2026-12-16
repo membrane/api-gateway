@@ -513,10 +513,13 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
     }
 
     private void createErrorResponse(Exchange exc, ValidationErrors errors, ValidationErrors.Direction direction, boolean validationDetails, boolean maskValues) {
-        user(router.getConfiguration().isProduction(), getDisplayName())
+        final var production = router.getConfiguration().isProduction();
+        final var status = statusOf(errors);
+        // An invalid response of the backend has the type of every other failure of the backend
+        (status == 502 ? gateway(production, getDisplayName()) : user(production, getDisplayName()))
                 .title("OpenAPI message validation failed")
                 .addSubType("validation")
-                .status(statusOf(errors))
+                .status(status)
                 .flow(getFlowFromDirection(direction))
                 .topLevel("validation", getErrorMap(errors, direction, validationDetails, maskValues))
                 .buildAndSetResponse(exc);

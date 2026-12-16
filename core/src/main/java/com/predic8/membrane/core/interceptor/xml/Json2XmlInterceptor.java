@@ -16,12 +16,14 @@ package com.predic8.membrane.core.interceptor.xml;
 
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
+import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.predic8.membrane.core.util.json.InvalidJsonException;
 import com.predic8.membrane.core.util.json.JsonToXml;
 import com.predic8.membrane.core.util.xml.schema.UndeclaredElementException;
 import com.predic8.membrane.core.util.xml.schema.XmlSchemaMapping;
@@ -40,6 +42,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 /**
  * @description <p>Converts a JSON message body to XML. A body that is not JSON passes through unchanged. The result is
@@ -204,8 +207,7 @@ public class Json2XmlInterceptor extends AbstractInterceptor {
         log.info("Could not convert JSON {} to XML: {}", flowNoun(flow), reason);
         log.debug("", e);
         final var production = router.getConfiguration().isProduction();
-        // Content of the backend that does not parse is an invalid response: 502 (RFC 9110, 15.6.3)
-        (flow == REQUEST ? user(production, getDisplayName()) : badGateway(production, getDisplayName()))
+        problemFor(flow, isInvalidJson(exc.getMessage(flow), e), production)
                 .flow(flow)
                 // Fixed text the client that sent the request may see; a response error stays hidden.
                 .detail("The JSON %s could not be converted to XML.".formatted(flowNoun(flow)), flow == REQUEST)
@@ -213,6 +215,22 @@ public class Json2XmlInterceptor extends AbstractInterceptor {
                 .stacktrace(false)
                 .buildAndSetResponse(exc);
         return ABORT;
+    }
+
+    /**
+     * A request the client got wrong is a 400. In a response, JSON that does not parse is an invalid response of the
+     * backend (502, RFC 9110, section 15.6.3); valid JSON the conversion cannot handle, e.g. of a shape the XML Schema
+     * does not allow, stays a 500 like any other content that violates a schema.
+     */
+    private ProblemDetails problemFor(Flow flow, boolean invalidJson, boolean production) {
+        if (flow == REQUEST)
+            return user(production, getDisplayName());
+        return invalidJson ? badGateway(production, getDisplayName()) : internal(production, getDisplayName());
+    }
+
+    /** No JSON value at all, or a value that does not parse. */
+    private static boolean isInvalidJson(Message msg, Exception e) {
+        return throwableOfType(e, InvalidJsonException.class) != null || msg.isBodyEmpty();
     }
 
     private static String flowNoun(Flow flow) {
@@ -290,8 +308,8 @@ public class Json2XmlInterceptor extends AbstractInterceptor {
      * repeated elements, <code>@</code>-prefixed keys become attributes, <code>$value</code> becomes
      * the element's text, and <code>null</code> becomes <code>xsi:nil="true"</code>. Invalid JSON, or a
      * root key the schema does not declare, is rejected with <code>400</code> in the request flow. In the
-     * response flow, invalid JSON is answered with <code>502</code> and an undeclared root key with
-     * <code>500</code>. Cannot be combined with <code>root</code>,
+     * response flow, invalid JSON is answered with <code>502</code>, and valid JSON the schema does not
+     * allow, such as an undeclared root key, with <code>500</code>. Cannot be combined with <code>root</code>,
      * <code>array</code> or <code>item</code>.
      * @example books.xsd
      */
