@@ -36,7 +36,8 @@ port of its own, as in a `war` deployment, is addressed as `<name>:*`, e.g.
 `call` in the response flow works on the response: the URL is evaluated against the response, the
 response's header fields are sent, and `POST`, `PUT` and `PATCH` send the response body. The
 endpoint's body replaces the response body, and its header fields replace the response's fields of
-the same name. The status code of the response is kept.
+the same name, except `Set-Cookie`: the endpoint's cookies are added to those of the response. The
+status code of the response is kept.
 
 A `call` directly under `flow` runs in both flows: before the target and again after it. The
 second call now sends the target's response and replaces its body. To call the endpoint only
@@ -82,7 +83,9 @@ flow:
 The hop-by-hop fields `Keep-Alive`, `Proxy-Connection`, `TE` and `Trailer`, and `Upgrade` unless an
 upgrade is requested, are removed when a request or response arrives, together with the fields
 `Connection` names. Plugins and scripts no longer see them, and they are not forwarded. Fields a
-plugin sets in the flow are still sent.
+plugin sets in the flow are still sent. `Host`, `Content-Length`, `Transfer-Encoding` and the
+forwarding fields `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` and `Forwarded` stay,
+even when `Connection` names them.
 
 `Connection` is replaced with Membrane's own options when a message is sent on, so a `Connection`
 field set in the flow is not sent. A `Connection: close` set on a request no longer closes the
@@ -90,8 +93,9 @@ connection to the backend. One set on a response still closes the connection to 
 
 ## Client certificates on shared TLS ports
 
-- `ssl` with `keyGenerator` or `acme` rejects `clientAuth` at startup. Remove `clientAuth`, or use a
-  `keystore` or `key` instead.
+- `ssl` with `keyGenerator` or `acme` rejects `clientAuth` at startup. Remove `clientAuth`; Membrane
+  then no longer requests a client certificate. To keep client authentication, use a `keystore` or
+  `key` instead.
 - On a TLS port shared by several APIs, an API with `clientAuth: need` answers `421 Misdirected
   Request` to requests whose TLS handshake did not check the client certificate the same way, a
   forward proxy `403`. The handshake is done by the first API whose certificate covers the host
@@ -119,7 +123,9 @@ Clients have to send a single, plain Content-Type.
 
 The body must be exactly one standard JSON value. Data after the first value, trailing commas,
 unquoted keys, single quotes and plain text are rejected with `400` in a request and `500` in a
-response, and so is an empty body with a JSON Content-Type. Clients have to send valid JSON.
+response, and so is an empty body with a JSON Content-Type. Clients have to send valid JSON. A
+`204`, `304` or other response that has no body by HTTP, and the response to a `HEAD` request,
+still pass through unchanged.
 
 ## OpenAPI validation of `+json` media types
 
