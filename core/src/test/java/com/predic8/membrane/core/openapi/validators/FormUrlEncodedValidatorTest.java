@@ -277,6 +277,26 @@ public class FormUrlEncodedValidatorTest extends AbstractValidatorTest {
         assertFalse(validateSchema(schema, "count=42.5").isEmpty());
     }
 
+    /**
+     * No non-null value satisfies both schemas. The value is decoded as integer in both orders, so the error is
+     * always reported against the string schema.
+     */
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void conflictingNullableTypesFailTheSameWayRegardlessOfOrder(boolean reverse) {
+        var nullableString = new Schema<>();
+        nullableString.setTypes(new LinkedHashSet<>(List.of("string", "null")));
+        var nullableInteger = new Schema<>();
+        nullableInteger.setTypes(new LinkedHashSet<>(List.of("integer", "null")));
+        var schema = new ObjectSchema();
+        schema.addProperty("count", reverse ? nullableInteger : nullableString);
+        schema.addPatternProperty("^count$", reverse ? nullableString : nullableInteger);
+        var errors = validateSchema(schema, "count=1");
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().getMessage().contains("1"), errors::toString);
+        assertFalse(errors.getFirst().getMessage().contains("\"1\""), errors::toString);
+    }
+
     @Test
     void propertyAndPatternsChooseCommonTypeFromUnion() {
         var union = new Schema<>();

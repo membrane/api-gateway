@@ -179,7 +179,7 @@ public class FormUrlEncodedValidator {
                             .formatted(s.get$ref(), name));
                 return decodingSchema(s, resolved);
             }).toList();
-            var decodingSchema = decodingSchema(decodingSchemas);
+            var decodingSchema = SchemaUtil.decodingSchema(decodingSchemas);
             // Decode once: converting separately could let the same field satisfy incompatible
             // types (e.g. integer 1 for one schema and string "1" for another).
             var node = SchemaUtil.isArray(decodingSchema)
@@ -190,26 +190,6 @@ public class FormUrlEncodedValidator {
                 errors.add(new SchemaValidator(api, fieldSchema).validate(fieldCtx, node));
         }
         return errors;
-    }
-
-    /**
-     * Choose a type accepted by every applicable schema, treating integers as numbers and
-     * typeless schemas as unconstrained. Preserve declaration order among compatible types.
-     * If types conflict, retain a declared type so validation of the shared node reports it.
-     */
-    private Schema decodingSchema(List<Schema> schemas) {
-        var declaredTypes = schemas.stream().map(this::decodingTypes).filter(types -> !types.isEmpty()).toList();
-        if (!declaredTypes.isEmpty()) {
-            var compatibleTypes = new LinkedHashSet<>(declaredTypes.getFirst());
-            declaredTypes.forEach(compatibleTypes::retainAll);
-            // Form scalar decoding does not turn text into a JSON null.
-            compatibleTypes.remove("null");
-            if (!compatibleTypes.isEmpty())
-                return new Schema<>().type(compatibleTypes.getFirst());
-        }
-        return schemas.stream()
-                .filter(s -> SchemaUtil.getEffectiveType(s) != null)
-                .findFirst().orElse(schemas.isEmpty() ? new Schema<>() : schemas.getFirst());
     }
 
     /**
@@ -229,17 +209,6 @@ public class FormUrlEncodedValidator {
         return decoding;
     }
 
-    private Set<String> decodingTypes(Schema schema) {
-        var types = new LinkedHashSet<String>();
-        if (schema.getType() != null)
-            types.add(schema.getType());
-        else if (schema.getTypes() != null)
-            types.addAll(schema.getTypes());
-        if (types.contains("number"))
-            types.add("integer");
-        return types;
-    }
-
     private ArrayNode toArrayNode(List<String> values, List<Schema> schemas) {
         ArrayNode arrayNode = JsonNodeFactory.instance.arrayNode();
         for (int i = 0; i < values.size(); i++) {
@@ -249,7 +218,7 @@ public class FormUrlEncodedValidator {
                 if (items != null)
                     itemSchemas.add(items);
             }
-            arrayNode.add(toNode(values.get(i), decodingSchema(itemSchemas)));
+            arrayNode.add(toNode(values.get(i), SchemaUtil.decodingSchema(itemSchemas)));
         }
         return arrayNode;
     }

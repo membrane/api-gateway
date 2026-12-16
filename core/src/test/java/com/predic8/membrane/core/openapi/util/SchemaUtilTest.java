@@ -27,6 +27,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.time.Duration;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.regex.PatternSyntaxException;
 
@@ -134,6 +135,61 @@ class SchemaUtilTest {
         final var e = assertThrows(OpenAPIParsingException.class, () -> SchemaUtil.compilePatternPropertyRegex("["));
         assertTrue(e.getMessage().contains("'['"), e::getMessage);
         assertInstanceOf(PatternSyntaxException.class, e.getCause());
+    }
+
+    // -----------------------------------------------------------------------
+    // decodingSchema chooses a type every applicable schema accepts, independent of order
+    // -----------------------------------------------------------------------
+
+    @Test
+    void numberAllowsInteger() {
+        assertTrue(SchemaUtil.allowsType(new Schema<>().type("number"), "integer"));
+        assertTrue(SchemaUtil.allowsType(types("string", "number"), "integer"));
+        assertFalse(SchemaUtil.allowsType(new Schema<>().type("integer"), "number"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void integerIsSharedWithNumberUnion(boolean reverse) {
+        final var integer = new Schema<>().type("integer");
+        final var union = types("string", "number");
+        final var schemas = reverse ? List.<Schema>of(integer, union) : List.<Schema>of(union, integer);
+        assertSame(integer, SchemaUtil.decodingSchema(schemas));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void integerIsSharedWithNumberInSecondSchema(boolean reverse) {
+        final var first = types("number", "string");
+        final var second = types("boolean", "integer");
+        final var schemas = reverse ? List.<Schema>of(second, first) : List.<Schema>of(first, second);
+        assertEquals("integer", SchemaUtil.getEffectiveType(SchemaUtil.decodingSchema(schemas)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void conflictingTypesDoNotFallBackToString(boolean reverse) {
+        final var nullableString = types("string", "null");
+        final var nullableInteger = types("integer", "null");
+        final var schemas = reverse
+                ? List.<Schema>of(nullableInteger, nullableString)
+                : List.<Schema>of(nullableString, nullableInteger);
+        assertSame(nullableInteger, SchemaUtil.decodingSchema(schemas));
+    }
+
+    @Test
+    void untypedSchemasDecideNothing() {
+        final var untyped = new Schema<>().minimum(BigDecimal.TEN);
+        final var integer = new Schema<>().type("integer");
+        assertSame(integer, SchemaUtil.decodingSchema(List.of(untyped, integer)));
+        assertSame(untyped, SchemaUtil.decodingSchema(List.of(untyped)));
+        assertNull(SchemaUtil.getEffectiveType(SchemaUtil.decodingSchema(List.of())));
+    }
+
+    private static Schema<?> types(String... types) {
+        final var schema = new Schema<>();
+        schema.setTypes(new LinkedHashSet<>(List.of(types)));
+        return schema;
     }
 
     // -----------------------------------------------------------------------
