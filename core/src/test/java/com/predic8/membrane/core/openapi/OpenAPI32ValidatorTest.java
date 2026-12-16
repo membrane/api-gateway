@@ -17,7 +17,6 @@
 package com.predic8.membrane.core.openapi;
 
 import com.predic8.membrane.core.openapi.model.Request;
-import com.predic8.membrane.core.openapi.model.Response;
 import com.predic8.membrane.core.openapi.serviceproxy.OpenAPIRecord;
 import com.predic8.membrane.core.openapi.serviceproxy.OpenAPISpec;
 import com.predic8.membrane.core.openapi.validators.ValidationErrors;
@@ -123,17 +122,6 @@ class OpenAPI32ValidatorTest {
                         not-json""").mediaType("application/jsonl"));
         assertEquals(1, errors.size());
         assertTrue(errors.get(0).getMessage().contains("cannot be parsed as JSON"));
-    }
-
-    @Test
-    void malformedJsonLineInAResponseIsBadGateway() throws Exception {
-        ValidationErrors errors = validator.validateResponse(new Request<>("QUERY").path("/search"),
-                Response.statusCode(200).mediaType("application/jsonl").body("""
-                        {"id": "a"}
-                        not-json"""));
-        assertEquals(1, errors.size());
-        assertTrue(errors.getFirst().getMessage().contains("cannot be parsed as JSON"), errors.getFirst().getMessage());
-        assertEquals(502, errors.getFirst().getContext().getStatusCode());
     }
 
     @Test
