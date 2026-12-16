@@ -67,6 +67,18 @@ flow:
 - A body compressed with gzip, deflate or br must stay within `maxBodyLength` both as received and
   once decoded.
 
+## Invalid backend responses
+
+- A backend response whose body cannot be read or decoded, a response `json2Xml` cannot parse as
+  JSON, and a response whose JSON body OpenAPI validation cannot parse are answered with
+  `502 Bad Gateway` instead of `500`. Malformed XML or SOAP from the backend is still answered
+  with `500`.
+- These responses, and a backend connection that is reset or closed before the response is
+  complete, have the problem type `https://membrane-api.io/problems/gateway` instead of
+  `https://membrane-api.io/problems/internal`.
+
+Adapt clients and monitoring that check for `500` or for the `internal` type.
+
 ## HTTP requests
 
 - The parts of a request line must be separated by exactly one space. A line with two spaces, a
@@ -122,7 +134,7 @@ Clients have to send a single, plain Content-Type.
 ## `json2Xml` accepts only standard JSON
 
 The body must be exactly one standard JSON value. Data after the first value, trailing commas,
-unquoted keys, single quotes and plain text are rejected with `400` in a request and `500` in a
+unquoted keys, single quotes and plain text are rejected with `400` in a request and `502` in a
 response, and so is an empty body with a JSON Content-Type. Clients have to send valid JSON. A
 `204`, `304` or other response that has no body by HTTP, and the response to a `HEAD` request,
 still pass through unchanged.
