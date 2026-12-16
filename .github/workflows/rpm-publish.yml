@@ -185,6 +185,8 @@ jobs:
           dnf -y -q install ./membrane-*.rpm
           test -x /usr/share/membrane/membrane.sh
           test -f /etc/membrane/proxies.xml
+          grep -qx 'ExecStart=/usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml' /usr/lib/systemd/system/membrane.service \
+            || { grep ExecStart /usr/lib/systemd/system/membrane.service; echo "::error::Unexpected ExecStart in membrane.service"; exit 1; }
           java -version
           # Start Membrane as the service would, with the packaged default configuration.
           # Membrane must still be running when the timeout ends it (exit status 124).
