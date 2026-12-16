@@ -41,17 +41,15 @@ public class APIProxyKey extends ServiceProxyKey {
 
     private static final Logger log = LoggerFactory.getLogger(APIProxyKey.class.getName());
 
-    private final ArrayList<String> basePaths = new ArrayList<>();
-
     /**
-     * {@link #basePaths} in routing form, see {@link com.predic8.membrane.core.util.URIUtil#toRoutingPath(String)},
-     * so a base path with duplicate slashes or path parameters is compared like the request path.
+     * Base paths in routing form, see {@link com.predic8.membrane.core.util.URIUtil#toRoutingPath(String)}, so a base
+     * path with duplicate slashes or path parameters is compared like the request path.
      */
     private final ArrayList<String> basePathsInRoutingForm = new ArrayList<>();
 
     /**
      * Paths of the OpenAPIPublisherInterceptor (e.g. /api-docs). These stay reachable even when a
-     * custom path is configured, but - unlike {@link #basePaths} - they must not override the
+     * custom path is configured, but - unlike {@link #basePathsInRoutingForm} - they must not override the
      * configured path when discriminating between several APIs sharing the same base path.
      */
     private final ArrayList<String> apiDocsPaths = new ArrayList<>();
@@ -110,7 +108,7 @@ public class APIProxyKey extends ServiceProxyKey {
             return false;
         }
 
-        if (basePaths.isEmpty() && apiDocsPaths.isEmpty())
+        if (basePathsInRoutingForm.isEmpty() && apiDocsPaths.isEmpty())
             return true;
 
         var uri = exc.getRequest().getRoutingPath(); // Path parameters and duplicate slashes must not dodge a base path
@@ -143,7 +141,6 @@ public class APIProxyKey extends ServiceProxyKey {
     }
 
     public void addBasePaths(ArrayList<String> paths) {
-        basePaths.addAll(paths);
         paths.forEach(path -> basePathsInRoutingForm.add(toRoutingPath(path)));
     }
 
@@ -177,7 +174,8 @@ public class APIProxyKey extends ServiceProxyKey {
         if (!super.equals(obj))
             return false;
         if (obj instanceof APIProxyKey other) {
-            if (!basePaths.equals(other.basePaths))
+            // Base paths that match the same requests make the keys indistinguishable, see AbstractRuleKey#equals
+            if (!basePathsInRoutingForm.equals(other.basePathsInRoutingForm))
                 return false;
             if (!apiDocsPaths.equals(other.apiDocsPaths))
                 return false;
@@ -246,6 +244,6 @@ public class APIProxyKey extends ServiceProxyKey {
 
     @Override
     public int hashCode() {
-        return Objects.hash(super.hashCode(), basePaths, apiDocsPaths, exchangeExpression);
+        return Objects.hash(super.hashCode(), basePathsInRoutingForm, apiDocsPaths, exchangeExpression);
     }
 }
