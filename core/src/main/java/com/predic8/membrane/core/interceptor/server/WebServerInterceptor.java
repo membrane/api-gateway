@@ -217,9 +217,9 @@ public class WebServerInterceptor extends AbstractInterceptor {
     /**
      * The decoded request path as a location, which is an encoded URI: every resolver decodes it once when it
      * opens it. So {@code %} is escaped again, and so is every other ASCII character a URI path may not contain,
-     * like the space, {@code ?}, {@code #}, {@code [} or {@code |}, and {@code +}, which the file resolver decodes
-     * as a space. A non-ASCII character is escaped as its UTF-8 bytes, because a URI may not contain it either.
-     * The backslash stays, because it separates directories on Windows.
+     * like the space, {@code ?}, {@code #}, {@code [} or {@code |}, and also {@code +}. A non-ASCII character is
+     * escaped as its UTF-8 bytes, because a URI may not contain it either. The backslash stays, because it
+     * separates directories on Windows.
      */
     private static String toLocation(String path) {
         final var location = new StringBuilder(path.length());
