@@ -133,6 +133,19 @@ class APIProxyKeyComplexMatchTest {
     }
 
     @Test
+    @DisplayName("A server base path with duplicate slashes or path parameters is compared in routing form")
+    void complexMatchServerBasePathInRoutingForm() {
+        final var key = new APIProxyKey("", "", 80, null, "*", null, true) {{
+            addBasePaths(new ArrayList<>(List.of("/eu/ws//v1;x=1/")));
+        }};
+
+        assertTrue(key.complexMatch(new Builder().method("GET").uri("/eu/ws//v1;x=1/items").buildExchange()));
+        assertTrue(key.complexMatch(new Builder().method("GET").uri("/eu/ws//v1/items").buildExchange()));
+        assertTrue(key.complexMatch(new Builder().method("GET").uri("/eu/ws/v1/items").buildExchange()));
+        assertFalse(key.complexMatch(new Builder().method("GET").uri("/eu/ws/v2/items").buildExchange()));
+    }
+
+    @Test
     @DisplayName("matchesPath allows /api-docs even when a path is configured")
     void matchesPathAllowsApiDocsWhenPathIsConfigured() {
         var key = new APIProxyKey("", "", 80, "/cities", "*", null, true);

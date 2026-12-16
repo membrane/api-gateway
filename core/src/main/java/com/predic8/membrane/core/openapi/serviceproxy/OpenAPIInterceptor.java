@@ -51,6 +51,7 @@ import static com.predic8.membrane.core.openapi.util.Utils.getOpenapiValidatorRe
 import static com.predic8.membrane.core.openapi.util.Utils.getOpenapiValidatorResponse;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.empty;
 import static com.predic8.membrane.core.util.URIUtil.toDecodedDelimiterRoutingPaths;
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.Comparator.comparing;
 import static java.util.stream.Collectors.*;
@@ -289,11 +290,21 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
         return RETURN;
     }
 
+    /**
+     * Compares the base paths in routing form, like the path, so a base path with duplicate slashes or path
+     * parameters matches as well.
+     *
+     * @param path a routing path, see {@link com.predic8.membrane.core.http.Request#getRoutingPath()}
+     * @return the configured base path, as it is the key of the OpenAPI record, or null
+     */
     private String getMatchingBasePath(String path) {
         String matching = null;
-        for (String basePath : apiProxy.getBasePaths().keySet()) {
-            if (path.startsWith(basePath) && (matching == null || basePath.length() > matching.length())) {
+        var matchingLength = -1;
+        for (final var basePath : apiProxy.getBasePaths().keySet()) {
+            final var basePathInRoutingForm = toRoutingPath(basePath);
+            if (path.startsWith(basePathInRoutingForm) && basePathInRoutingForm.length() > matchingLength) {
                 matching = basePath;
+                matchingLength = basePathInRoutingForm.length();
             }
         }
         return matching;

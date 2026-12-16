@@ -34,6 +34,7 @@ import java.util.Optional;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIPublisher.PATH;
 import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIPublisher.PATH_UI;
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static java.util.Optional.ofNullable;
 
 public class APIProxyKey extends ServiceProxyKey {
@@ -41,6 +42,12 @@ public class APIProxyKey extends ServiceProxyKey {
     private static final Logger log = LoggerFactory.getLogger(APIProxyKey.class.getName());
 
     private final ArrayList<String> basePaths = new ArrayList<>();
+
+    /**
+     * {@link #basePaths} in routing form, see {@link com.predic8.membrane.core.util.URIUtil#toRoutingPath(String)},
+     * so a base path with duplicate slashes or path parameters is compared like the request path.
+     */
+    private final ArrayList<String> basePathsInRoutingForm = new ArrayList<>();
 
     /**
      * Paths of the OpenAPIPublisherInterceptor (e.g. /api-docs). These stay reachable even when a
@@ -110,7 +117,7 @@ public class APIProxyKey extends ServiceProxyKey {
         if (matchesApiDocsPath(uri))
             return true;
 
-        for (String basePath : basePaths) {
+        for (final var basePath : basePathsInRoutingForm) {
             if (!uri.startsWith(basePath))
                 continue;
 
@@ -137,6 +144,7 @@ public class APIProxyKey extends ServiceProxyKey {
 
     public void addBasePaths(ArrayList<String> paths) {
         basePaths.addAll(paths);
+        paths.forEach(path -> basePathsInRoutingForm.add(toRoutingPath(path)));
     }
 
     /**
