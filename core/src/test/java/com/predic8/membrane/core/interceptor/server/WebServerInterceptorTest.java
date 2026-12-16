@@ -152,7 +152,10 @@ class WebServerInterceptorTest {
         for (final var base : List.of(docBase.toUri().toString(), docBase.toAbsolutePath() + File.separator)) {
             ws = new WebServerInterceptor(r);
             ws.setDocBase(base);
-            assertEquals(200, request("/page.html").getResponse().getStatusCode(), base);
+            final var page = request("/page.html").getResponse();
+            assertEquals(200, page.getStatusCode(), base);
+            // Reading the body to its end closes the file, which Windows would otherwise keep from being deleted.
+            assertEquals("<html></html>", page.getBodyAsStringDecoded(), base);
             assertLeadingSlashPathsRejected(secret.toUri().getRawPath(), base);
         }
     }
