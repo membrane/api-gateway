@@ -70,12 +70,13 @@ flow:
 ## Invalid backend responses
 
 - A backend response whose body cannot be read or decoded, a response `json2Xml` cannot parse as
-  JSON, and a response whose JSON body OpenAPI validation cannot parse are answered with
-  `502 Bad Gateway` instead of `500`. Malformed XML or SOAP from the backend is still answered
-  with `500`.
+  JSON, and a response whose JSON body OpenAPI validation cannot parse against a schema are
+  answered with `502 Bad Gateway` instead of `500`. Malformed XML or SOAP from the backend, and
+  valid JSON that `xmlSchema` does not allow, are still answered with `500`.
 - These responses, and a backend connection that is reset or closed before the response is
   complete, have the problem type `https://membrane-api.io/problems/gateway` instead of
-  `https://membrane-api.io/problems/internal`.
+  `https://membrane-api.io/problems/internal`, or `https://membrane-api.io/problems/user` for
+  OpenAPI validation.
 
 Adapt clients and monitoring that check for `500` or for the `internal` type.
 
