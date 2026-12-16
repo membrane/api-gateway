@@ -338,16 +338,11 @@ public abstract class AbstractExchange {
 	}
 
 	/**
-	 * @return the URL the request was sent to, without user name and password. Before it was sent, the first of the
+	 * @return the URL the request was sent to. Before it was sent, the first of the
 	 *         {@link #getDestinations() destinations} if it is an absolute URL, otherwise the {@link #getServer() server}.
 	 *         Null if Membrane answered without sending it.
 	 */
 	public String getTargetUrl() {
-		final var url = getTargetUrlWithUserInfo();
-		return url == null ? null : removeUserInfo(url);
-	}
-
-	private String getTargetUrlWithUserInfo() {
 		if (usedDestination != null)
 			return usedDestination;
 		// Answered by Membrane itself, e.g. a cache hit or a rejected request: the destinations were never called.
@@ -359,14 +354,14 @@ public abstract class AbstractExchange {
 	}
 
 	/**
-	 * @return scheme, host and port of the {@link #getTargetUrl() target URL}, e.g. "http://node1.example.com:8080",
-	 *         or the target itself if it is not a URL, e.g. a host name.
+	 * @return scheme, host and port of the {@link #getTargetUrl() target URL} without user name and password, e.g.
+	 *         "http://node1.example.com:8080", or the target itself if it is not a URL, e.g. a host name.
 	 */
 	public String getTarget() {
 		final var url = getTargetUrl();
 		if (url == null)
 			return null;
-		final var origin = getSchemeAndAuthority(url);
+		final var origin = removeUserInfo(getSchemeAndAuthority(url));
 		return origin.isEmpty() ? url : origin;
 	}
 

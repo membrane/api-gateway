@@ -163,11 +163,11 @@ class AbstractExchangeTest {
     }
 
     @Test
-    void targetHidesUserAndPassword() {
+    void targetHidesUserAndPasswordButTargetUrlShowsThem() {
         final var exc = new Exchange(null);
         exc.setUsedDestination("http://user:secret@node1.example.com/orders?id=7");
 
-        assertEquals("http://node1.example.com/orders?id=7", exc.getTargetUrl());
+        assertEquals("http://user:secret@node1.example.com/orders?id=7", exc.getTargetUrl());
         assertEquals("http://node1.example.com", exc.getTarget());
     }
 
