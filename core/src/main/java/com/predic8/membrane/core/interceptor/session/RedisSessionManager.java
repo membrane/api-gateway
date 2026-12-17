@@ -51,6 +51,28 @@ public class RedisSessionManager extends SessionManager{
             "redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]); return 1 " +
             "else return 0 end";
 
+    /**
+     * Like {@link #COMPARE_AND_SET}, but keeps the expiry of the stored session (Redis 6.0+).
+     */
+    private static final String COMPARE_AND_SET_KEEP_TTL =
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+            "redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL'); return 1 " +
+            "else return 0 end";
+
+    /**
+     * Keeps the expiry of a stored session, but sets one if the session is not stored, so that it cannot be
+     * written without one.
+     */
+    private static final String SET_KEEP_TTL =
+            "if redis.call('EXISTS', KEYS[1]) == 1 then " +
+            "redis.call('SET', KEYS[1], ARGV[1], 'KEEPTTL') " +
+            "else redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2]) end";
+
+    /**
+     * The TTL that the write of an existing session passes to keep the expiry it has.
+     */
+    static final int KEEP_TTL = -1;
+
     public RedisSessionManager(){
         objMapper = new ObjectMapper();
     }
@@ -70,7 +92,10 @@ public class RedisSessionManager extends SessionManager{
     }
 
     private Optional<String> getCachedSession(String cookie) {
-        return readAndRefreshTtl(getKeyOfCookie(cookie));
+        final var key = getKeyOfCookie(cookie);
+        if (ttlExpiryRefreshOnAccess)
+            return readAndRefreshTtl(key);
+        return readVersioned(key).map(SessionCasWriter.VersionedValue::value);
     }
 
     private Session parse(String json) {
@@ -84,10 +109,31 @@ public class RedisSessionManager extends SessionManager{
 
     @Override
     protected Map<Session, String> getCookieValues(Session... session) {
+        final var toWrite = getSessionsToWrite(session);
         createSessionIdsForNewSessions(session);
         fixMergedSessionId(session);
-        addSessionToRedis(session);
+        addSessionToRedis(toWrite);
         return mapSessionToName(session);
+    }
+
+    /**
+     * With refresh on access switched off, writing an unchanged session back would reset its expiry on every
+     * request, so only new, merged and changed sessions are written.
+     */
+    private Session[] getSessionsToWrite(Session[] sessions) {
+        if (ttlExpiryRefreshOnAccess)
+            return sessions;
+        return Arrays.stream(sessions)
+                .filter(s -> s.isDirty() || s.get(ID_NAME) == null || s.get(ID_NAME).toString().contains(","))
+                .toArray(Session[]::new);
+    }
+
+    /**
+     * The TTL for writing a session that may already be stored: the full one if an access refreshes the expiry,
+     * else {@link #KEEP_TTL}.
+     */
+    private int getTtlForUpdate(int ttlSeconds) {
+        return ttlExpiryRefreshOnAccess ? ttlSeconds : KEEP_TTL;
     }
 
     private Map<Session, String> mapSessionToName(Session[] session) {
@@ -97,7 +143,8 @@ public class RedisSessionManager extends SessionManager{
 
     private void addSessionToRedis(Session[] session) {
         Arrays.stream(session).forEach(s ->
-                SessionCasWriter.write(store, s.get(ID_NAME), s, Math.toIntExact(getExpiresAfterSeconds())));
+                SessionCasWriter.write(store, s.get(ID_NAME), s, Math.toIntExact(getExpiresAfterSeconds()),
+                        wasReadFrom(s, s.get(ID_NAME))));
     }
 
     /**
@@ -117,12 +164,17 @@ public class RedisSessionManager extends SessionManager{
 
         @Override
         public boolean compareAndSet(String key, Object version, String value, int ttlSeconds) {
-            return RedisSessionManager.this.compareAndSet(key, version, value, ttlSeconds);
+            return RedisSessionManager.this.compareAndSet(key, version, value, getTtlForUpdate(ttlSeconds));
         }
 
         @Override
         public void blindSet(String key, String value, int ttlSeconds) {
-            RedisSessionManager.this.blindSet(key, value, ttlSeconds);
+            RedisSessionManager.this.blindSet(key, value, getTtlForUpdate(ttlSeconds));
+        }
+
+        @Override
+        public boolean setIfPresent(String key, String value, int ttlSeconds) {
+            return RedisSessionManager.this.setIfPresent(key, value, getTtlForUpdate(ttlSeconds));
         }
     };
 
@@ -143,17 +195,37 @@ public class RedisSessionManager extends SessionManager{
         }
     }
 
+    /**
+     * @param ttlSeconds the expiry to set, or {@link #KEEP_TTL}
+     */
     boolean compareAndSet(String key, Object version, String value, int ttlSeconds) {
         try (Jedis jedis = connector.getJedisWithDb()) {
-            Object applied = jedis.eval(COMPARE_AND_SET, List.of(key),
-                    List.of((String) version, value, Integer.toString(ttlSeconds)));
+            final Object applied = ttlSeconds == KEEP_TTL
+                    ? jedis.eval(COMPARE_AND_SET_KEEP_TTL, List.of(key), List.of((String) version, value))
+                    : jedis.eval(COMPARE_AND_SET, List.of(key), List.of((String) version, value, Integer.toString(ttlSeconds)));
             return Long.valueOf(1).equals(applied);
         }
     }
 
+    /**
+     * @param ttlSeconds the expiry to set, or {@link #KEEP_TTL}
+     */
     void blindSet(String key, String value, int ttlSeconds) {
         try (Jedis jedis = connector.getJedisWithDb()) {
-            jedis.setex(key, ttlSeconds, value);
+            if (ttlSeconds == KEEP_TTL)
+                jedis.eval(SET_KEEP_TTL, List.of(key), List.of(value, Long.toString(getExpiresAfterSeconds())));
+            else
+                jedis.setex(key, ttlSeconds, value);
+        }
+    }
+
+    /**
+     * @param ttlSeconds the expiry to set, or {@link #KEEP_TTL}
+     */
+    boolean setIfPresent(String key, String value, int ttlSeconds) {
+        final var params = SetParams.setParams().xx();
+        try (Jedis jedis = connector.getJedisWithDb()) {
+            return jedis.set(key, value, ttlSeconds == KEEP_TTL ? params.keepTtl() : params.ex(ttlSeconds)) != null;
         }
     }
 
@@ -247,4 +319,11 @@ public class RedisSessionManager extends SessionManager{
         this.cookieNamePrefix = cookiePrefix;
     }
 
+
+    /**
+     * The snapshot holds the id the session was read with; a new session has none, and a regenerated id differs.
+     */
+    private static boolean wasReadFrom(Session session, String key) {
+        return key.equals(session.getBaseSnapshot().get(ID_NAME));
+    }
 }

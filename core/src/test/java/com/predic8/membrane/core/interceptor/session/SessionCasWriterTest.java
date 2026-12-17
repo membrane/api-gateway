@@ -15,6 +15,8 @@ package com.predic8.membrane.core.interceptor.session;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.Map;
@@ -24,6 +26,7 @@ import java.util.TreeMap;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toMap;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SessionCasWriterTest {
 
@@ -42,7 +45,7 @@ class SessionCasWriterTest {
         store.stored = serialize(Map.of("a", "1"));
         Session session = sessionWith(Map.of("a", "1"), Map.of("a", "2"));
 
-        SessionCasWriter.write(store, "key", session, TTL);
+        SessionCasWriter.write(store, "key", session, TTL, false);
 
         assertEquals(Map.of("a", "2"), store.parse(store.stored));
         assertEquals(TTL, store.ttlSeconds);
@@ -58,7 +61,7 @@ class SessionCasWriterTest {
         store.stored = serialize(Map.of(ADDITIVE_KEY, "t1,t2"));
         Session session = sessionWith(Map.of(ADDITIVE_KEY, "t1"), Map.of(ADDITIVE_KEY, "t1,t3"));
 
-        SessionCasWriter.write(store, "key", session, TTL);
+        SessionCasWriter.write(store, "key", session, TTL, false);
 
         assertEquals(Map.of(ADDITIVE_KEY, "t1,t2,t3"), store.parse(store.stored));
         assertEquals(Map.of(ADDITIVE_KEY, "t1,t2,t3"), session.getContent());
@@ -72,13 +75,64 @@ class SessionCasWriterTest {
     void removalAfterUnconditionalWriteIsNotUndone() {
         store.stored = serialize(Map.of("a", "1"));
         Session session = sessionWith(Map.of("a", "1"), Map.of("a", "2"));
-        SessionCasWriter.write(store, "key", session, TTL);
+        SessionCasWriter.write(store, "key", session, TTL, false);
 
         store.compareAndSetSucceeds = true;
         session.remove("a");
-        SessionCasWriter.write(store, "key", session, TTL);
+        SessionCasWriter.write(store, "key", session, TTL, false);
 
         assertEquals(Map.of(), store.parse(store.stored));
+    }
+
+    /**
+     * A session read from a key that expired while the request ran must not be stored again: that would revive it,
+     * authenticated, for a full TTL.
+     */
+    @Test
+    void sessionWhoseKeyExpiredIsNotRevived() {
+        store.stored = null;
+        final var session = sessionWith(Map.of("a", "1"), Map.of("a", "2"));
+
+        SessionCasWriter.write(store, "key", session, TTL, true);
+
+        assertNull(store.stored);
+    }
+
+    /**
+     * The key can also expire after the last conditional write failed: before the final read or between it and the
+     * final write.
+     */
+    @ParameterizedTest
+    @ValueSource(ints = {SessionCasWriter.MAX_ATTEMPTS, SessionCasWriter.MAX_ATTEMPTS + 1})
+    void sessionWhoseKeyExpiresDuringTheFallbackIsNotRevived(int readsBeforeExpiry) {
+        store.stored = serialize(Map.of("a", "1"));
+        store.readsBeforeExpiry = readsBeforeExpiry;
+        final var session = sessionWith(Map.of("a", "1"), Map.of("a", "2"));
+
+        SessionCasWriter.write(store, "key", session, TTL, true);
+
+        assertNull(store.stored);
+    }
+
+    @Test
+    void fallbackUpdatesASessionWhoseKeyStillExists() {
+        store.stored = serialize(Map.of("a", "1"));
+        final var session = sessionWith(Map.of("a", "1"), Map.of("a", "2"));
+
+        SessionCasWriter.write(store, "key", session, TTL, true);
+
+        assertEquals(Map.of("a", "2"), store.parse(store.stored));
+        assertEquals(Map.of("a", "2"), session.getBaseSnapshot());
+    }
+
+    @Test
+    void newOrRegeneratedSessionIsCreated() {
+        store.stored = null;
+        final var session = sessionWith(Map.of("a", "1"), Map.of("a", "2"));
+
+        SessionCasWriter.write(store, "key", session, TTL, false);
+
+        assertEquals(Map.of("a", "2"), store.parse(store.stored));
     }
 
     private static Session sessionWith(Map<String, Object> base, Map<String, Object> content) {
@@ -103,10 +157,17 @@ class SessionCasWriterTest {
         String stored;
         int ttlSeconds;
         boolean compareAndSetSucceeds;
+        /**
+         * The key expires right after this many reads.
+         */
+        int readsBeforeExpiry = Integer.MAX_VALUE;
 
         @Override
         public Optional<SessionCasWriter.VersionedValue> read(String key) {
-            return Optional.ofNullable(stored).map(value -> new SessionCasWriter.VersionedValue(value, value));
+            final var result = Optional.ofNullable(stored).map(value -> new SessionCasWriter.VersionedValue(value, value));
+            if (--readsBeforeExpiry == 0)
+                stored = null;
+            return result;
         }
 
         @Override
@@ -119,7 +180,7 @@ class SessionCasWriterTest {
 
         @Override
         public boolean compareAndSet(String key, Object version, String value, int ttlSeconds) {
-            if (!compareAndSetSucceeds || !stored.equals(version))
+            if (!compareAndSetSucceeds || !version.equals(stored))
                 return false;
             set(value, ttlSeconds);
             return true;
@@ -128,6 +189,14 @@ class SessionCasWriterTest {
         @Override
         public void blindSet(String key, String value, int ttlSeconds) {
             set(value, ttlSeconds);
+        }
+
+        @Override
+        public boolean setIfPresent(String key, String value, int ttlSeconds) {
+            if (stored == null)
+                return false;
+            set(value, ttlSeconds);
+            return true;
         }
 
         @Override

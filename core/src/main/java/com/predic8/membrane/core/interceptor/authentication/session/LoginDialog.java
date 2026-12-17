@@ -45,6 +45,13 @@ import static org.apache.commons.text.StringEscapeUtils.*;
 public class LoginDialog {
 	private static final Logger log = LoggerFactory.getLogger(LoginDialog.class.getName());
 
+	/**
+	 * The only form fields that exposeUserCredentialsToSession copies to the session. The user attributes are trusted:
+	 * they hold the second factor's secret, the headers for the backend and the claims of the OAuth2 server, so no
+	 * other field of the form may become one.
+	 */
+	private static final List<String> EXPOSED_CREDENTIALS = List.of("username", "password");
+
 	private final String dialogLocation;
 	private final String locationBaseLocation;
 	private final String basePath;
@@ -208,7 +215,8 @@ public class LoginDialog {
                             return;
                         }
                         try {
-                            userAttributes = userDataProvider.verify(params);
+                            // A copy for this request: a provider may return an immutable or shared map
+                            userAttributes = new HashMap<>(userDataProvider.verify(params));
                         } catch (NoSuchElementException e) {
                             List<String> params2 = Lists.newArrayList("error", "INVALID_PASSWORD");
                             if (accountBlocker != null) {
@@ -223,17 +231,14 @@ public class LoginDialog {
                             return;
                         }
                         if (exposeUserCredentialsToSession) {
-                            for (Map.Entry<String, String> param : params.entrySet())
-                                if (!userAttributes.containsKey(param.getKey()))
-                                    userAttributes.put(param.getKey(), param.getValue());
+                            for (final var credential : EXPOSED_CREDENTIALS)
+                                if (params.containsKey(credential))
+                                    userAttributes.putIfAbsent(credential, params.get(credential));
                         }
                         if (tokenProvider != null)
                             showPage(exc, 1);
                         else {
-                            String target = params.get("target");
-                            if (StringUtils.isEmpty(target))
-                                target = getTargetPath(basePath);
-                            exc.setResponse(Response.redirectWithout300(target).build());
+                            exc.setResponse(Response.redirectWithout300(getLocalTarget(params.get("target"))).build());
                         }
 
                         Session session = sessionManager.getOrCreateSession(exc);
@@ -269,9 +274,7 @@ public class LoginDialog {
                         }
                         if (accountBlocker != null)
                             accountBlocker.unblock(s.getUserName());
-                        String target = URLParamUtil.getParams(uriFactory, exc, ERROR).get("target");
-                        if (StringUtils.isEmpty(target))
-                            target = getTargetPath(basePath);
+                        final var target = getLocalTarget(URLParamUtil.getParams(uriFactory, exc, ERROR).get("target"));
 
                         if (this.message != null)
                             exc.setResponse(Response.redirectWithout300(target, message).build());
@@ -286,6 +289,18 @@ public class LoginDialog {
             }
             default -> wsi.handleRequest(exc);
         }
+	}
+
+	/**
+	 * The <i>target</i> parameter comes from the client. Only a path on this host is followed, so that the login
+	 * page cannot be used to send users to another site. Browsers treat "//host", a backslash in place of
+	 * a slash and control characters between the slashes as references to another host.
+	 */
+	private @NotNull String getLocalTarget(String target) {
+		if (StringUtils.isEmpty(target) || !target.startsWith("/") || target.startsWith("//") || target.contains("\\")
+				|| target.chars().anyMatch(c -> c < 0x20 || c == 0x7f))
+			return getTargetPath(basePath);
+		return target;
 	}
 
 	private @NotNull String getTargetPath(String basePath) {
@@ -310,10 +325,7 @@ public class LoginDialog {
 	}
 
 	private void redirectAfterConsent(Exchange exc) throws Exception {
-		String target = URLParamUtil.getParams(uriFactory, exc, ERROR).get("target");
-		if (StringUtils.isEmpty(target))
-		    target = getTargetPath(basePath);
-		exc.setResponse(Response.redirectWithout300(target).build());
+		exc.setResponse(Response.redirectWithout300(getLocalTarget(URLParamUtil.getParams(uriFactory, exc, ERROR).get("target"))).build());
 	}
 
 	private void putConsentInSession(Exchange exc, Session s) throws Exception {
@@ -398,9 +410,15 @@ public class LoginDialog {
 		return claims;
 	}
 
+	/**
+	 * Only GET and HEAD are redirected with 307. The client would repeat any other request, body included, at the login
+	 * page, where a POST counts as a submitted login form or token. 303 makes it fetch the page with GET.
+	 */
 	public Outcome redirectToLogin(Exchange exc) {
+		final var request = exc.getRequest();
 		exc.setResponse(Response.
-				redirect(path + "?target=" + URLEncoder.encode(exc.getOriginalRequestUri(), UTF_8), false).
+				redirect(path + "?target=" + URLEncoder.encode(exc.getOriginalRelativeURI(), UTF_8),
+						request.isGETRequest() || request.isHEADRequest() ? 307 : 303).
 				dontCache().
 				body("").
 				build());

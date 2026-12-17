@@ -1182,4 +1182,98 @@ class HeaderTest {
             assertEquals(-1, parseKeepAliveHeader("max=99999999999999999999", MAX));
         }
     }
+
+    @Nested
+    class RemoveCookie {
+
+        @Test
+        void keepsOtherCookies() {
+            header.add(COOKIE, "a=1; SESSIONID=abc; b=2");
+            header.removeCookie("SESSIONID");
+            assertEquals("a=1; b=2", header.getFirstValue(COOKIE));
+        }
+
+        @Test
+        void removesEmptyField() {
+            header.add(COOKIE, "SESSIONID=abc");
+            header.add(COOKIE, "theme=dark");
+            header.removeCookie("SESSIONID");
+            assertEquals(1, header.getNumberOf(COOKIE));
+            assertEquals("theme=dark", header.getFirstValue(COOKIE));
+        }
+
+        @Test
+        void removesEveryOccurrence() {
+            header.add(COOKIE, "SESSIONID=abc;SESSIONID=def; x=SESSIONID");
+            header.removeCookie("SESSIONID");
+            assertEquals("x=SESSIONID", header.getFirstValue(COOKIE));
+        }
+
+        @Test
+        void doesNotMatchPrefix() {
+            header.add(COOKIE, "SESSIONID2=abc");
+            header.removeCookie("SESSIONID");
+            assertEquals("SESSIONID2=abc", header.getFirstValue(COOKIE));
+        }
+
+        /**
+         * The parser of getFirstCookie also separates cookies by ",", as a front proxy that joins several
+         * Cookie lines may send them.
+         */
+        @Test
+        void commaSeparatedCookie() {
+            header.add(COOKIE, "theme=dark, SESSIONID=abc");
+            header.removeCookie("SESSIONID");
+            assertNull(header.getFirstCookie("SESSIONID"));
+            assertEquals("theme=dark", header.getFirstValue(COOKIE));
+        }
+
+        @Test
+        void keepsCommaInQuotedValue() {
+            header.add(COOKIE, "a=\"x,y\"; SESSIONID=abc");
+            header.removeCookie("SESSIONID");
+            assertEquals("a=\"x,y\"", header.getFirstValue(COOKIE));
+        }
+
+        /**
+         * Only the named cookie is cut out, so an unquoted comma in the value of another cookie stays. If "," and ";"
+         * surround the cookie, ";" is kept: a backend would read <i>a=1, b=2</i> as one cookie.
+         */
+        @ParameterizedTest
+        @CsvSource(delimiter = '|', value = {
+                "pref=a,b; SESSIONID=x | pref=a,b",
+                "SESSIONID=x; pref=a,b | pref=a,b",
+                "pref=a,b;c=1; SESSIONID=x;d=2 | pref=a,b;c=1;d=2",
+                "a=1,SESSIONID=x; b=2 | a=1; b=2",
+                "a=1; SESSIONID=x, b=2 | a=1; b=2",
+                "a=1,SESSIONID=x,b=2 | a=1,b=2"})
+        void leavesTheRestOfTheFieldUnchanged(String cookie, String expected) {
+            header.add(COOKIE, cookie);
+            header.removeCookie("SESSIONID");
+            assertEquals(expected, header.getFirstValue(COOKIE));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"theme=dark,SESSIONID=abc", "theme=dark; @SESSIONID=abc", "theme=dark;,SESSIONID=abc", "$Version=1; SESSIONID=abc"})
+        void noSpellingTheParserAcceptsIsKept(String cookie) {
+            header.add(COOKIE, cookie);
+            assertEquals("abc", header.getFirstCookie("SESSIONID"));
+            header.removeCookie("SESSIONID");
+            assertNull(header.getFirstCookie("SESSIONID"));
+        }
+
+        /**
+         * A field in which the parser does not find the cookie, e.g. after a cookie with an empty value, must not
+         * reach the backend with it either: another field may hold the cookie the gateway authenticates with.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"a=; SESSIONID=abc", "a; SESSIONID=abc", "a=\"\"; SESSIONID=abc"})
+        void removesNamedPairEvenWhereTheParserMissesIt(String cookie) {
+            header.add(COOKIE, "SESSIONID=abc");
+            header.add(COOKIE, cookie);
+            header.removeCookie("SESSIONID");
+            assertTrue(header.getValues(new HeaderName(COOKIE)).stream().noneMatch(field -> field.getValue().contains("SESSIONID")),
+                    header.toString());
+        }
+    }
 }

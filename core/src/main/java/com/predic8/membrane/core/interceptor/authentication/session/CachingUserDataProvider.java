@@ -36,22 +36,26 @@ public class CachingUserDataProvider implements UserDataProvider {
 
     private static final Logger log = LoggerFactory.getLogger(CachingUserDataProvider.class.getName());
     private UserDataProvider userDataProvider;
-    private Cache<ImmutableMap<String, String>, Boolean> cache;
+    /**
+     * Maps the submitted login data to the attributes the wrapped provider returned for it.
+     */
+    private Cache<ImmutableMap<String, String>, ImmutableMap<String, String>> cache;
     private int expireTime;
     private int maxSize;
 
     @Override
     public Map<String, String> verify(Map<String, String> postData) {
         ImmutableMap<String, String> temp = ImmutableMap.copyOf(postData);
-        Boolean isCached = cache.getIfPresent(temp);
-        if(isCached != null && isCached){
+        final var cached = cache.getIfPresent(temp);
+        if (cached != null) {
             log.info(String.format("User %s verified through cache", postData.getOrDefault("username", "default")));
-            return postData;
+            // The verified attributes, not postData: the client controls every field of postData.
+            return cached;
         }
         else{
             try {
                 ImmutableMap<String, String> res = ImmutableMap.copyOf(userDataProvider.verify(postData));
-                cache.put(temp, true);
+                cache.put(temp, res);
                 log.info(String.format("User %s verified through data provider", postData.getOrDefault("username", "default")));
                 return res;
             } catch (NoSuchElementException e) {

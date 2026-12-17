@@ -66,18 +66,33 @@ public class MemcachedSessionManager extends SessionManager {
 
     @Override
     protected Map<Session, String> getCookieValues(Session... session) {
+        final var toWrite = getSessionsToWrite(session);
         createNewSessions(session);
         fixMergedSessionId(session);
 
-        addSessions(session);
+        addSessions(toWrite);
 
         return Arrays.stream(session)
                 .collect(Collectors.toMap(Function.identity(), s -> s.get(ID_NAME)));
     }
 
+    /**
+     * With refresh on access switched off, writing an unchanged session back would reset its expiry on every
+     * request, so only new, merged and changed sessions are written. A changed session still gets the full expiry,
+     * since memcached cannot keep the one it has.
+     */
+    private Session[] getSessionsToWrite(Session[] sessions) {
+        if (ttlExpiryRefreshOnAccess)
+            return sessions;
+        return Arrays.stream(sessions)
+                .filter(s -> s.isDirty() || s.get(ID_NAME) == null || s.get(ID_NAME).toString().contains(","))
+                .toArray(Session[]::new);
+    }
+
     protected void addSessions(Session[] sessions) {
         Arrays.stream(sessions).forEach(s ->
-                SessionCasWriter.write(store, s.get(ID_NAME), s, Math.toIntExact(getExpiresAfterSeconds())));
+                SessionCasWriter.write(store, s.get(ID_NAME), s, Math.toIntExact(getExpiresAfterSeconds()),
+                        wasReadFrom(s, s.get(ID_NAME))));
     }
 
     /**
@@ -104,6 +119,11 @@ public class MemcachedSessionManager extends SessionManager {
         @Override
         public void blindSet(String key, String value, int ttlSeconds) {
             MemcachedSessionManager.this.blindSet(key, value, ttlSeconds);
+        }
+
+        @Override
+        public boolean setIfPresent(String key, String value, int ttlSeconds) {
+            return MemcachedSessionManager.this.setIfPresent(key, value, ttlSeconds);
         }
     };
 
@@ -140,6 +160,14 @@ public class MemcachedSessionManager extends SessionManager {
     void blindSet(String key, String value, int ttlSeconds) {
         try {
             client.set(key, ttlSeconds, value);
+        } catch (TimeoutException | InterruptedException | MemcachedException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    boolean setIfPresent(String key, String value, int ttlSeconds) {
+        try {
+            return client.replace(key, ttlSeconds, value);
         } catch (TimeoutException | InterruptedException | MemcachedException e) {
             throw new RuntimeException(e);
         }
@@ -239,5 +267,12 @@ public class MemcachedSessionManager extends SessionManager {
     @MCAttribute
     public void setCookiePrefix(String cookiePrefix) {
         this.cookiePrefix = cookiePrefix;
+    }
+
+    /**
+     * The snapshot holds the id the session was read with; a new session has none, and a regenerated id differs.
+     */
+    private static boolean wasReadFrom(Session session, String key) {
+        return key.equals(session.getBaseSnapshot().get(ID_NAME));
     }
 }
