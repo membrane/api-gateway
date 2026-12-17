@@ -138,12 +138,12 @@ class SetHeaderInterceptorJsonpathTest extends AbstractSetHeaderInterceptorTest 
     }
 
     @Test
-    void malformedResponseBodyIs502() {
+    void malformedResponseBodyIs500() {
         exchange.setResponse(Response.ok().contentType(APPLICATION_JSON).body("{\"name\":").build());
         interceptor.setValue("${$.name}");
         interceptor.init(router);
         assertEquals(ABORT, interceptor.handleResponse(exchange));
-        assertEquals(502, exchange.getResponse().getStatusCode());
+        assertEquals(500, exchange.getResponse().getStatusCode());
     }
 
     @Test

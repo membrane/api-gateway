@@ -328,7 +328,7 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
                     () -> eval("$.a", post("/foo").contentType(APPLICATION_JSON).body("{\"a\":").buildExchange()));
             assertTrue(e.isBodyError());
             assertEquals(400, e.problemDetails(false, "test", REQUEST).getStatus());
-            assertEquals(502, e.problemDetails(false, "test", RESPONSE).getStatus());
+            assertEquals(500, e.problemDetails(false, "test", RESPONSE).getStatus());
         }
 
         @Test

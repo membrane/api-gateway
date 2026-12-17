@@ -71,8 +71,9 @@ public class ExchangeExpressionException extends RuntimeException {
 
     /**
      * Creates ProblemDetails filled from this exception. A body that is not the document it should be
-     * was sent by the client in the request flow (400) and by the backend in the response flow (502).
-     * Any other error is one of the expression or the configuration (500).
+     * was sent by the client in the request flow (400). In the response flow it was received intact from
+     * the backend, so it is not an invalid HTTP response but content the gateway cannot use (500), like a
+     * body that a plugin cannot parse. Any other error is one of the expression or the configuration (500).
      */
     public ProblemDetails problemDetails(boolean production, String component, Flow flow) {
         return provideDetails(emptyProblemDetails(production, component, flow));
@@ -83,11 +84,9 @@ public class ExchangeExpressionException extends RuntimeException {
      * before {@link #provideDetails(ProblemDetails)}.
      */
     public ProblemDetails emptyProblemDetails(boolean production, String component, Flow flow) {
-        if (!bodyError)
-            return internal(production, component);
-        if (flow == REQUEST)
+        if (bodyError && flow == REQUEST)
             return user(production, component);
-        return gateway(production, component).status(502);
+        return internal(production, component);
     }
 
     /**

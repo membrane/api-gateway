@@ -198,7 +198,7 @@ class XOPReconstitutorTest {
             };
             decoder.init(router);
             assertEquals(Outcome.ABORT, router.getFlowController().invokeRequestHandlers(exc, List.of(decoder)));
-            assertEquals(requestBody ? 400 : 500, exc.getResponse().getStatusCode());
+            assertEquals(requestBody ? 400 : 502, exc.getResponse().getStatusCode());
         }
     }
 
@@ -394,6 +394,7 @@ class XOPReconstitutorTest {
     void duplicateReferencesAreAttributedToTheSourceMessage() throws Exception {
         final var body = multipartBody(startPart("bin@test", "bin@test"), binaryPart());
         assertEquals(400, statusAfterDecoding(body, true));
+        // A SOAP message that cannot be reassembled stays a 500, like other SOAP and XML that cannot be parsed
         assertEquals(500, statusAfterDecoding(body, false));
     }
 

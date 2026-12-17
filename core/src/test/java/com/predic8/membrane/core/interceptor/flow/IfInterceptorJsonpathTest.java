@@ -71,10 +71,10 @@ class IfInterceptorJsonpathTest extends ConditionalEvaluationTestContext {
     }
 
     @Test
-    void malformedResponseBodyIs502() {
+    void malformedResponseBodyIs500() {
         var exc = new Exchange(null);
         assertEquals(ABORT, performEval(exc, "$.id", new ResponseBuilder().contentType(APPLICATION_JSON).body("{\"id\":"), JSONPATH, false));
-        assertEquals(502, exc.getResponse().getStatusCode());
+        assertEquals(500, exc.getResponse().getStatusCode());
     }
 
     private static Builder getRequest() {

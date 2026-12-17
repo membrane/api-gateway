@@ -155,7 +155,7 @@ class FlowControllerTest {
         HttpResponse<String> response = getThroughGateway(true, socket -> socket.getOutputStream().write(
                 (JSON_HEADER_1000 + "[{\"id\":").getBytes(US_ASCII)));
 
-        assertEquals(500, response.statusCode(), response.body());
+        assertEquals(502, response.statusCode(), response.body());
         assertTrue(response.body().contains("See server log (key:"),
                 "Expected a log key in the hidden detail, but got: " + response.body());
     }
@@ -234,7 +234,7 @@ class FlowControllerTest {
     }
 
     private static void assertBackendBodyFailure(HttpResponse<String> response) {
-        assertEquals(500, response.statusCode(), response.body());
+        assertEquals(502, response.statusCode(), response.body());
         assertTrue(response.body().contains("Could not read the response body from the backend."), response.body());
     }
 

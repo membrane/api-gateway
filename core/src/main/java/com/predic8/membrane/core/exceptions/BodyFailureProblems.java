@@ -22,6 +22,7 @@ import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.multipart.XopReassemblyException;
 
+import static com.predic8.membrane.core.exceptions.ProblemDetails.badGateway;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.security;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
@@ -42,8 +43,11 @@ public final class BodyFailureProblems {
 
     /**
      * Describes a failure to read a message body, attributed to the end of the exchange it belongs
-     * to: a request body the sender could not deliver in readable form is the sender's error, while
-     * anything else - a backend response body above all - is the gateway's. Every place that answers
+     * to: a request body the sender could not deliver in readable form is the sender's error, a
+     * response body the backend could not deliver in readable form is an invalid response of the
+     * backend (502, RFC 9110 section 15.6.3), and any other body is the gateway's. An XOP package of
+     * the backend that cannot be reassembled stays a 500, like other content that was received but
+     * cannot be parsed. Every place that answers
      * a {@link ReadingBodyException} with a response should describe it here instead of deciding a
      * status of its own, so the same broken body is not a 400 in one plugin and a 500 in the next.
      *
@@ -75,15 +79,18 @@ public final class BodyFailureProblems {
             return bodyTooLong(production, component,
                     failure.isRequestBodyFailure(exchange) ? REQUEST : RESPONSE, tooLong.getMaxLength());
 
-        if (!failure.isRequestBodyFailure(exchange))
-            return internal(production, component)
+        if (!failure.isRequestBodyFailure(exchange)) {
+            final var fromBackend = failure.belongsTo(exchange.getResponse());
+            final var invalidResponse = fromBackend && throwableOfType(failure, XopReassemblyException.class) == null;
+            return (invalidResponse ? badGateway(production, component) : internal(production, component))
                     .addSubSee("reading-body")
-                    .detail(failure.belongsTo(exchange.getResponse())
+                    .detail(fromBackend
                             ? "Could not read the response body from the backend."
                             : "Could not read the message body.")
                     .exception(failure)
                     // An I/O error is explained by its message and the place named in the detail.
                     .stacktrace(!failure.exceptionMessageIsSufficient());
+        }
 
         final var problem = user(production, component).flow(REQUEST).addSubSee("reading-body");
 

@@ -121,6 +121,18 @@ public class ProblemDetails {
                 .component(component);
     }
 
+    /**
+     * The backend sent an invalid HTTP response, e.g. a body that cannot be read or decoded: a gateway that
+     * received an invalid response answers 502 (RFC 9110, section 15.6.3). Content that was received intact but
+     * does not parse or fit is not such a response and stays a 500. Of the type of every other failure of the
+     * backend, see {@link #gateway}.
+     */
+    public static ProblemDetails badGateway(boolean production, String component) {
+        return gateway(production, component)
+                .status(502)
+                .title("Bad Gateway");
+    }
+
     public static ProblemDetails gateway(boolean production, String component) {
         return problemDetails("gateway", production)
                 .status(500)

@@ -162,7 +162,7 @@ class RequestBodyDecodingTest {
     }
 
     @Test
-    void truncatedBackendDeflateResponseReturns500() throws Exception {
+    void truncatedBackendDeflateResponseReturns502() throws Exception {
         byte[] truncated = truncatedDeflateBody("backend payload");
         var backend = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         backend.createContext("/", exchange -> {
@@ -187,7 +187,7 @@ class RequestBodyDecodingTest {
                     .timeout(Duration.ofSeconds(5)).GET().build();
             try (var client = HttpClient.newHttpClient()) {
                 var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-                assertEquals(500, response.statusCode(), response.body());
+                assertEquals(502, response.statusCode(), response.body());
                 // Ensure this is the decoding failure, rather than an unrelated connection error.
                 assertTrue(new ObjectMapper().readTree(response.body()).path("message").asText()
                         .contains("Truncated deflate stream."), response.body());
@@ -222,7 +222,7 @@ class RequestBodyDecodingTest {
     }
 
     @Test
-    void truncatedBackendGzipResponseReturns500() throws Exception {
+    void truncatedBackendGzipResponseReturns502() throws Exception {
         byte[] truncated = truncatedGzipBody("backend payload backend payload");
         var backend = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         backend.createContext("/", exchange -> {
@@ -241,7 +241,7 @@ class RequestBodyDecodingTest {
             try (var client = HttpClient.newHttpClient()) {
                 var response = client.send(request, HttpResponse.BodyHandlers.ofString());
                 // The same mid-stream failure on a backend body is ours, not the client's.
-                assertEquals(500, response.statusCode(), response.body());
+                assertEquals(502, response.statusCode(), response.body());
                 assertTrue(new ObjectMapper().readTree(response.body()).path("message").asText()
                         .contains(GZIP_TRUNCATION_MESSAGE), response.body());
             }

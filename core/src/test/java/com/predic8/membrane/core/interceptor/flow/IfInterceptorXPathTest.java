@@ -73,10 +73,10 @@ public class IfInterceptorXPathTest extends ConditionalEvaluationTestContext {
     }
 
     @Test
-    void malformedResponseBodyIs502() {
+    void malformedResponseBodyIs500() {
         var exc = new Exchange(null);
         assertEquals(ABORT, performEval(exc, "/a", new ResponseBuilder().contentType(APPLICATION_XML).body("<a><b></a>"), XPATH, false));
-        assertEquals(502, exc.getResponse().getStatusCode());
+        assertEquals(500, exc.getResponse().getStatusCode());
     }
 
     private static Builder getRequest() {
