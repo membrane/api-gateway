@@ -34,6 +34,7 @@ import com.predic8.membrane.core.util.text.SerializationUtil.Serialization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -57,6 +58,7 @@ import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static com.predic8.membrane.core.util.text.SerializationUtil.Serialization.SEGMENT;
 import static com.predic8.membrane.core.util.text.SerializationUtil.Serialization.TEXT;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 
 class HTTPClientInterceptorTest {
 
@@ -402,6 +404,7 @@ class HTTPClientInterceptorTest {
      * With several destinations the failure comes from the last attempt of the RetryHandler, which often
      * went to another node than the first destination. Logs and problem details name the node that failed.
      */
+    @Timeout(value = 15, threadMode = SEPARATE_THREAD) // a blocked socket read ignores interrupts
     @Nested
     class failedNode {
 
