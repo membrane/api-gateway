@@ -106,7 +106,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
         } catch (SocketException e) {
             badGateway(router.getConfiguration().isProduction(), getDisplayName())
                     .addSubSee("socket-exception")
-                    .detail("Error communicating with target %s. Reason: %s".formatted(exc.getDestinations(), e.getMessage()))
+                    .detail("Error communicating with target %s. Reason: %s".formatted(uriForLog(getDestination(exc)), e.getMessage()))
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
@@ -251,8 +251,14 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
         asp.getTarget().applyModifications(exc);
     }
 
+    /**
+     * The destination of the last attempt, which is the one that failed. With several destinations, e.g. for load
+     * balancing or failover, the RetryHandler may have tried other nodes before. Falls back to the first destination
+     * if no attempt was made.
+     */
     private String getDestination(Exchange exc) {
-        return exc.getDestinations().getFirst();
+        final var used = exc.getUsedDestination();
+        return used != null ? used : exc.getDestinations().getFirst();
     }
 
     public boolean isFailOverOn5XX() {
