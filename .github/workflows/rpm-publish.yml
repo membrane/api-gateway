@@ -185,13 +185,16 @@ jobs:
           dnf -y -q install ./membrane-*.rpm
           test -x /usr/share/membrane/membrane.sh
           test -f /etc/membrane/proxies.xml
-          grep -qx 'ExecStart=/usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml' /usr/lib/systemd/system/membrane.service \
-            || { grep ExecStart /usr/lib/systemd/system/membrane.service; echo "::error::Unexpected ExecStart in membrane.service"; exit 1; }
           java -version
-          # Start Membrane as the service would, with the packaged default configuration.
+          # Start Membrane with the command of the installed systemd unit, as the service
+          # would. systemd cannot run in the container, so the command is taken from the unit.
           # Membrane must still be running when the timeout ends it (exit status 124).
+          exec_start=$(sed -n 's/^ExecStart=//p' /usr/lib/systemd/system/membrane.service)
+          test -n "$exec_start" || { echo "::error::membrane.service has no ExecStart"; exit 1; }
+          echo "ExecStart: $exec_start"
           rc=0
-          timeout 60 runuser -u membrane -- /usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml > run.log 2>&1 || rc=$?
+          # Unquoted on purpose: split into words like systemd does (the line has no quotes).
+          timeout 60 runuser -u membrane -- $exec_start > run.log 2>&1 || rc=$?
           cat run.log
           grep -q "up and running" run.log || { echo "::error::Membrane did not start"; exit 1; }
           [ "$rc" -eq 124 ] || { echo "::error::Membrane exited with status $rc before the test ended"; exit 1; }
