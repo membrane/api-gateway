@@ -16,7 +16,8 @@ Every proxy can have an `id`, not only `api`. Ids are checked at startup:
 
 A proxy with an `id` but no `name` is shown with its id instead of a name generated from host, port
 and path. This changes the `rule` label of the Prometheus metrics, log messages and the admin
-console. Update dashboards and alerts that select on the old name, or set `name`.
+console. A name taken from an OpenAPI title, a WSDL service or a Kafka or JMS topic or queue still
+wins over the id. Update dashboards and alerts that select on the old name, or set `name`.
 
 `internal://<x>` and the admin API (`/api/<x>`) look up ids before names. If an id equals the name
 of another proxy, these references now reach the proxy with the id. Rename one of them.
@@ -64,8 +65,9 @@ flow:
 - A body up to `maxBodyLength` is held in memory while it passes, unless it has a known length and
   no `Content-Encoding`. Streamed responses, such as server-sent events, are held back until they
   end. Place `limit` in the `request` flow to limit only requests.
-- A body compressed with gzip, deflate or br must stay within `maxBodyLength` both as received and
-  once decoded.
+- A body compressed once with gzip, deflate or br must stay within `maxBodyLength` both as received
+  and once decoded. A body with several codings, e.g. `gzip, gzip`, or another `Content-Encoding`
+  is limited by the bytes received.
 
 ## HTTP requests
 
@@ -98,12 +100,13 @@ connection to the backend. One set on a response still closes the connection to 
   `key` instead.
 - On a TLS port shared by several APIs, an API with `clientAuth: need` answers `421 Misdirected
   Request` to requests whose TLS handshake did not check the client certificate the same way, a
-  forward proxy `403`. The handshake is done by the first API whose certificate covers the host
-  name the client sends (SNI), or, without SNI, by the API marked `useAsDefault` or the first one.
-  When several APIs share a wildcard certificate, or a certificate without DNS names, only the
-  first of them does the handshakes. If such APIs differ in `clientAuth` or trust store, give them
-  certificates whose names do not overlap, or separate ports. Membrane logs a warning at startup
-  for such configurations.
+  forward proxy `403`. An API with `clientAuth: want` does the same when the client sent a
+  certificate that the API does not trust. The handshake is done by the first API whose certificate
+  covers the host name the client sends (SNI), or, without SNI, by the API marked `useAsDefault` or
+  the first one. When several APIs share a wildcard certificate, or a certificate without DNS names,
+  only the first of them does the handshakes. If such APIs differ in `clientAuth` or trust store,
+  give them certificates whose names do not overlap, or separate ports. Membrane logs a warning at
+  startup for such configurations.
 
 ## Content-Type checks of `jsonProtection`, `xmlProtection` and `sqlInjectionProtection`
 
