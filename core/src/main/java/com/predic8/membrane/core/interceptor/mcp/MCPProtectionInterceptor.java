@@ -51,6 +51,7 @@ import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INVALID_REQU
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.error;
 import static com.predic8.membrane.core.mcp.MCPToolsList.METHOD;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
+import static com.predic8.membrane.core.util.text.TextUtil.withoutByteOrderMark;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.EnumSet.of;
 import static java.util.Locale.ROOT;
@@ -198,7 +199,8 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
      */
     private void filterEventStream(Response response, ToolsListRequest toolsList) throws JsonProcessingException {
         // Event streams are always UTF-8
-        final var lines = EventStreamLine.split(new String(MessageUtil.getContent(response), UTF_8));
+        // Clients ignore one leading byte order mark, so it must not hide the first field
+        final var lines = EventStreamLine.split(withoutByteOrderMark(new String(MessageUtil.getContent(response), UTF_8)));
         final var filtered = new StringBuilder();
         var changed = false;
         var eventStart = 0;

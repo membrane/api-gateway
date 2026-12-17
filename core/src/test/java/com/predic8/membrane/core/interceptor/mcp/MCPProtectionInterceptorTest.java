@@ -617,6 +617,22 @@ class MCPProtectionInterceptorTest {
     }
 
     @Test
+    void filtersEventStreamToolsListResponseWithLeadingBom() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(28);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        // Event stream parsers ignore one leading byte order mark
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                "\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n"
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("data: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"}]}}\n\n",
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
     void leavesEventStreamResponseForAnotherIdUnchanged() throws Exception {
         final var interceptor = interceptor("tools:\n  - deny: '.*'");
         final var exc = toolsListExchange(28);
