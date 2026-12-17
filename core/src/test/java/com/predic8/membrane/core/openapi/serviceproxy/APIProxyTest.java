@@ -18,6 +18,8 @@ import com.predic8.membrane.core.util.ConfigurationException;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Map;
@@ -137,6 +139,20 @@ class APIProxyTest {
 
         assertEquals(Set.of("/", "/foo/"), proxy.getBasePaths().keySet());
         assertEquals("shop  http://127.0.0.1:2000/, http://127.0.0.1:2000/foo/", proxy.getStartupLabel());
+    }
+
+    /**
+     * Base paths that differ only by duplicate slashes or path parameters match the same requests, see
+     * URIUtil.toRoutingPath(), so only one of the OpenAPI documents could be reached.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"info-servers-duplicate-slashes.yml", "info-servers-path-parameters.yml"})
+    void serverPathsWithSameRoutingFormAreAConfigurationError(String fixture) {
+        final var proxy = new APIProxy();
+        proxy.setOpenapi(List.of(openApiSpec("info-servers.yml"), openApiSpec(fixture)));
+        proxy.setKey(new APIProxyKey(2000));
+        final var e = assertThrows(ConfigurationException.class, () -> proxy.init(new DummyTestRouter()));
+        assertTrue(e.getMessage().contains("Several OpenAPI Documents share the same path"));
     }
 
     private static APIProxy openApiProxy(String fixture) {

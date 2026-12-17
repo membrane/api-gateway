@@ -43,6 +43,7 @@ import static com.predic8.membrane.core.lang.ExchangeExpression.expression;
 import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIInterceptor.isValidated;
 import static com.predic8.membrane.core.openapi.util.UriUtil.ensureTrailingSlash;
 import static com.predic8.membrane.core.openapi.util.UriUtil.getPathFromURL;
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCharacters;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.joining;
@@ -264,9 +265,13 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
         });
     }
 
+    /**
+     * @return the path in routing form, see {@link com.predic8.membrane.core.util.URIUtil#toRoutingPath(String)}, as
+     * paths that differ only by duplicate slashes or path parameters match the same requests
+     */
     private static String getServerPathPrefix(Server server) {
         try {
-            return ensureTrailingSlash(new URIFactory(true).create(server.getUrl()).getPath());
+            return ensureTrailingSlash(toRoutingPath(new URIFactory(true).create(server.getUrl()).getPath()));
         } catch (URISyntaxException e) {
             throw new RuntimeException(e);
         }

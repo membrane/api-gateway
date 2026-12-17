@@ -168,6 +168,24 @@ class OpenAPIInterceptorTest {
     }
 
     /**
+     * Validation compares the request in routing form, so the base path of the path templates must be in routing
+     * form too.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/eu/ws//v1;x=1/foo", "/eu/ws//v1/foo", "/eu/ws/v1/foo"})
+    void basePathWithDuplicateSlashesAndPathParametersIsValidated(String uri) {
+        final var rewrite = new Rewrite();
+        rewrite.setBasePath("/eu/ws//v1;x=1/");
+        specInfoServers.setRewrite(rewrite);
+        specInfoServers.validateRequests = YES;
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, specInfoServers));
+        interceptor.init(router);
+
+        exc.getRequest().setUri(uri);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+    }
+
+    /**
      * Of nested server paths the most specific one decides, regardless of the order of the OpenAPI documents.
      */
     @Test
