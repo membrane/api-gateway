@@ -31,6 +31,8 @@ import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.*;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.*;
+import static java.net.URLEncoder.encode;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class AbstractExchangeStoreTest {
@@ -52,6 +54,7 @@ public class AbstractExchangeStoreTest {
         e2.setResponse(Response.ok().contentType(TEXT_HTML_UTF8).header("X-Goo","XXX ZZZ AAA").build());
         e2.setOriginalRequestUri("/poo/bar");
         e2.setProxy(new APIProxy());
+        e2.setUsedDestination("http://node2.example.com/products?token=abc");
 
         e3 = Request.post("/products").contentType(APPLICATION_JSON).header("Zoo Goo","Bar").buildExchange();
         e3.setResponse(Response.badRequest().contentType(TEXT_HTML_UTF8).header("X-OO","XXX ZZZ AAA").build());
@@ -152,6 +155,22 @@ public class AbstractExchangeStoreTest {
         final var result = exchangeStore.getFilteredSortedPaged(getQueryParameter("?offset=-1&max=2"), false);
         assertEquals(2, result.getExchanges().size());
         assertEquals(5, result.getCount());
+    }
+
+    /**
+     * The filter value is the scheme, host and port of the target, as the admin console shows it.
+     */
+    @Test
+    void filterTarget() throws Exception {
+        final var result = exchangeStore.getFilteredSortedPaged(getQueryParameter("?target=" + encode("http://node2.example.com", UTF_8)), false);
+        assertEquals(1, result.getCount());
+        assertEquals("http://node2.example.com", result.getExchanges().getFirst().getTarget());
+    }
+
+    @Test
+    void sortByTarget() throws Exception {
+        final var result = exchangeStore.getFilteredSortedPaged(getQueryParameter("?sort=target&order=desc"), false);
+        assertEquals("http://node2.example.com", result.getExchanges().getFirst().getTarget());
     }
 
     @NotNull

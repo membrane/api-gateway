@@ -23,6 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
 
 import static com.predic8.membrane.core.cli.util.JwkGenerator.*;
 import static java.nio.file.Files.*;
@@ -159,6 +161,49 @@ class JwkGeneratorTest {
 
         assertEquals(fromString("rw-------"), getPosixFilePermissions(output));
         assertTrue(readString(output).contains("\"d\""));
+    }
+
+    /**
+     * -overwrite must put a new file in place instead of writing into the old one. Otherwise a process that
+     * already holds the old file open, for example one that was allowed to read the previous key, can read
+     * the new private key through that handle.
+     */
+    @Test
+    @EnabledOnOs({LINUX, MAC})
+    void generateJwkReplacesTheFileInsteadOfWritingIntoIt() throws Exception {
+        final var output = dir.resolve("stale.json");
+        writeString(output, "{}");
+        final var oldFile = readAttributes(output, BasicFileAttributes.class).fileKey();
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"generate-jwk", "-o", output.toString(), "-overwrite"});
+
+        generateJWK(cl);
+
+        assertNotEquals(oldFile, readAttributes(output, BasicFileAttributes.class).fileKey());
+        assertTrue(readString(output).contains("\"d\""));
+        try (var files = list(dir)) {
+            assertEquals(List.of("key.json", "stale.json"), files.map(f -> f.getFileName().toString()).sorted().toList(),
+                    "no temporary file may be left behind");
+        }
+    }
+
+    /**
+     * With -overwrite the key also goes through a new file when the output does not exist yet: a file created at the
+     * output after the existence check would otherwise receive the key in place.
+     */
+    @Test
+    void generateJwkWithOverwriteCreatesAMissingOutputWithoutLeftovers() throws Exception {
+        final var output = dir.resolve("new.json");
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"generate-jwk", "-o", output.toString(), "-overwrite"});
+
+        generateJWK(cl);
+
+        assertTrue(readString(output).contains("\"d\""));
+        try (var files = list(dir)) {
+            assertEquals(List.of("key.json", "new.json"), files.map(f -> f.getFileName().toString()).sorted().toList(),
+                    "no temporary file may be left behind");
+        }
     }
 
     /**

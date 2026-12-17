@@ -51,10 +51,12 @@ import static com.predic8.membrane.core.util.HttpUtil.createHeaders;
 import static com.predic8.membrane.core.util.URIUtil.decodePath;
 import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
 import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
+import static com.predic8.membrane.core.util.URIValidationUtil.isPchar;
 import static com.predic8.membrane.core.util.WebServerUtil.getContentType;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static java.lang.System.currentTimeMillis;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * @description Serves static files from a directory, a classpath location, or a URL, based on
@@ -194,13 +196,12 @@ public class WebServerInterceptor extends AbstractInterceptor {
         }
         log.debug("request: {}", path);
 
-        String encodedPath = path.replace(" ", "%20");
         try {
-            if (escapesPath(encodedPath) || escapesPath(router.getConfiguration().getUriFactory().create(encodedPath).getPath())) {
+            if (escapesPath(path) || escapesPath(decodePath(path))) {
                 rejectPath(exc, path);
                 return null;
             }
-        } catch (URISyntaxException | IllegalArgumentException e) {
+        } catch (IllegalArgumentException e) {
             // IllegalArgumentException: the decoded path contains a malformed escape, like "%zz"
             rejectPath(exc, path);
             return null;
@@ -214,23 +215,26 @@ public class WebServerInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * The decoded request path in the form the resolver of the document base expects. The file resolver decodes a
-     * location once more when it opens it, and decodes {@code +} as a space, so for a local document base
-     * {@code %} and {@code +} are escaped again. Other resolvers, like the classpath resolver, take the location
-     * as it is.
+     * The decoded request path as a location, which is an encoded URI: every resolver decodes it once when it
+     * opens it. So {@code %} is escaped again, and so is every other ASCII character a URI path may not contain,
+     * like the space, {@code ?}, {@code #}, {@code [} or {@code |}, and also {@code +}. A non-ASCII character is
+     * escaped as its UTF-8 bytes, because a URI may not contain it either. The backslash stays, because it
+     * separates directories on Windows.
      */
-    private String toLocation(String path) {
-        final var location = isLocalDocBase() ? path.replace("%", "%25").replace("+", "%2B") : path;
-        return location.replace(" ", "%20");
+    private static String toLocation(String path) {
+        final var location = new StringBuilder(path.length());
+        for (final var b : path.getBytes(UTF_8)) {
+            final var c = (char) (b & 0xFF);
+            if (isPathCharacter(c))
+                location.append(c);
+            else
+                location.append("%%%02X".formatted((int) c));
+        }
+        return location.toString();
     }
 
-    private boolean isLocalDocBase() {
-        try {
-            return root().localPath() != null;
-        } catch (RuntimeException e) {
-            log.debug("Cannot resolve docBase {}", docBase, e);
-            return false;
-        }
+    private static boolean isPathCharacter(char c) {
+        return c != '+' && isPchar(c) || c == '/' || c == '\\';
     }
 
     /**

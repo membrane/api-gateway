@@ -52,6 +52,24 @@ public class URLUtil {
         return reference.substring(0, i);
     }
 
+    /**
+     * The URL without the user name and password in its authority, e.g. "http://example.com/x" of
+     * "http://user:secret@example.com/x". A string without "://" is returned unchanged.
+     */
+    public static String removeUserInfo(String url) {
+        final var separator = url.indexOf("://");
+        if (separator == -1)
+            return url;
+        final var authorityStart = separator + 3;
+        var authorityEnd = authorityStart;
+        while (authorityEnd < url.length() && "/?#".indexOf(url.charAt(authorityEnd)) == -1)
+            authorityEnd++;
+        final var at = url.lastIndexOf('@', authorityEnd - 1);
+        if (at < authorityStart)
+            return url;
+        return url.substring(0, authorityStart) + url.substring(at + 1);
+    }
+
     static boolean isSlash(String reference, int index) {
         return index < reference.length() && (reference.charAt(index) == '/' || reference.charAt(index) == '\\');
     }

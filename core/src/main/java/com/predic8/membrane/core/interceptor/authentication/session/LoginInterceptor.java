@@ -156,22 +156,22 @@ public class LoginInterceptor extends AbstractInterceptor {
             return Outcome.RETURN;
 		}
 		Session s = sessionManager.getSession(exc);
-        if (s != null && s.isPreAuthorized()) {
-            if (tokenProvider == null) {
-                s.authorize();
-            }
-        }
-        else if (s == null || !s.isAuthorized()) {
-            return loginDialog.redirectToLogin(exc);
-        }
+		// Without a token provider the password is the only factor, so a pre-authorized session is complete.
+		// With one, the session must wait for the token.
+		if (s != null && s.isPreAuthorized() && tokenProvider == null)
+			s.authorize();
+		if (s == null || !s.isAuthorized())
+			return loginDialog.redirectToLogin(exc);
 
 		applyBackendAuthorization(exc, s);
 		return super.handleRequest(exc);
 	}
 
-	static void applyBackendAuthorization(Exchange exc, Session s) {
+	void applyBackendAuthorization(Exchange exc, Session s) {
         exc.setProperty("session", s);
         Header h = exc.getRequest().getHeader();
+		// The session cookie authenticates against the gateway; the backend must not be able to replay it.
+		h.removeCookie(sessionManager.getCookieName());
 		final var headers = s.getUserAttributes().entrySet().stream()
 				.filter(e -> e.getKey().startsWith("header"))
 				.toList();
@@ -273,8 +273,9 @@ public class LoginInterceptor extends AbstractInterceptor {
 	}
 
 	/**
-	 * @description Whether the user's credentials should be copied over to the session. This means they
-	 * will stay in memory and will be available to all Membrane components.
+	 * @description Whether the user's credentials (username and password) should be copied over to the session. This
+	 * means they will stay in memory and will be available to all Membrane components. Other fields of the login form
+	 * are not copied.
 	 */
 	@MCAttribute
 	public void setExposeUserCredentialsToSession(boolean exposeUserCredentialsToSession) {

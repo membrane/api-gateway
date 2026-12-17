@@ -470,7 +470,8 @@ public abstract class SessionManager {
     }
 
     /**
-     * @description controls if the expiry refreshes to expiresAfterSeconds on access (true) or if it should not refresh (false)
+     * @description controls if the expiry refreshes to expiresAfterSeconds on access (true) or if it should not refresh (false).
+     * With <i>memcachedSessionManager</i>, a request that changes the session refreshes its expiry even if set to false.
      * @default true
      */
     @MCAttribute

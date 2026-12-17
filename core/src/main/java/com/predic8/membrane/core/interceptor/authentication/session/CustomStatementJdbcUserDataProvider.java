@@ -76,30 +76,20 @@ public class CustomStatementJdbcUserDataProvider implements  UserDataProvider {
         if (password == null)
             throw new NoSuchElementException();
 
-        Connection con;
-        PreparedStatement preparedStatement;
-        try{
-            con = datasource.getConnection();
-            preparedStatement = con.prepareStatement(checkPasswordSql);
+        // Closed on every path: a failed login used to leave the connection open and drain the pool.
+        try (final var con = datasource.getConnection();
+             final var preparedStatement = con.prepareStatement(checkPasswordSql)) {
             preparedStatement.setString(1,username);
             preparedStatement.setString(2, password);
 
-            ResultSet rs = preparedStatement.executeQuery();
-
-            HashMap<String, String> result = new HashMap<>();
-            if (!rs.next())
-                throw new NoSuchElementException();
-            result.put(sqlResultAttribute, rs.getObject(1).toString());
-
-
-            if(preparedStatement != null)
-                preparedStatement.close();
-            if(con != null)
-                con.close();
-
-            result.put(userNameAttribute, username);
-            return result;
-
+            try (final var rs = preparedStatement.executeQuery()) {
+                final var result = new HashMap<String, String>();
+                if (!rs.next())
+                    throw new NoSuchElementException();
+                result.put(sqlResultAttribute, rs.getObject(1).toString());
+                result.put(userNameAttribute, username);
+                return result;
+            }
         } catch (SQLException e) {
             e.printStackTrace();
             log.error(e.getMessage());

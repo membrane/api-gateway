@@ -41,7 +41,7 @@ class SessionCasWriter {
      * to cover the number of requests writing one session at once - not the number of requests in flight.
      * Two hundred parallel writers on a single session stay below this.
      */
-    private static final int MAX_ATTEMPTS = 50;
+    static final int MAX_ATTEMPTS = 50;
 
     /**
      * The first few collisions are retried straight away: with two or three writers one of them wins
@@ -88,6 +88,13 @@ class SessionCasWriter {
          */
         void blindSet(String key, String value, int ttlSeconds);
 
+        /**
+         * Like {@link #blindSet}, but writes only if the key exists at the time of the write.
+         *
+         * @return false if the key does not exist, in which case nothing was written
+         */
+        boolean setIfPresent(String key, String value, int ttlSeconds);
+
         Map<String, Object> parse(String value);
 
         String serialize(Map<String, Object> content);
@@ -98,8 +105,12 @@ class SessionCasWriter {
     /**
      * Stores {@code session} under {@code key}, merged with any concurrent change. On success the session
      * is updated to the merged content, so that the rest of the response sees what was actually stored.
+     *
+     * @param readFromKey whether the session was read from {@code key} (or already written there by this
+     *                    request). If the key is gone, the session expired while the request ran, and it is not
+     *                    written: creating it again would revive the expired session for a full TTL.
      */
-    static void write(Store store, String key, Session session, int ttlSeconds) {
+    static void write(Store store, String key, Session session, int ttlSeconds, boolean readFromKey) {
         final Map<String, Object> base = session.getBaseSnapshot();
         final Map<String, Object> ours = Map.copyOf(session.getContent());
         final String serializedOurs = store.serialize(ours);
@@ -108,8 +119,12 @@ class SessionCasWriter {
             final Optional<VersionedValue> stored = store.read(key);
 
             if (stored.isEmpty()) {
-                // Nothing to merge with: a new session, a session id regenerated after a cookie merge or
-                // after authorize(), or an entry that expired while the request ran.
+                if (readFromKey) {
+                    log.debug("Session {} expired while the request ran; not storing it again.", key);
+                    return;
+                }
+                // Nothing to merge with: a new session, or a session id regenerated after a cookie merge or
+                // after authorize().
                 if (store.createIfAbsent(key, serializedOurs, ttlSeconds)) {
                     session.setBaseSnapshot(ours);
                     return;
@@ -139,7 +154,15 @@ class SessionCasWriter {
         final Map<String, Object> lastResort = store.read(key)
                 .map(stored -> mergeWithStored(store, base, ours, stored))
                 .orElse(ours);
-        store.blindSet(key, store.serialize(lastResort), ttlSeconds);
+        if (readFromKey) {
+            // The key may expire up to the moment of the write, so the store has to check it, not this method
+            if (!store.setIfPresent(key, store.serialize(lastResort), ttlSeconds)) {
+                log.debug("Session {} expired while the request ran; not storing it again.", key);
+                return;
+            }
+        } else {
+            store.blindSet(key, store.serialize(lastResort), ttlSeconds);
+        }
         session.setContent(lastResort);
         session.setBaseSnapshot(lastResort);
     }

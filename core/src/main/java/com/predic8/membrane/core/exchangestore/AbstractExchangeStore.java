@@ -109,6 +109,7 @@ public abstract class AbstractExchangeStore implements ExchangeStore {
 			case "path" -> (AbstractExchange exc) -> exc.getRequest().getUri();
 			case "client" -> AbstractExchange::getRemoteAddr;
 			case "server"  -> AbstractExchange::getServer;
+			case "target"  -> AbstractExchange::getTarget;
 			default -> throw new IllegalStateException("Unexpected value: " + field);
 		}).distinct().toList();
 	}
@@ -155,6 +156,7 @@ public abstract class AbstractExchangeStore implements ExchangeStore {
 		boolean noSearch =  !params.has("search");
 		boolean noStatuscode = !params.has("statuscode");
 		boolean noApi = !params.has("api");
+		final var noTarget = !params.has("target");
 
 		String client = params.getString("client");
 		String server = params.getString("server");
@@ -164,6 +166,7 @@ public abstract class AbstractExchangeStore implements ExchangeStore {
 		String search = params.getString("search");
 		int statuscode = noStatuscode ? -1 : params.getInt("statuscode");
 		String api = params.getString("api");
+		final var target = params.getString("target");
 
 		return exchanges.stream().filter(e -> filterExchanges(params,
 				useXForwardedForAsClientAddr,
@@ -181,15 +184,18 @@ public abstract class AbstractExchangeStore implements ExchangeStore {
 				reqcontenttype,
 				respcontenttype,
 				search,
-				api, e)
+				api,
+				noTarget,
+				target, e)
 		).collect(toList()); // Do not simplify cause a mutable list is needed.
 	}
 
-	private static boolean filterExchanges(QueryParameter params, boolean useXForwardedForAsClientAddr, boolean noStatuscode, boolean noClient, boolean noServer, boolean noMethod, boolean noReqcontenttypn, boolean noRespcontenttype, boolean noSearch, boolean noApi, int statuscode, String client, String server, String method, String reqcontenttype, String respcontenttype, String search, String api, AbstractExchange e) {
+	private static boolean filterExchanges(QueryParameter params, boolean useXForwardedForAsClientAddr, boolean noStatuscode, boolean noClient, boolean noServer, boolean noMethod, boolean noReqcontenttypn, boolean noRespcontenttype, boolean noSearch, boolean noApi, int statuscode, String client, String server, String method, String reqcontenttype, String respcontenttype, String search, String api, boolean noTarget, String target, AbstractExchange e) {
 		return (!params.has("proxy") || e.getProxy().toString().equals(params.getString("proxy"))) &&
                (noStatuscode || compareStatusCode(statuscode, e)) &&
                (noClient || getClientAddr(useXForwardedForAsClientAddr, e).equals(client)) &&
                (noServer || server.equals(e.getServer() == null ? "" : e.getServer())) &&
+               (noTarget || target.equals(e.getTarget() == null ? "" : e.getTarget())) &&
                (noMethod || e.getRequest().getMethod().equals(method)) &&
                (noReqcontenttypn || e.getRequestContentType().equals(reqcontenttype)) &&
                (noRespcontenttype || e.getResponseContentType().equals(respcontenttype)) &&

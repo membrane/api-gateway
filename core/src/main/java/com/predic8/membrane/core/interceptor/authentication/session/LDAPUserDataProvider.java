@@ -90,6 +90,7 @@ public class LDAPUserDataProvider implements UserDataProvider {
 	String searchPattern; // search expression to find user
 	int searchScope = SearchControls.SUBTREE_SCOPE; // search scope to find user
 	String passwordAttribute; // attribute containing the user's password, bind-to-authenticate to the user's node if null
+	SSLContext sslContext; // created from sslParser in init()
 	String timeout = "1000"; // timeout in milliseconds
 	String connectTimeout = "1000";
 	boolean readAttributesAsSelf = true; // whether reading the user's attributes requires authentication
@@ -156,7 +157,7 @@ public class LDAPUserDataProvider implements UserDataProvider {
 			env.put(Context.SECURITY_PRINCIPAL, binddn);
 			env.put(Context.SECURITY_CREDENTIALS, bindpw);
 		}
-		if (sslParser != null)
+		if (sslContext != null)
 			env.put("java.naming.ldap.factory.socket", CustomSocketFactory.class.getName());
 
 		HashMap<String, String> userAttrs = new HashMap<>();
@@ -166,8 +167,10 @@ public class LDAPUserDataProvider implements UserDataProvider {
 		ClassLoader old = Thread.currentThread().getContextClassLoader();
 		try {
 			Thread.currentThread().setContextClassLoader(CustomSocketFactory.class.getClassLoader());
+			CustomSocketFactory.CURRENT.set(sslContext);
 			ctx = new InitialDirContext(env);
 		} finally {
+			CustomSocketFactory.CURRENT.remove();
 			Thread.currentThread().setContextClassLoader(old);
 		}
 		try {
@@ -195,8 +198,10 @@ public class LDAPUserDataProvider implements UserDataProvider {
             ClassLoader old2 = Thread.currentThread().getContextClassLoader();
             try {
                 Thread.currentThread().setContextClassLoader(CustomSocketFactory.class.getClassLoader());
+                CustomSocketFactory.CURRENT.set(sslContext);
                 ctx2 = new InitialDirContext(env);
             } finally {
+                CustomSocketFactory.CURRENT.remove();
                 Thread.currentThread().setContextClassLoader(old2);
             }
             try {
@@ -267,7 +272,9 @@ public class LDAPUserDataProvider implements UserDataProvider {
 	public Map<String, String> verify(Map<String, String> postData) {
 		String username = postData.get("username");
 		String password = postData.get("password");
-		if (username == null || password == null)
+		// A simple bind with an empty password is an unauthenticated bind (RFC 4513, 5.1.2), which many
+		// directories accept. It must never count as a login.
+		if (username == null || password == null || password.isEmpty())
 			throw new NoSuchElementException();
 		try {
 			return auth(username, password);
@@ -429,7 +436,7 @@ public class LDAPUserDataProvider implements UserDataProvider {
 		}
 
 		if (sslParser != null)
-			CustomSocketFactory.sslContext = new StaticSSLContext(sslParser, router.getResolverMap(), resolveBaseLocation(this, router));
+			sslContext = new StaticSSLContext(sslParser, router.getResolverMap(), resolveBaseLocation(this, router));
 	}
 
 	public AttributeMap getMap() {
@@ -441,18 +448,27 @@ public class LDAPUserDataProvider implements UserDataProvider {
 		this.map = map;
 	}
 
+	/**
+	 * JNDI creates the socket factory by class name through the static {@link #getDefault()}, so it cannot be handed
+	 * an instance. The provider that is connecting puts its own TLS context in {@link #CURRENT} for the duration of
+	 * the connect; a static context shared by all providers would let the last one initialized decide the trust
+	 * settings of all of them.
+	 */
 	public static class CustomSocketFactory extends SocketFactory {
-		public static SSLContext sslContext;
+		static final ThreadLocal<SSLContext> CURRENT = new ThreadLocal<>();
 		public static final int connectTimeout = 60000;
 
-		private static CustomSocketFactory instance;
+		private final SSLContext sslContext;
+
+		private CustomSocketFactory(SSLContext sslContext) {
+			this.sslContext = sslContext;
+		}
 
 		public static CustomSocketFactory getDefault() {
-			synchronized (CustomSocketFactory.class) {
-				if (instance == null)
-					instance = new CustomSocketFactory();
-			}
-			return instance;
+			final var sslContext = CURRENT.get();
+			if (sslContext == null)
+				throw new IllegalStateException("No LDAP TLS context is set for this connection.");
+			return new CustomSocketFactory(sslContext);
 		}
 
 		public Socket createSocket(String host, int port) throws IOException {

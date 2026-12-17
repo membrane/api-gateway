@@ -204,6 +204,10 @@ public class SOAPProxyTest {
             "/eu/soap,      /eu/soap?wsdl=1,         /services/cities?wsdl=1",
             "/eu/soap,      /eu/soap;jsessionid=1,   /services/cities;jsessionid=1",
             "/eu/soap,      /eu/soap/orders,         /services/cities/orders",
+            "/eu//soap,     /eu/soap,                /services/cities",
+            "/eu//soap,     /eu//soap,               /services/cities",
+            "/eu;v=1/soap,  /eu/soap,                /services/cities",
+            "/eu;v=1/soap,  /eu;v=1/soap,            /services/cities",
     })
     void theConfiguredPathIsRewrittenToTheEndpointPath(String configuredPath, String requestPath, String expectedBackendPath) throws Exception {
         proxy.setPath(new Path(false, configuredPath));

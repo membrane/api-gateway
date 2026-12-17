@@ -31,6 +31,20 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class URLUtilTest {
 
+    @ParameterizedTest
+    @CsvSource({
+            "http://user:secret@example.com:8080/orders?id=1, http://example.com:8080/orders?id=1",
+            "http://user@example.com, http://example.com",
+            "http://user:p@ss@example.com/a, http://example.com/a",
+            "http://example.com/a@b?mail=x@example.com, http://example.com/a@b?mail=x@example.com",
+            "http://example.com, http://example.com",
+            "example.com:443, example.com:443",
+    })
+    void removeUserInfoTest(String url, String expected) {
+        assertEquals(expected, removeUserInfo(url));
+    }
+
+
     @Test
     void schemeAndAuthority() {
         assertEquals("", getSchemeAndAuthority(""));

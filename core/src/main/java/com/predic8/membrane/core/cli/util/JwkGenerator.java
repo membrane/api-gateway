@@ -40,9 +40,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.FileSystems.getDefault;
 import static java.nio.file.Files.*;
 import static java.nio.file.Paths.get;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static java.nio.file.StandardOpenOption.*;
 import static java.nio.file.attribute.PosixFilePermissions.asFileAttribute;
 import static java.nio.file.attribute.PosixFilePermissions.fromString;
+import static java.util.UUID.randomUUID;
 import static org.jose4j.jwk.JsonWebKey.OutputControlLevel.INCLUDE_PRIVATE;
 import static org.jose4j.jwk.JsonWebKey.OutputControlLevel.PUBLIC_ONLY;
 import static org.jose4j.jwk.RsaJwkGenerator.generateJwk;
@@ -140,10 +143,35 @@ public class JwkGenerator {
      * -overwrite. Called before any key material reaches the file.
      */
     private static void writePrivateJwk(Path output, String jwk, boolean overwrite) throws IOException {
+        // Also if the output does not exist yet: a file created there after a check would receive the key in place
+        if (overwrite) {
+            replacePrivateJwk(output, jwk);
+            return;
+        }
         try (SeekableByteChannel channel = openOutput(output, overwrite, ownerOnlyAttributes())) {
             if (POSIX_PERMISSIONS)
                 setPosixFilePermissions(output, OWNER_ONLY);
             writeFully(channel, jwk);
+        }
+    }
+
+    /**
+     * Writes the key to a new file next to the output and moves it over the output. Writing into the existing file
+     * would hand the new key to every process that still holds that file open.
+     */
+    private static void replacePrivateJwk(Path output, String jwk) throws IOException {
+        final var tmp = output.toAbsolutePath().resolveSibling(".jwk%s.tmp".formatted(randomUUID()));
+        // Created and written through one channel: reopening the file by its name could reach another file put there.
+        // If it cannot be created, there is nothing of ours to delete.
+        final var channel = newByteChannel(tmp, Set.of(CREATE_NEW, WRITE), ownerOnlyAttributes());
+        try {
+            try (channel) {
+                writeFully(channel, jwk);
+            }
+            move(tmp, output, REPLACE_EXISTING, ATOMIC_MOVE);
+        } catch (IOException | RuntimeException e) {
+            deleteIfExists(tmp);
+            throw e;
         }
     }
 

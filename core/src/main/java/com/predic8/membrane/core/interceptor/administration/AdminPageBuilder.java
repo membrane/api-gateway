@@ -968,9 +968,9 @@ public class AdminPageBuilder extends Html {
                 "class", "display", "id", "message-stat-table");
         thead();
         tr();
-        createThs("Time", "Status Code", "Proxy", "Protocol", "Method", "Path", "Client",
-                "Server", "Request Content-Type", "Request Content-Length",
-                "Response Content-Type", "Response Content-Length", "Duration ms");
+        createThs("Time", "Status", "Proxy", "Method", "Path", "Client",
+                "Target", "Request", "Size",
+                "Response", "Size", "Duration ms");
         end();
         end();
         tbody();

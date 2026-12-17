@@ -14,6 +14,7 @@
 package com.predic8.membrane.core.util;
 
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -100,13 +101,30 @@ public class URIUtil {
     }
 
     /**
-     * Removes file protocol from uri
+     * Removes file protocol from uri and decodes the path once. A {@code +} stays a plus.
      *
      * @param uri path that can contain file protocol
      * @return path without the file protocol
      */
     public static String pathFromFileURI(String uri) {
-        return decode(processDecodedPart(stripFilePrefix(uri)), UTF_8);
+        return decodePath(processDecodedPart(stripFilePrefix(uri)));
+    }
+
+    /**
+     * The local file that a location names, as {@code FileSchemaResolver} opens it: decoded once, with {@code +}
+     * kept as a plus. {@link com.predic8.membrane.core.resolver.ResolverMap#combine} returns a local file as a
+     * {@code file:} URI, as an absolute path with its escapes kept, or as a Windows path; this works for all of
+     * them. Use it instead of {@code new File(combine(...))}, which takes the escapes literally and turns a
+     * {@code file:} URI into a relative path.
+     *
+     * @return {@code null} if the location has another scheme, like {@code classpath:} or {@code http:}. A Windows
+     * drive letter is not a scheme.
+     * @throws IllegalArgumentException if the location contains a malformed escape or is no valid path
+     */
+    public static @Nullable Path toLocalPath(String location) {
+        if (startsWithUriScheme(location) && !location.startsWith("file:"))
+            return null;
+        return Path.of(pathFromFileURI(location));
     }
 
     /**

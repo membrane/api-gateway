@@ -32,6 +32,27 @@ paths:
       responses:
         '200':
           description: OK
+  /download:
+    get:
+      responses:
+        '200':
+          description: OK
+          content:
+            multipart/form-data:
+              schema:
+                type: object
+                properties:
+                  metadata:
+                    $ref: '#/components/schemas/Customer'
+                  file:
+                    type: string
+                    format: binary
+                required:
+                  - metadata
+                  - file
+              encoding:
+                metadata:
+                  contentType: application/json
 
 components:
   schemas:

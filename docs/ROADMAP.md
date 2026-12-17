@@ -123,6 +123,17 @@
   - It stores every message in memory. And evicts older ones.
   - It is only used for the calls of the admin console
   - Maybe we could make so that it is only used when the admin console is configured. By program or by documentation.
+- `adminConsole` and `adminApi`: option to mask sensitive data in the calls (`maskSensitive`)
+  - Story: the details of a call show user name and password in the target URL (`targetUrl`) and in `destinations`, and the header fields (e.g. `Authorization`, `Cookie`) and the raw message unmasked. That helps to debug a failing authentication, but not everyone who can open the console should see credentials. #3931 (PR #3935) hides them only in the Target column and its filter.
+  - Idea: an attribute named like the one on `log`:
+    ```yaml
+    - adminConsole:
+        maskSensitive: true
+    ```
+    - `true`: mask user name and password in `targetUrl`, in `destinations` (call details and the node status table), the header fields and the raw message, with `SensitiveDataFilter` and `URLParamUtil`. Message bodies stay as they are.
+    - `false`: show everything, as today.
+  - The same for `adminApi`, which serves calls and their details as JSON (`/calls`, `/exchange/<id>`).
+  - To decide: the default. `false` keeps today's behavior; `true` matches `log`, which masks by default, but is **breaking** for users who debug with the console.
 - Remove `ExchangeStore.removeAllExchanges(AbstractExchange[])`
   - Story: nothing in Membrane calls it since #3353 removed the last caller, a test. All stores still implement it: `MemoryExchangeStore`, `LimitedMemoryExchangeStore`, `FileExchangeStore`, `MongoDBExchangeStore`, `ElasticSearchExchangeStore`, `LokiExchangeStore` and `ForgetfulExchangeStore`.
   - Remove it from the interface and from all stores. `removeAllExchanges(Proxy)` stays: `RuleManager.removeRule()` and `replaceRule()` use it.
@@ -152,6 +163,13 @@
 - Remove deprecated finalize blocks
   - Remove `Header.getContentEncoding()` (deprecated in #3819): it reads only the first `Content-Encoding` field line. Callers, including scripts, use `getContentCodings()`.
 - Remove XML configuration
+- Remove WAR support (the `war` module)
+  - Story: the `war` module packages Membrane for a servlet container (Tomcat, Jetty): `MembraneServlet` with `ServletTransport`, `MembraneServletContextListener`, and `FileSchemaWebAppResolver`, which reads locations through `ServletContext.getResourceAsStream`.
+  - It loads its configuration only as `proxies.xml` through Spring's `XmlWebApplicationContext` (`proxiesXml` init parameter), so it stops working with the removal of the XML configuration anyway, unless it is ported to YAML.
+  - It has its own resolver, transport and Jetty integration tests (`ServletIntegrationTests`), which have to follow every change to locations, resolvers and the HTTP handling, e.g. #3907 (PR #3940).
+  - Alternatives: the standalone distribution, the Docker image, or embedding `core` in an application.
+  - Remove the module from the root `pom.xml`, the `war` directory, the servlet dependencies only it uses, and the step for `service-proxy-war` in the comment of `NamespaceHandler`. Check the release workflow and Maven Central publishing for the `service-proxy-war` artifact.
+  - **Breaking**: deployments in a servlet container have to move to the standalone gateway or Docker.
 - Remove the XML-only deprecation mechanism `excludeFromJson` from `@MCAttribute` and `@MCChildElement`
   - Story: `excludeFromJson = true` keeps a deprecated attribute or child element in the XSD, but hides it from the JSON Schema and from the YAML parser (`McYamlIntrospector`). The only user is `return`'s `statusCode`, the deprecated alias for `status` (`ReturnInterceptor.setStatusCode`). Once the XML configuration is gone, the mechanism has nothing left to do.
   - Remove `setStatusCode`/`getStatusCode`, then the annotation attribute and everything that reads it: `AttributeInfo.excludedFromJsonSchema()`, `ChildElementInfo.excludedFromJsonSchema()`, the filters in `JsonSchemaGenerator` and `McYamlIntrospector`, the `excludeFromJson` attribute written by `HelpReference` (check whether the membrane-api.io doc generator reads it), `HelpReferenceTest` and the two rows in `docs/DEVELOPING.md`.
@@ -274,6 +292,21 @@
   - Idea: reject `authentication` in the global `httpClientConfig` (and in the transport's `httpClient`, which also applies to every API) with a `ConfigurationException` that names the alternatives. Keep it in the local `httpClientConfig` of `call` and `shadowing`.
   - To decide: whether targets need a way to set Basic credentials without writing the header by hand.
   - **Breaking**: configurations that rely on global Basic credentials have to set them per API.
+- To discuss: one form for resource locations (#3907)
+  - Story: `ResolverMap.combine(base, child)` returns a location in one of three forms, depending on the base location:
+    - an absolute POSIX path with its escapes kept (`/opt/membrane/conf/cache%2Dv1`)
+    - a literal canonical path for a relative base location and for every Windows path (`C:\membrane\conf\cache%2Dv1`)
+    - a `file:` URI for a `file:` base location, e.g. `membrane.sh -c file:/...` or an embedded router (`file:/opt/membrane/conf/cache%2Dv1`)
+
+    The resolvers decode every form once, so most callers don't notice. But the same string means different things: `%2D` is an escape in the first form and literal text in the second, and nothing in the string tells them apart. A child is a URI reference for an absolute POSIX, `http:` or `classpath:` base, and a literal path for a relative or Windows base. Callers that use the string itself see different values for the same configuration depending on OS and startup: XSD/WSDL system IDs (`AbstractIncludeImport`, `XmlSchemaMapping`), the base URI for JSON Schema `$ref`s, WSDL path rewriting (`SOAPProxy`, `WSDLPublisherInterceptor`), the `webServer` docBase check, and error messages. `URIUtil.toLocalPath` papers over this for the callers that need a file (`cache`, `login`), but a literal `%` in a directory name still breaks in the `file:` branch, which decodes the parent and re-encodes only spaces.
+  - Idea: a location is always an absolute, encoded URI (`file:///opt/...`, `file:///C:/...`, `classpath:/...`, `http://...`).
+    - `combine()` converts a literal base path with `Path.toUri()` (so a `%` in it becomes `%25`) and resolves a relative child against it as a URI reference, accepting a space and `\` as written.
+    - Every resolver decodes once with `URIUtil.decodePath`. Filesystem callers use `Path.of(URI)`, which replaces the hand-written drive-letter and `localhost` handling in `URIUtil`.
+  - To decide:
+    - Is a relative child in the configuration a URI reference, where `%` must be written as `%25`, or a literal path? XSD/WSDL imports are URI references by spec.
+    - How error and log messages show locations: as URIs, or converted back to local paths.
+    - Which callers rely on the current string forms, e.g. as keys or prefixes. `ResolverMapCombineTest` pins all three forms; the Windows cases need Windows CI.
+  - **Breaking**: `combine()` returns a `file:` URI for a relative or Windows base location, where it returns a literal path today. Callers that use the string itself (XSD/WSDL system IDs, `$ref` base URIs, error messages, string keys) see `file:///…` with `%` escapes instead. Files opened through the resolvers are not affected: the resolvers already decode every form once.
 - To discuss:
   - validator/ValidatorInterceptor is for WSDL, XSD, Schematron, JSON Schema?
   - Maybe we should split that to wsdlValidator, xmlSchemaValidator, jsonSchemaValidator?

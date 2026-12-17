@@ -773,6 +773,104 @@ public class Header {
         return null;
     }
 
+    /**
+     * Removes every cookie with the given name from the <i>Cookie</i> header fields and leaves the rest of each field
+     * unchanged. A field that holds no cookie afterwards is removed.
+     * <p>
+     * Cookies are separated by ";" and by ",", as the parser of {@link #getFirstCookie} does, and characters that
+     * cannot start a name are skipped, e.g. in <i>theme=dark, SESSIONID=abc</i>. Every field is filtered, also one in
+     * which that parser does not find the cookie (it misses one after a cookie with an empty value): another field may
+     * hold the cookie the gateway reads. If the parser still finds the cookie after the removal, the whole field is
+     * removed, so that no spelling it accepts reaches the backend.
+     */
+    public void removeCookie(String cookieName) {
+        for (final var field : getValues(new HeaderName(COOKIE))) {
+            final var value = withoutCookie(field.getValue(), cookieName);
+            if (value.isEmpty() || holdsCookie(value, cookieName))
+                remove(field);
+            else if (!value.equals(field.getValue()))
+                field.setValue(value);
+        }
+    }
+
+    /**
+     * Cuts the pairs with the given name out of the value of a <i>Cookie</i> field.
+     *
+     * @return the rest, or an empty string if it holds no cookie
+     */
+    private static String withoutCookie(String cookieFieldValue, String cookieName) {
+        final var rest = new StringBuilder();
+        var holdsPair = false;
+        var removed = false;
+        var first = true;
+        // Between two kept pairs ";" wins over ",": not every recipient separates cookies at ","
+        var separator = ',';
+        for (final var pair : splitCookiePairs(cookieFieldValue)) {
+            if (pair.separatorBefore() == ';')
+                separator = ';';
+            if (cookieName.equals(getCookiePairName(pair.text()))) {
+                removed = true;
+                continue;
+            }
+            if (!first)
+                rest.append(separator);
+            rest.append(pair.text());
+            first = false;
+            separator = ',';
+            holdsPair |= !pair.text().isBlank();
+        }
+        if (!holdsPair)
+            return "";
+        return removed ? rest.toString().trim() : cookieFieldValue;
+    }
+
+    private static boolean holdsCookie(String cookieFieldValue, String cookieName) {
+        final var header = new Header();
+        header.add(COOKIE, cookieFieldValue);
+        return header.getFirstCookie(cookieName) != null;
+    }
+
+    /**
+     * @param separatorBefore the separator in front of the pair; "," for the first one, which has none
+     */
+    private record CookiePair(char separatorBefore, String text) {
+    }
+
+    /**
+     * Splits at ";" and ",", but not inside a quoted value.
+     */
+    private static List<CookiePair> splitCookiePairs(String cookieFieldValue) {
+        final var pairs = new ArrayList<CookiePair>();
+        var separatorBefore = ',';
+        var quoted = false;
+        var start = 0;
+        for (int i = 0; i < cookieFieldValue.length(); i++) {
+            final var c = cookieFieldValue.charAt(i);
+            if (c == '"')
+                quoted = !quoted;
+            else if (c == '\\' && quoted)
+                i++;
+            else if (!quoted && (c == ';' || c == ','))  {
+                pairs.add(new CookiePair(separatorBefore, cookieFieldValue.substring(start, i)));
+                separatorBefore = c;
+                start = i + 1;
+            }
+        }
+        pairs.add(new CookiePair(separatorBefore, cookieFieldValue.substring(start)));
+        return pairs;
+    }
+
+    /**
+     * The name of a cookie pair, without the characters before it that cannot start a name.
+     */
+    private static String getCookiePairName(String pair) {
+        final var name = pair.split("=", 2)[0].trim();
+        var start = 0;
+        while (start < name.length() && !isTchar(name.charAt(start)))
+            start++;
+        return name.substring(start);
+    }
+
     public int estimateHeapSize() {
         return 10 + fields.stream()
                 .map(f -> 4 + f.estimateHeapSize())

@@ -54,6 +54,12 @@ public class SessionManager extends AbstractXmlElement implements Cleaner {
 	protected final static String SESSION_ID = "SESSION_ID";
 	protected final static String SESSION = "SESSION";
 
+	/**
+	 * The exchange property for a session found by its cookie. {@link #SESSION} is shared by all session managers, so
+	 * another login, which may use other users, would accept the session from there.
+	 */
+	private final String foundSessionProperty = "SESSION_FOUND_BY_COOKIE_" + UUID.randomUUID();
+
 	private SessionFinder sessionFinder = null;
 
 	@Override
@@ -88,12 +94,14 @@ public class SessionManager extends AbstractXmlElement implements Cleaner {
     public void removeSession(Exchange exc) {
 		String id = exc.getRequest().getHeader().getFirstCookie(cookieName);
 		if(id != null) {
+			exc.getProperties().remove(foundSessionProperty);
 			synchronized (sessions) {
 				sessions.remove(id);
 			}
 			return;
 		}
 		Session s = getSession(exc);
+		exc.getProperties().remove(foundSessionProperty);
 		removeSession(s);
     }
 
@@ -192,9 +200,12 @@ public class SessionManager extends AbstractXmlElement implements Cleaner {
 			return s;
 		String id = exc.getRequest().getHeader().getFirstCookie(cookieName);
 		if (id == null) {
-			return null;
+			// The login removes the cookie from the request, and may run again on the same exchange
+			return exc.getProperty(foundSessionProperty, Session.class);
 		}
-		return getSession(id);
+		s = getSession(id);
+		exc.setProperty(foundSessionProperty, s);
+		return s;
 	}
 
 	private Session getSession(String id){

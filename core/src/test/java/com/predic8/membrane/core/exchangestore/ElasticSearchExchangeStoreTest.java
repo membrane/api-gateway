@@ -78,7 +78,8 @@ class ElasticSearchExchangeStoreTest {
             back.stop();
         } finally {
             try {
-                gateway.stop();
+                if (gateway != null) // not started by the tests that only build queries
+                    gateway.stop();
             } finally {
                 elasticMock.stop();
             }
@@ -215,6 +216,25 @@ class ElasticSearchExchangeStoreTest {
         holdBackendUntilFirstBulk = true;
         runTest(false);
         assertTrue(bulkRequests.get() >= 2, "Expected several bulk requests, got " + bulkRequests.get());
+    }
+
+    /**
+     * An index created by an older version has no target field until a document with a target is written.
+     */
+    @Test
+    void sortByKeywordFieldToleratesUnmappedField() {
+        final var sort = new ElasticSearchExchangeStore().getSortJSONArray("target.keyword", "asc");
+
+        final var field = sort.getJSONObject(0).getJSONObject("target.keyword");
+        assertEquals("asc", field.getString("order"));
+        assertEquals("keyword", field.getString("unmapped_type"));
+    }
+
+    @Test
+    void sortByNumericFieldIsUnchanged() {
+        final var sort = new ElasticSearchExchangeStore().getSortJSONArray("response.statusCode", "desc");
+
+        assertEquals("desc", sort.getJSONObject(0).getString("response.statusCode"));
     }
 
     private void runTest(boolean addLoggingInterceptors) throws Exception {

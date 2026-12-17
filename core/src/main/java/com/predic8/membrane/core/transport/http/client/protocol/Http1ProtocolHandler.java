@@ -16,6 +16,9 @@ package com.predic8.membrane.core.transport.http.client.protocol;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.interceptor.tunnel.TCPInterceptor;
+import com.predic8.membrane.core.interceptor.tunnel.WebSocketInterceptor;
+import com.predic8.membrane.core.proxies.Proxy;
 import com.predic8.membrane.core.transport.http.Connection;
 import com.predic8.membrane.core.transport.http.ConnectionFactory;
 import com.predic8.membrane.core.transport.http.ConnectionFactory.OutgoingConnectionType;
@@ -29,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.List;
 
 import static com.predic8.membrane.annot.Constants.NOT_APPLICABLE;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.gateway;
@@ -160,9 +164,45 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             tc.setExchange(exchange);
             exchange.getResponse().addObserver(tc);
         }
+        final var acceptedUpgrades = upgradesTheApiAccepts(exchange);
         // Read for the backend connection by now. Connection stays until the response is sent on: a close also closes
         // the client connection, see HttpServerHandler.
         exchange.getResponse().getHeader().removeHopByHopFieldsExcept(CONNECTION);
+        if (!acceptedUpgrades.isEmpty())
+            exchange.getResponse().getHeader().add(UPGRADE, String.join(", ", acceptedUpgrades));
+    }
+
+    /**
+     * A 426 lists the protocols the client has to upgrade to (RFC 9110, section 15.5.22). <code>Upgrade</code> is
+     * hop-by-hop, though: only the protocols the API accepts for an upgrade on the client connection are passed on.
+     * The <code>Connection</code> option is added when the response is sent, see
+     * {@link com.predic8.membrane.core.transport.http.HttpServerHandler}.
+     *
+     * @return the protocols of the backend's <code>Upgrade</code> that the API accepts, empty unless the status is 426
+     */
+    private static List<String> upgradesTheApiAccepts(Exchange exchange) {
+        if (exchange.getResponse().getStatusCode() != 426)
+            return List.of();
+        return exchange.getResponse().getHeader().getSingleValues(UPGRADE)
+                .filter(protocol -> acceptsUpgradeTo(exchange.getProxy(), protocol))
+                .toList();
+    }
+
+    /**
+     * Looks at the configured plugins rather than at {@link Exchange#ALLOW_WEBSOCKET} and {@link Exchange#ALLOW_TCP}:
+     * those are only set for a request that asks for an upgrade, while a 426 usually answers one that does not.
+     * <p>
+     * The whole protocol token is compared, as for a request: a protocol with a version, such as
+     * <code>websocket/13</code>, would be refused when the client asks for it.
+     */
+    private static boolean acceptsUpgradeTo(Proxy proxy, String protocol) {
+        if (proxy == null)
+            return false;
+        if (WEBSOCKET.equalsIgnoreCase(protocol))
+            return WebSocketInterceptor.findIn(proxy).isPresent();
+        if (TCP.equalsIgnoreCase(protocol))
+            return proxy.getFlow().stream().anyMatch(TCPInterceptor.class::isInstance);
+        return false;
     }
 
     private void applyKeepAliveHeader(Response response, Connection con) {

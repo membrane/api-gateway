@@ -56,6 +56,11 @@ public class FakeSyncSessionStoreManager extends MemcachedSessionManager {
     }
 
     @Override
+    protected boolean setIfPresent(String key, String value, int ttlSeconds) {
+        return remoteContent.replace(key, value) != null;
+    }
+
+    @Override
     public void removeSession(Exchange exc) {
         getInvalidCookies(exc, UUID.randomUUID().toString()).forEach(remoteContent::remove);
         super.superRemoveSession(exc);

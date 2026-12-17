@@ -265,9 +265,9 @@ public class OAuth2AuthorizationServerInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * @description Whether the parameters submitted on the login dialog, the password included, are copied
-     * into the session's user attributes. Attributes the <code>userDataProvider</code> has already supplied
-     * are kept.
+     * @description Whether the username and password submitted on the login dialog are copied into the
+     * session's user attributes. Attributes the <code>userDataProvider</code> has already supplied are kept.
+     * Other fields of the login form are not copied.
      * @default false
      */
     @MCAttribute

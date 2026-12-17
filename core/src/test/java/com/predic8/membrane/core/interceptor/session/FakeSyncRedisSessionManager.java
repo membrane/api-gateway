@@ -64,6 +64,11 @@ public class FakeSyncRedisSessionManager extends RedisSessionManager {
     }
 
     @Override
+    boolean setIfPresent(String key, String value, int ttlSeconds) {
+        return remoteContent.replace(key, value) != null;
+    }
+
+    @Override
     boolean exists(String key) {
         return remoteContent.containsKey(key);
     }

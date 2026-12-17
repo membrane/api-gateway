@@ -188,6 +188,9 @@ rateLimiter:
   trustedProxyCount: 1   # a single load balancer, before: 0
 ```
 
+Membrane logs a warning at startup when `trustForwardedFor` is true and `trustedProxyCount` is 0
+without a `trustedProxyList`.
+
 ## Java API
 
 - Subclasses of `AbstractBody` have to implement `readChunksWithin(long maxLength)` instead of

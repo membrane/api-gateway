@@ -53,6 +53,8 @@ public class AbstractExchangeSnapshot {
     String remoteAddrIp;
     FakeProxy rule;
     String server;
+    String usedDestination;
+    String target;
 
     long id;
 
@@ -115,6 +117,8 @@ public class AbstractExchangeSnapshot {
         setId(source.getId());
         setRule(new FakeProxy(source.getProxy()));
         setServer(source.getServer());
+        setUsedDestination(source.getUsedDestination());
+        setTarget(source.getTarget());
     }
 
     public AbstractExchange toAbstractExchange(){
@@ -138,6 +142,7 @@ public class AbstractExchangeSnapshot {
         exc.setRemoteAddrIp(getRemoteAddrIp());
         exc.setId(getId());
         exc.setProxy(getRule());
+        exc.setUsedDestination(getUsedDestination());
         setServer(getServer());
 
         return exc;
@@ -269,5 +274,24 @@ public class AbstractExchangeSnapshot {
 
     public void setServer(String server) {
         this.server = server;
+    }
+
+    public String getUsedDestination() {
+        return usedDestination;
+    }
+
+    public void setUsedDestination(String usedDestination) {
+        this.usedDestination = usedDestination;
+    }
+
+    /**
+     * Stored for the persistent stores, which filter and sort on it.
+     */
+    public String getTarget() {
+        return target;
+    }
+
+    public void setTarget(String target) {
+        this.target = target;
     }
 }

@@ -1,0 +1,416 @@
+name: Publish RPMs
+
+# Builds EL8 and EL9 RPMs from a released Membrane zip, signs them and
+# publishes them in the repositories https://membrane.github.io/rpm/<channel>/el<N>/.
+# Replaces the RPM build script that ran on an Azure VM.
+#
+# The RPM files are stored as assets of the release rpm-v<version> in
+# membrane/membrane.github.io; only the repository metadata is in git. Packages
+# published before that stay in git (rpm/<channel>/el<N>/packages/*.rpm).
+# .github/scripts/rpm-repo.sh describes the layout.
+#
+# - A package that already is a release asset is reused, not built again, so both
+#   channels get the same file. Publishing to stable also reuses a package that is
+#   still in git in unstable, and stores it as a release asset.
+# - A package that is already published in the channel is never replaced.
+# - unpublish: removes membrane-<version> from the channel's metadata. Its release
+#   assets stay, since the other channel may still use them.
+#
+# Only Membrane 6 (6.x.y) for now. Membrane 7 needs its own channel or a migration
+# path first, since a 7.x package would upgrade 6.x installations with "dnf update".
+#
+# Secrets:
+#   RPM_GPG_PRIVATE_KEY     ASCII-armored private key matching rpm/pgp-key.public
+#                           in membrane.github.io (key id 7D5B64CD357FB466)
+#   RPM_GPG_PASSPHRASE      its passphrase (optional, leave unset if the key has none)
+#   RPM_REPO_TOKEN          fine-grained token for membrane/membrane.github.io with
+#                           "Contents: read and write", to push and to create releases
+#
+# dry_run: does everything except creating the release, uploading and pushing, and
+# shows the commit it would push. Without RPM_GPG_PRIVATE_KEY it signs with a
+# throwaway key and skips the check against the published key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Released Membrane 6 version, e.g. 6.6.4 (the GitHub release v<version> must exist)'
+        required: true
+        type: string
+      channel:
+        description: 'Repository channel'
+        required: true
+        default: unstable
+        type: choice
+        options:
+          - unstable
+          - stable
+      action:
+        description: 'publish, or unpublish to remove the version from the channel'
+        required: true
+        default: publish
+        type: choice
+        options:
+          - publish
+          - unpublish
+      dry_run:
+        description: 'Dry run: build, test and sign, but do not upload or push'
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      channel:
+        required: false
+        default: unstable
+        type: string
+      action:
+        required: false
+        default: publish
+        type: string
+      dry_run:
+        required: false
+        default: false
+        type: boolean
+    secrets:
+      RPM_GPG_PRIVATE_KEY:
+        required: false
+      RPM_GPG_PASSPHRASE:
+        required: false
+      RPM_REPO_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  VERSION: ${{ inputs.version }}
+  CHANNEL: ${{ inputs.channel }}
+  ACTION: ${{ inputs.action }}
+  DRY_RUN: ${{ inputs.dry_run }}
+
+jobs:
+  build:
+    name: build el${{ matrix.el }}
+    if: inputs.action == 'publish'
+    runs-on: ubuntu-latest
+    container: rockylinux:${{ matrix.el }}
+    strategy:
+      fail-fast: true
+      matrix:
+        el: [ '8', '9' ]
+    env:
+      EL: el${{ matrix.el }}
+    steps:
+      - name: Check version and select RPM release
+        run: |
+          # RPM versions must not contain '-', so SNAPSHOT builds cannot be packaged.
+          # Only Membrane 6 for now: the repository serves 6.x, and a 7.x package in the
+          # same channel would upgrade those installations to 7 with the next "dnf update".
+          [[ $VERSION =~ ^6\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
+
+          # Through 6.6.4, release 1 on EL8 pulls in Java 8. Give the corrected
+          # RPM a higher release so DNF can upgrade existing installations.
+          release=1
+          if [[ $EL == el8 && $VERSION =~ ^6\.([0-5]\.[0-9]+|6\.[0-4])$ ]]; then
+            release=2
+          fi
+          echo "RPM_RELEASE=$release" >> "$GITHUB_ENV"
+
+      # A package that was published before is taken as is: the release asset, or,
+      # when publishing to stable, the package still in git in unstable.
+      - name: Reuse published package
+        id: promote
+        run: |
+          RPM="membrane-$VERSION-$RPM_RELEASE.$EL.x86_64.rpm"
+          ASSET="https://github.com/membrane/membrane.github.io/releases/download/rpm-v$VERSION/$RPM"
+          IN_GIT="https://membrane.github.io/rpm/unstable/$EL/packages/$RPM"
+          # Downloads $1 to $RPM. Returns 1 only if the package does not exist (404):
+          # any other failure stops the job, so a temporary error never causes a rebuild.
+          fetch() {
+            local code
+            code=$(curl -sSL --retry 3 -o "$RPM" -w '%{http_code}' "$1") \
+              || { echo "::error::Could not download $1"; exit 1; }
+            case "$code" in
+              200) echo "Reusing $1" ;;
+              404) rm -f "$RPM"; return 1 ;;
+              *) echo "::error::Downloading $1 failed with HTTP status $code"; exit 1 ;;
+            esac
+          }
+          if fetch "$ASSET" || { [ "$CHANNEL" = stable ] && fetch "$IN_GIT"; }; then
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.promote.outputs.promoted != 'true'
+
+      - name: Install build tools
+        if: steps.promote.outputs.promoted != 'true'
+        run: dnf -y -q install rpm-build systemd systemd-rpm-macros wget unzip gnupg2
+
+      # The spec of the checked-out branch is used for every version, so fixes to the
+      # spec (e.g. the Java dependency) also apply when packaging an older release.
+      - name: Build RPM
+        if: steps.promote.outputs.promoted != 'true'
+        run: |
+          test -s membrane-release-key.asc \
+            || { echo "::error::membrane-release-key.asc is missing next to membrane.spec"; exit 1; }
+          mkdir -p ~/rpmbuild/SPECS ~/rpmbuild/SOURCES
+          cp membrane-release-key.asc ~/rpmbuild/SOURCES/
+          sed -e "s/^Version:.*/Version:          $VERSION/" \
+              -e "s/^Release:.*/Release:          $RPM_RELEASE%{?dist}/" \
+              membrane.spec > ~/rpmbuild/SPECS/membrane.spec
+          rpmbuild -bb ~/rpmbuild/SPECS/membrane.spec
+          find ~/rpmbuild/RPMS -name '*.rpm' -exec cp {} . \;
+          ls -l ./*.rpm
+          rpm -qpi ./*.rpm
+          rpm -qpR ./*.rpm
+
+      - name: Test installation
+        run: |
+          # Reproduce the default JVM left by the original EL8 RPM on upgrade.
+          if [[ $EL == el8 && $RPM_RELEASE == 2 ]]; then
+            dnf -y -q install java-1.8.0-openjdk-headless
+          fi
+          dnf -y -q install ./membrane-*.rpm
+          test -x /usr/share/membrane/membrane.sh
+          test -f /etc/membrane/proxies.xml
+          java -version
+          # Start Membrane as the service would, with the packaged default configuration.
+          # Membrane must still be running when the timeout ends it (exit status 124).
+          rc=0
+          timeout 60 runuser -u membrane -- /usr/share/membrane/membrane.sh -c /etc/membrane/proxies.xml > run.log 2>&1 || rc=$?
+          cat run.log
+          grep -q "up and running" run.log || { echo "::error::Membrane did not start"; exit 1; }
+          [ "$rc" -eq 124 ] || { echo "::error::Membrane exited with status $rc before the test ended"; exit 1; }
+
+      - uses: actions/upload-artifact@v6
+        with:
+          # The publish job signs only packages built here, never reused ones.
+          name: rpm-el${{ matrix.el }}-${{ steps.promote.outputs.promoted == 'true' && 'reused' || 'built' }}
+          path: membrane-*.rpm
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    # Also runs when build is skipped: for unpublish, and for an unknown action,
+    # which Check inputs then rejects.
+    if: always() && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.action != 'publish'))
+    runs-on: ubuntu-latest
+    container: rockylinux:9
+    # Two publishes at once would race on the same repodata.
+    concurrency:
+      group: rpm-publish
+      cancel-in-progress: false
+    steps:
+      - name: Check inputs
+        run: |
+          case "$CHANNEL" in stable|unstable) ;; *) echo "::error::unknown channel '$CHANNEL'"; exit 1 ;; esac
+          case "$ACTION" in publish|unpublish) ;; *) echo "::error::unknown action '$ACTION'"; exit 1 ;; esac
+          # Only Membrane 6 for now: the repository serves 6.x, and a 7.x package in the
+          # same channel would upgrade those installations to 7 with the next "dnf update".
+          [[ $VERSION =~ ^6\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::'$VERSION' is not a Membrane 6 release version (6.x.y)"; exit 1; }
+
+      - name: Install tools
+        run: |
+          curl -fsSL https://cli.github.com/packages/rpm/gh-cli.repo -o /etc/yum.repos.d/gh-cli.repo
+          dnf -y -q install git createrepo_c rpm-sign gnupg2 gh
+
+      - uses: actions/download-artifact@v7
+        if: env.ACTION == 'publish'
+        with:
+          pattern: rpm-el*
+          path: rpms
+
+      - name: Import signing key
+        env:
+          RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY }}
+          RPM_GPG_PASSPHRASE: ${{ secrets.RPM_GPG_PASSPHRASE }}
+        run: |
+          umask 077
+          mkdir -p ~/.gnupg
+          echo "allow-loopback-pinentry" > ~/.gnupg/gpg-agent.conf
+          printf '%s' "$RPM_GPG_PASSPHRASE" > ~/.gnupg/passphrase
+          if [ -n "$RPM_GPG_PRIVATE_KEY" ]; then
+            printf '%s\n' "$RPM_GPG_PRIVATE_KEY" | gpg --batch --import
+          elif [ "$DRY_RUN" = true ]; then
+            echo "::warning::Dry run without RPM_GPG_PRIVATE_KEY: signing with a throwaway key"
+            gpg --batch --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
+                --quick-gen-key "Dry run <dry-run@invalid>" rsa3072 sign 1d
+          else
+            echo "::error::RPM_GPG_PRIVATE_KEY is not set"; exit 1
+          fi
+          KEY_ID=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^sec/ {print $5; exit}')
+          test -n "$KEY_ID" || { echo "::error::no secret key imported"; exit 1; }
+          echo "KEY_ID=$KEY_ID" >> "$GITHUB_ENV"
+          cat > ~/.rpmmacros <<EOF
+          %_gpg_name $KEY_ID
+          %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file $HOME/.gnupg/passphrase
+          EOF
+          # Signatures are checked against the public part of the secret key, not
+          # against a key from membrane.github.io, which a push could replace.
+          gpg --batch --armor --export "$KEY_ID" > signing-key.asc
+          rpm --import signing-key.asc
+          # Clients verify with the published key, so it must be the same key.
+          curl -fsSL https://membrane.github.io/rpm/pgp-key.public -o published-key.asc
+          SECRET_FPR=$(gpg --batch --with-colons --show-keys signing-key.asc | awk -F: '/^fpr/ {print $10; exit}')
+          PUBLISHED_FPR=$(gpg --batch --with-colons --show-keys published-key.asc | awk -F: '/^fpr/ {print $10; exit}')
+          if [ -z "$RPM_GPG_PRIVATE_KEY" ]; then
+            echo "Throwaway key: not compared with the published key ($PUBLISHED_FPR)."
+            # Reused packages and existing assets keep their real signature. A dry run
+            # publishes nothing, so they may be checked against the published key.
+            rpm --import published-key.asc
+            echo "VERIFY_KEY_ID=${PUBLISHED_FPR: -16}" >> "$GITHUB_ENV"
+          elif [ "$SECRET_FPR" != "$PUBLISHED_FPR" ]; then
+            echo "::error::RPM_GPG_PRIVATE_KEY ($SECRET_FPR) is not the key published as rpm/pgp-key.public ($PUBLISHED_FPR)"; exit 1
+          fi
+
+      # Only the script is needed from this repository.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          path: gateway
+
+      - uses: actions/checkout@v7
+        with:
+          repository: membrane/membrane.github.io
+          # A dry run without the secret only reads the public repository.
+          token: ${{ secrets.RPM_REPO_TOKEN || github.token }}
+          path: site
+
+      # Order per package: sign, upload, then add it to the metadata, so the metadata
+      # never points to an asset that is missing. A failed run can be repeated: an
+      # uploaded asset is reused.
+      - name: Publish packages
+        if: env.ACTION == 'publish'
+        working-directory: site
+        env:
+          GH_TOKEN: ${{ secrets.RPM_REPO_TOKEN || github.token }}
+        run: |
+          REPO=../gateway/.github/scripts/rpm-repo.sh
+          SITE=membrane/membrane.github.io
+          TAG="rpm-v$VERSION"
+          BASE="https://github.com/$SITE/releases/download/$TAG/"
+          if gh release view "$TAG" -R "$SITE" > /dev/null 2>&1; then
+            :
+          elif [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would create the release $TAG in $SITE"
+          else
+            gh release create "$TAG" -R "$SITE" --target main \
+              --title "Membrane $VERSION RPMs" \
+              --notes "RPM packages of Membrane $VERSION, served by the repositories at https://membrane.github.io/rpm/."
+          fi
+          # True if $1 carries a valid signature from key $2.
+          signed_by() {
+            local brief verbose
+            brief=$(rpm -K "$1") && verbose=$(rpm -Kv "$1") || return 1
+            grep -q 'signatures OK' <<< "$brief" \
+              && grep -qi "Signature, key ID ${2: -8}: OK" <<< "$verbose"
+          }
+          mkdir -p ../assets
+          changed=()
+          for f in ../rpms/*/*.rpm; do
+            file=$(basename "$f")
+            origin=$(basename "$(dirname "$f")")   # rpm-elN-built or rpm-elN-reused
+            el=$(rpm -qp --qf '%{RELEASE}' "$f" 2>/dev/null | sed -n 's/.*\.\(el[0-9]*\).*/\1/p')
+            test -n "$el" || { echo "::error::cannot tell the EL version of $file"; exit 1; }
+            dir="rpm/$CHANNEL/$el"
+            if bash "$REPO" has "$CHANNEL" "$el" "$file"; then
+              echo "::warning::$file is already published in $dir, keeping it"
+              continue
+            fi
+            upload=false
+            # Signed here with KEY_ID; otherwise it carries the real key, which only a
+            # dry run with the throwaway key tells apart (VERIFY_KEY_ID).
+            expected_key=${VERIFY_KEY_ID:-$KEY_ID}
+            # Empty when the release does not exist yet (only possible in a dry run).
+            assets=$(gh release view "$TAG" -R "$SITE" --json assets -q '.assets[].name' 2>/dev/null || true)
+            if grep -qxF "$file" <<< "$assets"; then
+              # Use the stored asset itself, so the metadata matches its bytes.
+              gh release download "$TAG" -R "$SITE" --pattern "$file" --dir ../assets --clobber
+            else
+              upload=true
+              cp "$f" ../assets/
+              # Only a package built in this run gets signed. A reused one must already be
+              # signed with the key: else a push to membrane.github.io could get any
+              # package signed.
+              case "$origin" in
+                *-built) rpm --addsign "../assets/$file"; expected_key=$KEY_ID ;;
+                *-reused) ;;
+                *) echo "::error::unexpected artifact $origin"; exit 1 ;;
+              esac
+            fi
+            signed_by "../assets/$file" "$expected_key" \
+              || { echo "::error::$file is not signed with the RPM signing key"; rpm -Kv "../assets/$file"; exit 1; }
+            if $upload && [ "$DRY_RUN" = true ]; then
+              echo "Dry run: would upload $file to $TAG"
+            elif $upload; then
+              gh release upload "$TAG" -R "$SITE" "../assets/$file"
+            fi
+            bash "$REPO" add "$CHANNEL" "$el" "../assets/$file" "$BASE"
+            if [ ! -f "$dir/membrane.repo" ]; then
+              printf '%s\n' \
+                "[membrane-repo]" \
+                "name=Membrane's RPM Repo" \
+                "baseurl=https://membrane.github.io/$dir/packages" \
+                "enabled=1" \
+                "gpgcheck=1" \
+                "gpgkey=https://membrane.github.io/rpm/pgp-key.public" > "$dir/membrane.repo"
+            fi
+            changed+=("$el")
+          done
+          printf '%s\n' "${changed[@]}" | sort -u > ../changed
+
+      - name: Unpublish packages
+        if: env.ACTION == 'unpublish'
+        working-directory: site
+        run: |
+          bash ../gateway/.github/scripts/rpm-repo.sh remove "$CHANNEL" "$VERSION" \
+            | xargs -n1 basename > ../changed
+
+      - name: Rebuild and sign metadata
+        working-directory: site
+        run: |
+          while read -r el; do
+            [ -n "$el" ] || continue
+            bash ../gateway/.github/scripts/rpm-repo.sh rebuild "$CHANNEL" "$el"
+            gpg --batch --yes --pinentry-mode loopback --passphrase-file ~/.gnupg/passphrase \
+                --local-user "$KEY_ID" --detach-sign --armor "rpm/$CHANNEL/$el/packages/repodata/repomd.xml"
+          done < ../changed
+
+      - name: Commit and push
+        working-directory: site
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add -A rpm
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          if [ "$ACTION" = publish ]; then WHAT=Published; else WHAT=Unpublished; fi
+          git commit -m "$WHAT $VERSION ($CHANNEL)"
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would push this commit"
+            git show --stat HEAD
+            for f in $(git diff --name-only --diff-filter=A HEAD~1 -- 'rpm/*/repodata/*-primary.xml.gz'); do
+              echo "== $f"; zcat "$f" | grep -o '<location[^>]*>'
+            done
+          else
+            git push
+          fi
+
+      - name: Remove signing key
+        if: always()
+        run: rm -rf ~/.gnupg ~/.rpmmacros

@@ -270,6 +270,24 @@ class RetryHandlerTest {
             assertEquals(200, exc.getResponse().getStatusCode());
         }
 
+        /**
+         * The admin console shows the node the request went to, not the first one configured.
+         */
+        @Test
+        void usedDestinationIsTheNodeOfTheLastAttempt() throws Exception {
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/"));
+
+            rh.executeWithRetries(exc, (e, dest, attempt) -> {
+                if (attempt == 0)
+                    throw new ConnectException("Connection refused");
+                e.setResponse(ok().build());
+                return false;
+            });
+
+            assertEquals("http://node2.example.com/", exc.getUsedDestination());
+        }
+
         @Test
         void responseBodyFailureIsNotRetriedForPost() throws Exception {
             final var exc = post("/foo").buildExchange();
