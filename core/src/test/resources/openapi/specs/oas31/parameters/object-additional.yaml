@@ -68,4 +68,67 @@ paths:
       responses:
         "200":
           description: Ok
-          
+  /additional-explode:
+    get:
+      parameters:
+        - name: foo
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: object
+            maxProperties: 2
+            properties:
+              a:
+                type: string
+            additionalProperties:
+              type: string
+              maxLength: 3
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Ok
+  /additional-true-explode:
+    get:
+      parameters:
+        - name: foo
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: object
+            maxProperties: 1
+            additionalProperties: true
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Ok
+  /two-exploded-additional:
+    get:
+      parameters:
+        - name: foo
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: object
+            additionalProperties:
+              type: integer
+        - name: bar
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: object
+            additionalProperties:
+              type: string
+              maxLength: 3
+      responses:
+        "200":
+          description: Ok

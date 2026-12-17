@@ -48,7 +48,6 @@ import static com.predic8.membrane.core.openapi.validators.parameters.ExplodedOb
 import static com.predic8.membrane.core.util.CollectionsUtil.join;
 import static io.swagger.v3.oas.models.security.SecurityScheme.In.QUERY;
 import static io.swagger.v3.oas.models.security.SecurityScheme.Type.APIKEY;
-import static java.lang.Boolean.TRUE;
 import static java.net.URLDecoder.decode;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Collections.emptyList;
@@ -94,18 +93,16 @@ public class QueryParameterValidator extends AbstractParameterValidator {
             fields.remove(p.getName());
         });
 
-        // At least one parameter with type object and explode collects all unknown query parameters
-        if (hasExplodedObjectWithAdditionalProperties(operation)) {
-            return errors;
-        }
-
+        // Exploded objects collect query parameters as their fields, e.g. by additionalProperties
+        final var explodedObjects = getExplodedObjectParsers(operation, finalParameterMap, declaredNames);
+        final var collected = getCollectedFieldNames(explodedObjects);
         var validFieldNamesFromObjects = getPossibleObjectPropertiesNamesForOperation(operation);
         final var patterns = getExplodedObjectPatternProperties(operation);
         fields.forEach(f -> {
-            if (validFieldNamesFromObjects.contains(f) || matchesAny(patterns, f)) {
+            if (validFieldNamesFromObjects.contains(f) || matchesAny(patterns, f) || collected.contains(f)) {
                 return;
             }
-            errors.add(ctx.parameter(f), "Unknown query parameter '%s' is invalid!".formatted(f));
+            errors.add(uncollectedParameterErrors(ctx, explodedObjects, f));
         });
 
         return errors;
@@ -127,18 +124,52 @@ public class QueryParameterValidator extends AbstractParameterValidator {
                 .collect(toCollection(LinkedHashSet::new));
     }
 
-    private boolean hasExplodedObjectWithAdditionalProperties(Operation operation) {
-        for (Parameter p : getAllQueryParameters(operation)) {
-            Schema<?> s = OpenAPIUtil.resolveSchema(api, p);
-            if (s == null) continue;
-            if (!hasObjectType(s)) continue;
-            if (!isExplode(p)) continue;
-            Object additional = s.getAdditionalProperties();
-            if (TRUE.equals(additional) || (additional instanceof Schema)) {
-                return true;
-            }
+    /**
+     * Parsers of the exploded object parameters, by parameter name.
+     */
+    private Map<String, ExplodedObjectParameterParser> getExplodedObjectParsers(Operation operation, Map<String, List<String>> v, Set<String> declaredNames) {
+        final var parsers = new LinkedHashMap<String, ExplodedObjectParameterParser>();
+        for (final var parameter : getAllQueryParameters(operation)) {
+            final var schema = OpenAPIUtil.resolveSchema(api, parameter);
+            if (schema == null || !hasObjectType(schema) || !isExplode(parameter))
+                continue;
+            parsers.put(parameter.getName(), (ExplodedObjectParameterParser) createParser(OBJECT, parameter, v, declaredNames));
         }
-        return false;
+        return parsers;
+    }
+
+    private static Set<String> getCollectedFieldNames(Map<String, ExplodedObjectParameterParser> explodedObjects) {
+        final var names = new HashSet<String>();
+        explodedObjects.forEach((name, parser) -> parseExplodedObject(name, parser).fieldNames().forEachRemaining(names::add));
+        return names;
+    }
+
+    /**
+     * The OpenAPI specification does not define which exploded object an unknown query parameter belongs to. If no object
+     * collects it, it is reported: by the <code>additionalProperties</code> schema that rejected it if exactly one
+     * object has such a schema, otherwise as unknown.
+     */
+    private ValidationErrors uncollectedParameterErrors(ValidationContext ctx, Map<String, ExplodedObjectParameterParser> explodedObjects, String name) {
+        final var candidates = explodedObjects.entrySet().stream()
+                .filter(e -> e.getValue().hasAdditionalPropertiesSchema())
+                .toList();
+        if (candidates.size() == 1) {
+            final var candidate = candidates.getFirst();
+            final var errors = candidate.getValue().additionalPropertyErrors(ctx.entity(candidate.getKey()).addJSONpointerSegment(name), name);
+            if (errors.hasErrors())
+                return errors;
+        }
+        return new ValidationErrors().add(ctx.parameter(name), "Unknown query parameter '%s' is invalid!".formatted(name));
+    }
+
+    private static JsonNode parseExplodedObject(String name, ParameterParser parser) {
+        try {
+            return parser.getJson();
+        } catch (OpenAPIParsingException e) {
+            throw e; // An error in the spec, not in the query string
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to parse query parameter '%s': %s".formatted(name, e.getMessage()), e);
+        }
     }
 
     /**

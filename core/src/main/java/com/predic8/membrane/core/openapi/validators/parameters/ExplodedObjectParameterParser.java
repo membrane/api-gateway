@@ -82,7 +82,7 @@ public class ExplodedObjectParameterParser extends AbstractParameterParser {
 
         var validator = new SchemaValidator(api, aps);
         values.forEach((k, vs) -> {
-            if (known.contains(k) || vs == null || vs.isEmpty()) return;
+            if (known.contains(k) || otherParameterNames.contains(k) || vs == null || vs.isEmpty()) return;
             var json = ParameterTokens.toJson(api, aps, decode(vs.getFirst(), UTF_8));
             ValidationErrors errs = validator.validate(new ValidationContext(), json);
             if (!errs.hasErrors()) {
@@ -98,7 +98,7 @@ public class ExplodedObjectParameterParser extends AbstractParameterParser {
         }
         if (apb) {
             values.forEach((k, vs) -> {
-                if (!known.contains(k) && vs != null && !vs.isEmpty()) {
+                if (!known.contains(k) && !otherParameterNames.contains(k) && vs != null && !vs.isEmpty()) {
                     obj.set(k, scalarAsJson(decode(vs.getFirst(),UTF_8)));
                 }
             });
@@ -129,8 +129,31 @@ public class ExplodedObjectParameterParser extends AbstractParameterParser {
     }
 
     /**
+     * Errors of a query parameter that this object does not collect, against its <code>additionalProperties</code>
+     * schema. None if <code>additionalProperties</code> is not a schema or the parameter has no value.
+     */
+    public ValidationErrors additionalPropertyErrors(ValidationContext ctx, String name) {
+        final var vs = values.get(name);
+        if (!(getAdditionalPropertiesSchema() instanceof Schema<?> aps) || vs == null || vs.isEmpty())
+            return ValidationErrors.empty();
+        return new SchemaValidator(api, aps).validate(ctx, ParameterTokens.toJson(api, aps, decode(vs.getFirst(), UTF_8)));
+    }
+
+    /**
+     * Whether <code>additionalProperties</code> is a schema, not a boolean, so that it may reject a query parameter.
+     */
+    public boolean hasAdditionalPropertiesSchema() {
+        return getAdditionalPropertiesSchema() != null;
+    }
+
+    private Schema<?> getAdditionalPropertiesSchema() {
+        final var schema = resolveSchema(api, parameter);
+        return schema != null && schema.getAdditionalProperties() instanceof Schema<?> aps ? aps : null;
+    }
+
+    /**
      * Names of the other query parameters declared for the operation. They are never collected
-     * via patternProperties, so an unanchored pattern cannot claim e.g. a declared <code>limit</code>.
+     * via patternProperties or additionalProperties, so e.g. a declared <code>limit</code> is no field of this object.
      */
     public void setOtherParameterNames(Set<String> otherParameterNames) {
         this.otherParameterNames = Set.copyOf(otherParameterNames);
