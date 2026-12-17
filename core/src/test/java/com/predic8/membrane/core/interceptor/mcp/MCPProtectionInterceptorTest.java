@@ -567,26 +567,116 @@ class MCPProtectionInterceptorTest {
     }
 
     @Test
-    void leavesNonJsonToolsListResponseUnchanged() throws Exception {
-        // Filtering event streams is #3881
-        var interceptor = interceptor("tools:\n  - deny: '.*'");
-        var exc = toolsListExchange(27);
+    void filtersDeniedToolsFromEventStreamToolsListResponse() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(27);
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
 
-        final var body = "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":{\"tools\":[]}}\n\n";
+        final var notification = """
+                : keep-alive
+                event: message
+                id: 1
+                data: {"jsonrpc":"2.0","method":"notifications/message","params":{"data":"admin.delete"}}
+
+                """;
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(notification + """
+                event: message
+                id: 2
+                retry: 1000
+                data: {"jsonrpc":"2.0","id":27,"result":{"tools":[
+                data: {"name":"public.info"},{"name":"admin.delete"}],"nextCursor":"page-2"}}
+
+                """).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.startsWith(notification), body);
+        assertEquals("""
+                event: message
+                id: 2
+                retry: 1000
+                data: {"jsonrpc":"2.0","id":27,"result":{"tools":[{"name":"public.info"}],"nextCursor":"page-2"}}
+
+                """, body.substring(notification.length()));
+        assertEquals(body.length(), exc.getResponse().getHeader().getContentLength());
+    }
+
+    @Test
+    void filtersEventStreamToolsListResponseWithCrLfLineEnds() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange("list-1");
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream; charset=utf-8").body(
+                "data:{\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"result\":{\"tools\":[{\"name\":\"admin.delete\"},{\"name\":\"ünïcode\"}]}}\r\n\r\n"
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("data: {\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"result\":{\"tools\":[{\"name\":\"ünïcode\"}]}}\r\n\r\n",
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void leavesEventStreamResponseForAnotherIdUnchanged() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(28);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = """
+                data: {"jsonrpc":"2.0","id":"28","result":{"tools":[{"name":"hidden"}]}}
+
+                data: {"jsonrpc":"2.0","id":28,"result":{"tools":[]}}
+
+                """;
         exc.setResponse(Response.ok().contentType("text/event-stream").body(body).build());
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
     }
 
+    @Test
+    void rejectsUnparsableEventStreamToolsListResponse() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(29);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body("""
+                data: {"jsonrpc":"2.0","id":29,"result":{"tools":[{"name":"admin.delete"}
+
+                """).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 29);
+    }
+
+    @Test
+    void leavesToolsListResponseOfOtherContentTypeUnchanged() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(30);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = "<html>Bad Gateway</html>";
+        exc.setResponse(Response.statusCode(502).contentType("text/html").body(body).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
     private Exchange toolsListExchange(int id) {
+        return toolsListExchange((Object) id);
+    }
+
+    private Exchange toolsListExchange(String id) {
+        return toolsListExchange((Object) ("\"" + id + "\""));
+    }
+
+    private Exchange toolsListExchange(Object jsonId) {
         return exchange(
                 METHOD_POST,
                 APPLICATION_JSON,
                 """
                         {"jsonrpc":"2.0","id":%s,"method":"tools/list","params":{}}
-                        """.formatted(id)
+                        """.formatted(jsonId)
         );
     }
 

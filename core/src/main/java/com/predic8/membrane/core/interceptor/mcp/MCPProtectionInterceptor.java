@@ -28,14 +28,17 @@ import com.predic8.membrane.core.http.Response.ResponseBuilder;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.mcp.MCPProtectionValidator.ValidationError;
+import com.predic8.membrane.core.util.MessageUtil;
 import com.predic8.membrane.core.util.config.allowdeny.Rule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static com.predic8.membrane.core.http.MimeType.TEXT_EVENT_STREAM;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.http.Response.statusCode;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -48,7 +51,9 @@ import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INVALID_REQU
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.error;
 import static com.predic8.membrane.core.mcp.MCPToolsList.METHOD;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.EnumSet.of;
+import static java.util.Locale.ROOT;
 
 /**
  * @description
@@ -70,10 +75,11 @@ import static java.util.EnumSet.of;
  * <code>deny: ".*"</code> rule to change this into an allowlist.</p>
  *
  * <p>Denied tools are also removed from <code>tools/list</code> responses so
- * clients do not discover tools they are not allowed to call. A JSON
- * <code>tools/list</code> response that cannot be parsed, e.g. because it
- * exceeds the JSON limits, is answered with <code>502</code> and a JSON-RPC
- * error.</p>
+ * clients do not discover tools they are not allowed to call, in
+ * <code>application/json</code> as well as in <code>text/event-stream</code>
+ * responses. A <code>tools/list</code> response that cannot be parsed, e.g.
+ * because it exceeds the JSON limits, is answered with <code>502</code> and a
+ * JSON-RPC error.</p>
  *
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/20-MCP-Protection.yaml">tutorials/mcp/20-MCP-Protection.yaml</a>.</p>
  *
@@ -154,33 +160,11 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return CONTINUE;
         }
 
-        // Filtering event streams is #3881
-        if (!exc.getResponse().isJSON()) {
-            return CONTINUE;
-        }
-
         try {
-            JsonNode response = OM.get().readTree(exc.getResponse().getBodyAsStringDecoded());
-            JsonNode resultNode = response == null ? null : response.get("result");
-            if (!(resultNode instanceof ObjectNode result)) {
-                return CONTINUE;
-            }
-
-            JsonNode listedTools = result.get("tools");
-            if (listedTools == null || !listedTools.isArray()) {
-                return CONTINUE;
-            }
-
-            var filteredTools = OM.get().createArrayNode();
-            listedTools.forEach(tool -> {
-                JsonNode name = tool.get("name");
-                if (name == null || !name.isTextual() || getValidator().isToolPermitted(name.textValue())) {
-                    filteredTools.add(tool);
-                }
-            });
-            if (filteredTools.size() != listedTools.size()) {
-                result.set("tools", filteredTools);
-                exc.getResponse().setBodyContent(OM.get().writeValueAsBytes(response));
+            if (exc.getResponse().isJSON()) {
+                filterJson(exc.getResponse());
+            } else if (isEventStream(exc.getResponse())) {
+                filterEventStream(exc.getResponse(), toolsList);
             }
         } catch (JsonProcessingException e) {
             // Forwarding the catalog unfiltered would disclose denied tools
@@ -197,6 +181,137 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
         return CONTINUE;
     }
 
+    private void filterJson(Response response) throws JsonProcessingException {
+        final var message = OM.get().readTree(response.getBodyAsStringDecoded());
+        if (removeDeniedTools(message)) {
+            response.setBodyContent(OM.get().writeValueAsBytes(message));
+        }
+    }
+
+    /**
+     * With the Streamable HTTP transport, the server may answer a request with an event stream that
+     * carries the JSON-RPC response next to notifications and requests of its own. The stream is read
+     * to its end: the server closes it once the response has been sent. Only the data of the event
+     * holding the tools/list response is rewritten; every other line is forwarded as it is.
+     * <p>
+     * An event whose data is not JSON could be the tools/list response, so it fails the filtering.
+     */
+    private void filterEventStream(Response response, ToolsListRequest toolsList) throws JsonProcessingException {
+        // Event streams are always UTF-8
+        final var lines = EventStreamLine.split(new String(MessageUtil.getContent(response), UTF_8));
+        final var filtered = new StringBuilder();
+        var changed = false;
+        var eventStart = 0;
+        for (var i = 0; i < lines.size(); i++) {
+            // The last event may lack its closing blank line
+            if (lines.get(i).text().isEmpty() || i == lines.size() - 1) {
+                changed |= filterEvent(lines.subList(eventStart, i + 1), toolsList, filtered);
+                eventStart = i + 1;
+            }
+        }
+        if (changed) {
+            response.setBodyContent(filtered.toString().getBytes(UTF_8));
+        }
+    }
+
+    /**
+     * Appends the event to filtered, with denied tools removed if it is the tools/list response.
+     *
+     * @return whether tools were removed
+     */
+    private boolean filterEvent(List<EventStreamLine> event, ToolsListRequest toolsList, StringBuilder filtered) throws JsonProcessingException {
+        final var dataLines = event.stream().filter(EventStreamLine::isData).toList();
+        if (!dataLines.isEmpty()) {
+            final var message = OM.get().readTree(String.join("\n", dataLines.stream().map(EventStreamLine::value).toList()));
+            if (toolsList.isAnsweredBy(message) && removeDeniedTools(message)) {
+                final var data = "data: " + OM.get().writeValueAsString(message) + dataLines.getFirst().end();
+                for (final var line : event) {
+                    if (line == dataLines.getFirst()) {
+                        filtered.append(data);
+                    } else if (!line.isData()) {
+                        filtered.append(line.text()).append(line.end());
+                    }
+                }
+                return true;
+            }
+        }
+        event.forEach(line -> filtered.append(line.text()).append(line.end()));
+        return false;
+    }
+
+    /**
+     * @return whether tools were removed from the result of message
+     */
+    private boolean removeDeniedTools(JsonNode message) {
+        JsonNode resultNode = message == null ? null : message.get("result");
+        if (!(resultNode instanceof ObjectNode result)) {
+            return false;
+        }
+
+        JsonNode listedTools = result.get("tools");
+        if (listedTools == null || !listedTools.isArray()) {
+            return false;
+        }
+
+        var filteredTools = OM.get().createArrayNode();
+        listedTools.forEach(tool -> {
+            JsonNode name = tool.get("name");
+            if (name == null || !name.isTextual() || getValidator().isToolPermitted(name.textValue())) {
+                filteredTools.add(tool);
+            }
+        });
+        if (filteredTools.size() == listedTools.size()) {
+            return false;
+        }
+        result.set("tools", filteredTools);
+        return true;
+    }
+
+    private static boolean isEventStream(Response response) {
+        final var contentType = response.getHeader().getContentType();
+        return contentType != null && contentType.strip().toLowerCase(ROOT).startsWith(TEXT_EVENT_STREAM);
+    }
+
+    /**
+     * A line of an event stream and the line end that terminated it, empty for the last line if the
+     * stream does not end with a line end.
+     */
+    private record EventStreamLine(String text, String end) {
+
+        static List<EventStreamLine> split(String stream) {
+            final var lines = new ArrayList<EventStreamLine>();
+            var start = 0;
+            while (start < stream.length()) {
+                var end = start;
+                while (end < stream.length() && stream.charAt(end) != '\r' && stream.charAt(end) != '\n') {
+                    end++;
+                }
+                var next = end;
+                if (next < stream.length() && stream.charAt(next) == '\r') next++;
+                if (next < stream.length() && stream.charAt(next) == '\n' && (next == end || stream.charAt(end) == '\r')) next++;
+                lines.add(new EventStreamLine(stream.substring(start, end), stream.substring(end, next)));
+                start = next;
+            }
+            return lines;
+        }
+
+        boolean isData() {
+            return text.equals("data") || text.startsWith("data:");
+        }
+
+        /**
+         * @return the value of the field, without the one space that may follow the colon
+         */
+        String value() {
+            final var colon = text.indexOf(':');
+            if (colon < 0) {
+                return "";
+            }
+            final var value = text.substring(colon + 1);
+            return value.startsWith(" ") ? value.substring(1) : value;
+        }
+    }
+
     /**
      * @return the tools/list request in body, or <code>null</code> if body is another request
      */
@@ -210,6 +325,22 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
     }
 
     private record ToolsListRequest(Object id) {
+
+        /**
+         * @return whether message is a response to this request: it carries the same id
+         */
+        boolean isAnsweredBy(JsonNode message) {
+            if (message == null || !message.has("id") || !(message.has("result") || message.has("error"))) {
+                return false;
+            }
+            final var responseId = message.get("id");
+            return switch (id) {
+                case null -> responseId.isNull();
+                case String text -> responseId.isTextual() && text.equals(responseId.textValue());
+                case Number number -> responseId.isIntegralNumber() && responseId.canConvertToLong() && responseId.longValue() == number.longValue();
+                default -> false;
+            };
+        }
     }
 
     /**
