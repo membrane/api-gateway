@@ -223,6 +223,70 @@ class QueryParameterValidatorTest extends AbstractValidatorTest {
         }
     }
 
+    /**
+     * Items and properties whose schema allows strings keep their text, e.g. the leading zeros of <code>0001</code>.
+     */
+    @Nested
+    class StringItems {
+
+        QueryParameterValidator stringItemsValidator;
+        PathItem stringItemsPathItem;
+
+        @BeforeEach
+        void setUp() {
+            stringItemsPathItem = validator.getApi().getPaths().get("/string-items");
+            stringItemsValidator = new QueryParameterValidator(validator.getApi(), stringItemsPathItem);
+        }
+
+        @Test
+        void arrayKeepsLeadingZeros() {
+            assertMaxLengthError("/string-items?codes=0001,abc", "0001");
+        }
+
+        @Test
+        void explodedArrayKeepsLeadingZeros() {
+            assertMaxLengthError("/string-items?code=0001&code=abc", "0001");
+        }
+
+        @Test
+        void objectKeepsLeadingZeros() {
+            assertMaxLengthError("/string-items?address=zip,0001", "0001");
+        }
+
+        @Test
+        void explodedObjectKeepsLeadingZeros() {
+            assertMaxLengthError("/string-items?postcode=0001", "0001");
+        }
+
+        @Test
+        void shortValuesAreValid() {
+            assertEquals(0, validate("/string-items?codes=001,abc&code=001&address=zip,001&postcode=001").size());
+        }
+
+        @Test
+        void numericTextMatchesStringEnum() {
+            assertEquals(0, validate("/string-items?ids=123").size());
+        }
+
+        @Test
+        void numericTextNotInStringEnum() {
+            var err = validate("/string-items?ids=0123");
+            assertEquals(1, err.size());
+            assertTrue(err.getFirst().getMessage().contains("0123"));
+        }
+
+        private void assertMaxLengthError(String path, String value) {
+            var err = validate(path);
+            assertEquals(1, err.size());
+            assertTrue(err.getFirst().getMessage().contains("axLength"));
+            assertTrue(err.getFirst().getMessage().contains(value));
+        }
+
+        private ValidationErrors validate(String path) {
+            return stringItemsValidator.validate(ctx, get().path(path), stringItemsPathItem.getGet());
+        }
+    }
+
     @Nested
     class additional {
 

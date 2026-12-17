@@ -23,7 +23,8 @@ import org.slf4j.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.*;
-import static com.predic8.membrane.core.util.json.JsonUtil.*;
+import static com.predic8.membrane.core.openapi.validators.parameters.ParameterTokens.propertySchema;
+import static com.predic8.membrane.core.openapi.validators.parameters.ParameterTokens.toJson;
 import static java.net.URLDecoder.*;
 import static java.nio.charset.StandardCharsets.*;
 import static java.util.Objects.*;
@@ -66,7 +67,7 @@ public class ObjectParameterParser extends AbstractParameterParser {
         while (!tokens.isEmpty()) {
             String fieldName = Optional.ofNullable(tokens.pollFirst()).orElse("").trim();
             if (fieldName.isEmpty()) continue;
-            var json = scalarAsJson(decode(requireNonNullElse(tokens.pollFirst(), NULL), UTF_8));
+            var json = toJson(api, propertySchema(api, parameterSchema, fieldName), decode(requireNonNullElse(tokens.pollFirst(), NULL), UTF_8));
 
             // If parameter is listed as a property of the object
             if (OpenAPIUtil.getProperty(parameterSchema, fieldName) != null) {
