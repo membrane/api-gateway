@@ -247,7 +247,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
      * undecodable bodies would otherwise fill the log with stack traces for its own mistake.
      */
     private Outcome reportBodyFailure(Exchange exc, ReadingBodyException e) {
-        if (e.isRequestBodyFailure(exc))
+        if (e.isRequestFailure(exc))
             log.info("Could not read the request body: {}", e.getMessage());
         else
             log.error("", e);

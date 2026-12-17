@@ -94,7 +94,7 @@ public class TemplateExchangeExpression extends AbstractExchangeExpression {
     }
 
     /**
-     * A body error passes unwrapped, so that it keeps telling a broken message (400/502) from a broken expression (500).
+     * A body error passes unwrapped, so that a request body that does not parse still gets 400 instead of the 500 of a broken expression.
      */
     private static ExchangeExpressionException wrap(Token token, Exception e) {
         if (e instanceof ExchangeExpressionException eee && eee.isBodyError())

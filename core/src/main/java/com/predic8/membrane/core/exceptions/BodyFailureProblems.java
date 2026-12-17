@@ -18,6 +18,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.BodyLengthExceededException;
 import com.predic8.membrane.core.http.DecodingException;
 import com.predic8.membrane.core.http.InvalidContentTypeException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.multipart.XopReassemblyException;
@@ -48,7 +49,7 @@ public final class BodyFailureProblems {
      * backend (502, RFC 9110 section 15.6.3), and any other body is the gateway's. An XOP package of
      * the backend that cannot be reassembled stays a 500, like other content that was received but
      * cannot be parsed. Every place that answers
-     * a {@link ReadingBodyException} with a response should describe it here instead of deciding a
+     * a {@link MessageException} with a response should describe it here instead of deciding a
      * status of its own, so the same broken body is not a 400 in one plugin and a 500 in the next.
      *
      * <p>A request body failure with a known cause gets a subtype of its own, which production
@@ -73,13 +74,13 @@ public final class BodyFailureProblems {
      * malformed segment.
      */
     public static ProblemDetails bodyFailure(boolean production, String component, Exchange exchange,
-                                             ReadingBodyException failure) {
+                                             MessageException failure) {
         final var tooLong = throwableOfType(failure, BodyLengthExceededException.class);
         if (tooLong != null)
             return bodyTooLong(production, component,
-                    failure.isRequestBodyFailure(exchange) ? REQUEST : RESPONSE, tooLong.getMaxLength());
+                    failure.isRequestFailure(exchange) ? REQUEST : RESPONSE, tooLong.getMaxLength());
 
-        if (!failure.isRequestBodyFailure(exchange)) {
+        if (!failure.isRequestFailure(exchange)) {
             final var fromBackend = failure.belongsTo(exchange.getResponse());
             final var invalidResponse = fromBackend && throwableOfType(failure, XopReassemblyException.class) == null;
             return (invalidResponse ? badGateway(production, component) : internal(production, component))

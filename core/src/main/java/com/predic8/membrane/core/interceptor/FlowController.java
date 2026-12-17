@@ -15,7 +15,7 @@ package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.router.Router;
 import org.slf4j.Logger;
@@ -131,18 +131,18 @@ public class FlowController {
     private ProblemDetails createErrorProblem(Exchange exchange, String component, String detail, Exception e) {
         var production = router.getConfiguration().isProduction();
         // Attribute failures to the message, since either body can be read in either flow.
-        var bodyFailure = throwableOfType(e, ReadingBodyException.class);
-        if (bodyFailure == null) {
+        var messageFailure = throwableOfType(e, MessageException.class);
+        if (messageFailure == null) {
             log.warn(detail, e);
             return internal(production, component).detail(detail).exception(e);
         }
 
-        if (bodyFailure.exceptionMessageIsSufficient())
-            log.info("{} {}", detail, bodyFailure.getMessage()); // The message explains a broken connection
+        if (messageFailure.exceptionMessageIsSufficient())
+            log.info("{} {}", detail, messageFailure.getMessage()); // The message explains a broken connection
         else
             log.info(detail, e);
 
-        return bodyFailure(production, component, exchange, bodyFailure);
+        return bodyFailure(production, component, exchange, messageFailure);
     }
 
     public Outcome invokeResponseHandlers(Exchange exchange, List<Interceptor> interceptors) {
