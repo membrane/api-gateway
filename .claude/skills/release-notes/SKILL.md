@@ -50,9 +50,10 @@ area: Plugins
 
 ## B. Assemble the notes for a release
 
-### 1. Determine the range: `<base>..master`
+### 1. Determine the range: `<base>..<end>`
 
-The base is the **last released version**. Releases are marked by a commit whose subject is
+The end is `master`, unless the release commit of the new version already exists (see below). The
+base is the **last released version**. Releases are marked by a commit whose subject is
 `Release X.Y.Z (#PR)` (immediately followed by a `Snapshot version` commit). The local tags
 lag behind, so detect the base from these commits, not from `git tag`.
 
@@ -71,7 +72,16 @@ The **new version** is decided when the release is cut, not by the pom. Ask the 
 they named it. The pom version minus `-SNAPSHOT` (`grep -m1 '<version>' pom.xml`) is only a
 suggestion.
 
-If the range is empty (master == last release) and there are no fragments, say so and stop.
+**If the release commit `Release <version>` of the new version already exists**, the notes are
+written after the release. End the range at that commit and take the release before it as the base,
+even if the user named no base (auto-detect would find the new version itself):
+```bash
+END=$(git log -E --grep="^Release 7\.10\.1 " --format=%H master | head -1)
+BASE=$(git log -E --grep="^Release [0-9]+\.[0-9]+\.[0-9]+ " --format=%H "$END^" | head -1)
+```
+Otherwise `END=master`.
+
+If the range is empty (`END` == `BASE`) and there are no fragments, say so and stop.
 
 ### 2. Collect
 
@@ -80,9 +90,11 @@ Two sources, used together:
 **Fragments** are the primary source. Their text was written by the author of the change, so keep
 it; only fix obvious mistakes and adapt it to the style below.
 ```bash
-ls distribution/release-notes/next/*.md
+git ls-tree --name-only $END -- distribution/release-notes/next/
 ```
-For a fragment without a PR link, find the PR from the commit that added it:
+Read them with `git show $END:<path>`, not from the working tree: after the release commit, `next/`
+also holds fragments of the following release, and those must neither go into these notes nor be
+deleted. For a fragment without a PR link, find the PR from the commit that added it:
 ```bash
 git log --diff-filter=A --format=%s -- distribution/release-notes/next/<file>.md
 ```
@@ -91,9 +103,9 @@ The `(#NNNN)` at the end of that subject is the PR.
 An existing `distribution/release-notes/<version>.md` that holds unreleased notes (written before
 fragments were introduced) is a source as well: keep its entries.
 
-**Commits** in `$BASE..master` fill the gaps:
+**Commits** in `$BASE..$END` fill the gaps:
 ```bash
-git log --pretty="%s" $BASE..master
+git log --pretty="%s" $BASE..$END
 ```
 Most subjects end in `(#NNNN)` — that's the PR. Turn it into a link
 `[#NNNN](https://github.com/membrane/api-gateway/pull/NNNN)`. If a subject has **two** trailing
@@ -202,8 +214,9 @@ fragments it now contains, update the migration guide, write the short version, 
 results to the user. Don't commit. The user reviews and commits the notes and the guide before
 running **Pull Request for Release** (`docs/RELEASE.md`).
 
-If the release commit `Release <version>` already exists, the notes come after the release: the
-range ends at that commit, and the notes and guide go on a branch of their own for a later PR.
+If the release commit `Release <version>` already exists, the notes come after the release (range
+and fragments as in steps 1 and 2): delete only the fragments read from that commit, and put the
+notes and guide on a branch of their own for a later PR.
 Ask before committing or pushing; the user decides when the full notes go public.
 
 If the user only asked what is unreleased, print the notes in the conversation instead and leave
