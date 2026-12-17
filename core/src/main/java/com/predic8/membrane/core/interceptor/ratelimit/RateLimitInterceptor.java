@@ -152,7 +152,7 @@ public class RateLimitInterceptor extends AbstractExchangeExpressionInterceptor 
         } catch (ExchangeExpressionException e) {
             // Only body errors get here, getKey() falls back to the client IP for any other error.
             // The limiter only runs in the request flow, so the body is the client's (400)
-            e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), REQUEST)
+            e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc)
                     .addSubType("rate-limit")
                     .title("Cannot evaluate keyExpression.")
                     .buildAndSetResponse(exc);
