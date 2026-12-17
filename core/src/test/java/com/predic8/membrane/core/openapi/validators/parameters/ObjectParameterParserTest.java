@@ -83,6 +83,19 @@ class ObjectParameterParserTest extends AbstractValidatorTest {
             assertNotNull(fields.get("NoValue"));
         }
 
+        /**
+         * A missing value is JSON null, not the string "null", even if the property is a string.
+         */
+        @Test
+        void missingValueOfStringPropertyIsNull() throws Exception {
+            for (final var value : List.of("code", "code,")) {
+                encodingParser.setValues(Map.of("explode-false", List.of(value)));
+                final var fields = encodingParser.getJson();
+                assertEquals(1, fields.size(), value);
+                assertTrue(fields.get("code").isNull(), value);
+            }
+        }
+
         @Test
         void empty() throws Exception {
             colorParser.setValues(Map.of("rgb", List.of("")));
