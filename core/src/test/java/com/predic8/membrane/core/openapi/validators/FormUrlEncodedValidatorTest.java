@@ -277,6 +277,43 @@ public class FormUrlEncodedValidatorTest extends AbstractValidatorTest {
         assertFalse(validateSchema(schema, "count=42.5").isEmpty());
     }
 
+    /**
+     * Both schemas accept 1.5. Decoding it as integer would keep it as text, which [integer, number] rejects.
+     */
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void fractionIsDecodedAsNumberWhenAllSchemasAllowNumber(boolean reverse) {
+        var stringOrNumber = new Schema<>();
+        stringOrNumber.setTypes(new LinkedHashSet<>(List.of("string", "number")));
+        var integerOrNumber = new Schema<>();
+        integerOrNumber.setTypes(new LinkedHashSet<>(List.of("integer", "number")));
+        var schema = new ObjectSchema();
+        schema.addProperty("count", reverse ? integerOrNumber : stringOrNumber);
+        schema.addPatternProperty("^count$", reverse ? stringOrNumber : integerOrNumber);
+        assertTrue(validateSchema(schema, "count=1.5").isEmpty(), () -> validateSchema(schema, "count=1.5").toString());
+        assertTrue(validateSchema(schema, "count=1").isEmpty(), () -> validateSchema(schema, "count=1").toString());
+    }
+
+    /**
+     * No non-null value satisfies both schemas. The value is decoded as integer in both orders, so the error is
+     * always reported against the string schema.
+     */
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void conflictingNullableTypesFailTheSameWayRegardlessOfOrder(boolean reverse) {
+        var nullableString = new Schema<>();
+        nullableString.setTypes(new LinkedHashSet<>(List.of("string", "null")));
+        var nullableInteger = new Schema<>();
+        nullableInteger.setTypes(new LinkedHashSet<>(List.of("integer", "null")));
+        var schema = new ObjectSchema();
+        schema.addProperty("count", reverse ? nullableInteger : nullableString);
+        schema.addPatternProperty("^count$", reverse ? nullableString : nullableInteger);
+        var errors = validateSchema(schema, "count=1");
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().getMessage().contains("1"), errors::toString);
+        assertFalse(errors.getFirst().getMessage().contains("\"1\""), errors::toString);
+    }
+
     @Test
     void propertyAndPatternsChooseCommonTypeFromUnion() {
         var union = new Schema<>();
@@ -297,6 +334,43 @@ public class FormUrlEncodedValidatorTest extends AbstractValidatorTest {
         schema.addPatternProperty("^counts$", new ArraySchema().items(new IntegerSchema()));
         assertTrue(validateSchema(schema, "counts=42&counts=43").isEmpty());
         assertFalse(validateSchema(schema, "counts=42&counts=43.5").isEmpty());
+    }
+
+    /**
+     * The effective type of [string, object] is string, so the value stays text, even though the schema declares
+     * properties. Parsing 123 as JSON would give a number, which neither string nor object accepts.
+     */
+    @Test
+    void propertiesDoNotMakeAStringFieldJson() {
+        var schema = new ObjectSchema();
+        schema.addProperty("v", stringOrObjectWithProperties());
+        assertTrue(validateSchema(schema, "v=123").isEmpty(), () -> validateSchema(schema, "v=123").toString());
+        assertTrue(validateSchema(schema, "v=true").isEmpty(), () -> validateSchema(schema, "v=true").toString());
+    }
+
+    @Test
+    void propertiesDoNotMakeAStringArrayItemJson() {
+        var schema = new ObjectSchema();
+        schema.addProperty("v", new ArraySchema().items(stringOrObjectWithProperties()));
+        assertTrue(validateSchema(schema, "v=123&v=true").isEmpty(), () -> validateSchema(schema, "v=123&v=true").toString());
+    }
+
+    /** Without a type, properties still mark the value as a JSON object. */
+    @Test
+    void propertiesOfUntypedSchemaDecodeJson() {
+        var untyped = new Schema<>();
+        untyped.addProperty("a", new IntegerSchema());
+        var schema = new ObjectSchema();
+        schema.addProperty("v", untyped);
+        assertTrue(validateSchema(schema, "v={\"a\":1}").isEmpty());
+        assertFalse(validateSchema(schema, "v={\"a\":\"x\"}").isEmpty());
+    }
+
+    private static Schema<?> stringOrObjectWithProperties() {
+        var schema = new Schema<>();
+        schema.setTypes(new LinkedHashSet<>(List.of("string", "object")));
+        schema.addProperty("a", new IntegerSchema());
+        return schema;
     }
 
     @Test

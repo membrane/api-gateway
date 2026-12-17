@@ -29,7 +29,9 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -980,6 +982,50 @@ class XmlToJsonConverterTest {
 
             assertTrue(node.has("id"));
             assertFalse(node.has("note"));
+        }
+
+        /**
+         * A property of type [string, number] and a pattern of type integer both apply to R. The value has to be
+         * converted to a type both accept, whatever the order of the schemas.
+         */
+        @Test
+        void propertyAndPatternShareIntegerWithNumberInEitherOrder() throws Exception {
+            final var union = new Schema();
+            union.setTypes(new LinkedHashSet<>(List.of("string", "number")));
+
+            final var unionProperty = obj().addProperty("R", union);
+            unionProperty.setPatternProperties(Map.of("^R$", integer()));
+            final var integerProperty = obj().addProperty("R", integer());
+            integerProperty.setPatternProperties(Map.of("^R$", union));
+
+            for (final var schema : List.of(unionProperty, integerProperty)) {
+                final var r = converter.convert("<o><R>1</R></o>", schema).get("R");
+                assertTrue(r.isIntegralNumber(), r::toString);
+                assertEquals(1, r.intValue());
+            }
+        }
+
+        /**
+         * A property of type [string, number] and a pattern of type [integer, number] both accept 1.5, so the value
+         * has to be converted to a number, whatever the order of the schemas.
+         */
+        @Test
+        void propertyAndPatternShareNumberInEitherOrder() throws Exception {
+            final var stringOrNumber = new Schema();
+            stringOrNumber.setTypes(new LinkedHashSet<>(List.of("string", "number")));
+            final var integerOrNumber = new Schema();
+            integerOrNumber.setTypes(new LinkedHashSet<>(List.of("integer", "number")));
+
+            final var first = obj().addProperty("R", stringOrNumber);
+            first.setPatternProperties(Map.of("^R$", integerOrNumber));
+            final var second = obj().addProperty("R", integerOrNumber);
+            second.setPatternProperties(Map.of("^R$", stringOrNumber));
+
+            for (final var schema : List.of(first, second)) {
+                final var r = converter.convert("<o><R>1.5</R></o>", schema).get("R");
+                assertTrue(r.isNumber(), r::toString);
+                assertEquals(0, new BigDecimal("1.5").compareTo(r.decimalValue()));
+            }
         }
 
         @Test

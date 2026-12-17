@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -170,30 +171,72 @@ public class SchemaUtil {
 
     /**
      * Chooses the schema whose type guides decoding of a value that all {@code schemas} apply to, e.g. a
-     * property and its matching {@code patternProperties}. Untyped schemas do not decide the type; a type
-     * allowed by every typed schema is preferred, so the choice does not depend on declaration order.
-     * The schemas must already be resolved.
+     * property and its matching {@code patternProperties}. The value is decoded once and validated against
+     * every schema, so the type should be one all of them accept. The schemas must already be resolved.
+     * <ul>
+     *   <li>Untyped schemas do not decide the type. Without a typed schema the first schema is returned,
+     *       without any schema an empty one.</li>
+     *   <li>A schema whose effective type every typed schema allows (see {@link #allowsType}) is returned
+     *       as it is, so its {@code format} and {@code items} still guide decoding.</li>
+     *   <li>Otherwise a new schema with a non-null type every typed schema allows, e.g. {@code integer} for
+     *       {@code [number, string]} and {@code [boolean, integer]}.</li>
+     *   <li>{@code integer} is not chosen if every typed schema allows {@code number}: then {@code 1.5} is
+     *       valid for all of them, and decoding it as {@code integer} would keep it as text.</li>
+     *   <li>If no such type exists, no value but {@code null} can satisfy all schemas. A schema whose
+     *       effective type is {@code integer}, {@code number} or {@code boolean} is preferred then, so e.g.
+     *       {@code [string, null]} and {@code [integer, null]} decode the same in either order. That is safe
+     *       because text that does not parse as that type stays text. Otherwise the first typed schema is
+     *       used, so an {@code array} or {@code object} does not change how the value is structured.</li>
+     * </ul>
      */
     public static Schema decodingSchema(List<Schema> schemas) {
         final var typed = schemas.stream().filter(s -> getEffectiveType(s) != null).toList();
-        // Prefer a schema whose chosen type is allowed by every other typed constraint.
-        final var preferred = typed.stream().filter(candidate -> typed.stream().allMatch(s ->
-                        allowsType(s, getEffectiveType(candidate))))
+        if (typed.isEmpty())
+            return schemas.isEmpty() ? new Schema<>() : schemas.getFirst();
+        final var preferred = typed.stream()
+                .filter(candidate -> isDecodingType(typed, getEffectiveType(candidate)))
                 .findFirst();
         if (preferred.isPresent())
             return preferred.get();
-        if (typed.isEmpty())
-            return schemas.getFirst();
-        final var types = typed.getFirst().getTypes();
-        if (types != null)
-            for (Object type : types)
-                if (!"null".equals(type) && typed.stream().allMatch(s -> allowsType(s, type.toString())))
-                    return new Schema<>().type(type.toString());
-        return typed.getFirst();
+        for (final var schema : typed)
+            for (final var type : declaredTypes(schema))
+                if (!"null".equals(type) && isDecodingType(typed, type))
+                    return new Schema<>().type(type);
+        return typed.stream()
+                .filter(s -> isScalar(s) && !"string".equals(getEffectiveType(s)))
+                .findFirst()
+                .orElse(typed.getFirst());
     }
 
-    /** True if {@code type} is the schema's {@code type} or one of its OAS 3.1 {@code types}. */
+    private static boolean isDecodingType(List<Schema> schemas, String type) {
+        if ("integer".equals(type) && allowedByAll(schemas, "number"))
+            return false;
+        return allowedByAll(schemas, type);
+    }
+
+    private static boolean allowedByAll(List<Schema> schemas, String type) {
+        return schemas.stream().allMatch(s -> allowsType(s, type));
+    }
+
+    private static List<String> declaredTypes(Schema schema) {
+        if (schema.getType() != null)
+            return List.of(schema.getType());
+        if (schema.getTypes() == null)
+            return List.of();
+        return ((Set<?>) schema.getTypes()).stream().map(Object::toString).toList();
+    }
+
+    /**
+     * True if {@code type} is the schema's {@code type} or one of its OAS 3.1 {@code types}. A schema that
+     * allows {@code number} also allows {@code integer}, as every integer is a number.
+     */
     public static boolean allowsType(Schema schema, String type) {
+        if (declares(schema, type))
+            return true;
+        return "integer".equals(type) && declares(schema, "number");
+    }
+
+    private static boolean declares(Schema schema, String type) {
         return type.equals(schema.getType()) || schema.getTypes() != null && schema.getTypes().contains(type);
     }
 
