@@ -142,13 +142,15 @@ class ObjectParameterParserTest extends AbstractValidatorTest {
             }
 
             @Test
-            void patternFieldKeptDespiteAdditionalPropertiesFalse() throws Exception {
-                final var closed = OpenAPIUtil.getParameter(OpenAPIUtil.getPath(validator.getApi(), "/pattern-explode-false").getGet(), "closed");
-                final var parser = AbstractParameterParser.instance(validator.getApi(), OBJECT, closed);
-                parser.setValues(Map.of("closed", List.of("x-trace,abc,other,1")));
-                final var fields = parser.getJson();
-                assertEquals(1, fields.size());
-                assertEquals("abc", fields.get("x-trace").asText());
+            void patternFieldAllowedDespiteAdditionalPropertiesFalse() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,1&closed=x-trace,abc"));
+                assertEquals(0, err.size(), err.toString());
+            }
+
+            @Test
+            void otherFieldRejectedByAdditionalPropertiesFalse() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,1&closed=x-trace,abc,other,1"));
+                assertEquals(1, err.size(), err.toString());
             }
 
             @Test

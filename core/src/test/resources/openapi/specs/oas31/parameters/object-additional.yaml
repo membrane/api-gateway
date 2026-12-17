@@ -53,4 +53,19 @@ paths:
       responses:
         "200":
           description: Ok
+  /additional-string-explode-false:
+    get:
+      parameters:
+        - name: foo
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: object
+            additionalProperties:
+              type: string
+              maxLength: 3
+      responses:
+        "200":
+          description: Ok
           

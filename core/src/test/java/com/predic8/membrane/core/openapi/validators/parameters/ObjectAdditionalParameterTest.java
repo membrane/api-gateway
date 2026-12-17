@@ -22,6 +22,7 @@ import org.junit.jupiter.api.*;
 
 import java.util.*;
 
+import static com.predic8.membrane.core.openapi.model.Request.get;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ObjectAdditionalParameterTest extends AbstractValidatorTest {
@@ -71,16 +72,43 @@ class ObjectAdditionalParameterTest extends AbstractValidatorTest {
             assertEquals(314, fields.get("b").asInt());
         }
 
+        /**
+         * All fields belong to the parameter, so an additional property is kept for the object validator to report.
+         */
         @Test
         void additionalBooleanFalse() throws Exception {
-            Parameter parameter = OpenAPIUtil.getParameter( OpenAPIUtil.getPath(validator.getApi(),"/additional-boolean-false-explode-false").getGet(),"foo");
-            ParameterParser parameterParser = getParser(parameter);
-            parameterParser.setValues(Map.of("foo",List.of("a,baz,b,314")));
-            var fields = parameterParser.getJson();
-            System.out.println("fields = " + fields);
-            assertEquals(1, fields.size());
+            final var parameter = OpenAPIUtil.getParameter(OpenAPIUtil.getPath(validator.getApi(), "/additional-boolean-false-explode-false").getGet(), "foo");
+            final var parameterParser = getParser(parameter);
+            parameterParser.setValues(Map.of("foo", List.of("a,baz,b,314")));
+            final var fields = parameterParser.getJson();
+            assertEquals(2, fields.size());
             assertEquals("baz", fields.get("a").asText());
-            assertNull(fields.get("b"));
+            assertEquals(314, fields.get("b").asInt());
+        }
+
+        @Test
+        void additionalBooleanFalseReported() {
+            final var err = validator.validate(get().path("/additional-boolean-false-explode-false?foo=a,baz,b,314"));
+            assertEquals(1, err.size(), err.toString());
+        }
+
+        @Test
+        void additionalSchemaWrongTypeReported() {
+            final var err = validator.validate(get().path("/additional-schema-explode-false?foo=a,baz,b,abc"));
+            assertEquals(1, err.size(), err.toString());
+        }
+
+        @Test
+        void additionalStringKeepsLeadingZeros() {
+            final var err = validator.validate(get().path("/additional-string-explode-false?foo=b,001"));
+            assertEquals(0, err.size(), err.toString());
+        }
+
+        @Test
+        void additionalStringTooLongReported() {
+            final var err = validator.validate(get().path("/additional-string-explode-false?foo=b,0001"));
+            assertEquals(1, err.size(), err.toString());
+            assertTrue(err.getFirst().getMessage().contains("axLength"), err.toString());
         }
     }
 
