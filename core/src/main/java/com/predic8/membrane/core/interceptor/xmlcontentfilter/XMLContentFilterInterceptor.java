@@ -110,7 +110,7 @@ public class XMLContentFilterInterceptor extends AbstractInterceptor {
         try {
             xmlContentFilter.removeMatchingElements(message);
             return CONTINUE;
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // Reported centrally: a body that could not be read is no XML error, and the flow controller tells a
             // request body apart from a backend response body.
             throw e;

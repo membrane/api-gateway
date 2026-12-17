@@ -50,6 +50,14 @@ public class MessageException extends RuntimeException {
     }
 
     /**
+     * @param source the message the failure belongs to, or null if it is not known
+     */
+    public MessageException(String message, Exception cause, Message source) {
+        super(message, cause);
+        this.source = source;
+    }
+
+    /**
      * @return whether this exception belongs to the given message through an explicit association
      * or a failure recorded on its body. Useful
      * to tell which end of the exchange the failure belongs to: the client (request body) or the target

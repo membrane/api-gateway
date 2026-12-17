@@ -152,12 +152,12 @@ class XOPReconstitutorTest {
     void unparsableContentTypeIsRejected() {
         final var response = response("{}", UNPARSABLE_CONTENT_TYPE);
 
-        final var e = assertThrows(com.predic8.membrane.core.http.ReadingBodyException.class,
+        final var e = assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
                 () -> reconstitutor.getReconstitutedMessage(response));
         assertTrue(e.belongsTo(response));
-        assertInstanceOf(com.predic8.membrane.core.http.InvalidContentTypeException.class, e.getCause());
+        assertEquals(UNPARSABLE_CONTENT_TYPE, e.getContentType());
         assertEquals("Content-Type header could not be parsed: In parameter list <; charset>, expected '=', got \"null\"",
-                e.getCause().getMessage());
+                e.getMessage());
     }
 
     @Test

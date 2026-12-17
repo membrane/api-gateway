@@ -18,6 +18,7 @@ import com.predic8.membrane.core.http.BodyCollectingMessageObserver;
 import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.util.EndOfStreamException;
 import com.predic8.membrane.core.util.MessageUtil;
@@ -61,7 +62,7 @@ public class XOPReconstitutor {
 			Message reconstitutedMessage = getReconstitutedMessage(message);
 			if (reconstitutedMessage != null)
 				return reconstitutedMessage.getBodyAsStream();
-		} catch (ReadingBodyException e) {
+		} catch (MessageException e) {
 			// Invalid input from the sender; already logged where it is detected.
 			log.debug("Falling back to the original body.", e);
 		} catch (Exception e) {
@@ -175,16 +176,16 @@ public class XOPReconstitutor {
 
 	/**
 	 * @return the Content-Type of the message, or null if it has none
-	 * @throws ReadingBodyException if the header cannot be parsed. That is a failure of the message, not
-	 * a sign that it is not XOP: its charset and media type, read from the same header, are unknown.
+	 * @throws InvalidContentTypeException if the header cannot be parsed. That is a failure of the message,
+	 * not a sign that it is not XOP: its charset and media type, read from the same header, are unknown.
 	 */
 	private static ContentType contentType(Message message) {
 		try {
 			return message.getHeader().getContentTypeObject();
 		} catch (ParseException e) {
-			final var failure = new InvalidContentTypeException(message.getHeader().getContentType(), e);
+			final var failure = new InvalidContentTypeException(message.getHeader().getContentType(), e, message);
 			log.info("{}", failure.getMessage());
-			throw new ReadingBodyException(failure, message);
+			throw failure;
 		}
 	}
 

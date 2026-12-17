@@ -17,7 +17,7 @@ package com.predic8.membrane.core.interceptor.lang;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.lang.ExchangeExpressionException;
 import com.predic8.membrane.core.util.ExceptionUtil;
@@ -60,7 +60,7 @@ public abstract class AbstractSetterInterceptor extends AbstractExchangeExpressi
             var msg = "Error evaluating expression %s for field %s".formatted(expression, fieldName);
             if (failOnError) {
                 // FlowController answers an unreadable body like any other plugin's (400 body-decoding)
-                var bodyFailure = throwableOfType(e, ReadingBodyException.class);
+                var bodyFailure = throwableOfType(e, MessageException.class);
                 if (bodyFailure != null)
                     throw bodyFailure;
                 if (e instanceof ExchangeExpressionException eee) {

@@ -18,7 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.lang.AbstractLanguageInterceptor;
 import com.predic8.membrane.core.lang.ExchangeExpression;
@@ -257,7 +257,7 @@ public class JmsProducerInterceptor extends AbstractLanguageInterceptor {
             message = outgoingMessage(exc, flow);
         } catch (ExchangeExpressionException e) {
             // FlowController answers an unreadable body like any other plugin's (400 body-decoding)
-            final var bodyFailure = throwableOfType(e, ReadingBodyException.class);
+            final var bodyFailure = throwableOfType(e, MessageException.class);
             if (bodyFailure != null)
                 throw bodyFailure;
             final var pd = e.emptyProblemDetails(router.getConfiguration().isProduction(), getDisplayName(), flow);
@@ -270,7 +270,7 @@ public class JmsProducerInterceptor extends AbstractLanguageInterceptor {
             return CONTINUE;
         } catch (Exception e) {
             // An unreadable body (e.g. invalid Content-Encoding) is answered by FlowController
-            final var bodyFailure = throwableOfType(e, ReadingBodyException.class);
+            final var bodyFailure = throwableOfType(e, MessageException.class);
             if (bodyFailure != null)
                 throw bodyFailure;
             logSendFailure(e);

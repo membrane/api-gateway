@@ -14,7 +14,7 @@
 
 package com.predic8.membrane.core.util.xml.parser;
 
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.Document;
@@ -121,7 +121,7 @@ public final class HardenedXmlParser implements XmlParser {
 
         try {
             return newBuilder().parse(source);
-        } catch (ReadingBodyException e) {
+        } catch (MessageException e) {
             // The body could not be read or decoded, e.g. a truncated gzip stream: not a defect of the document.
             throw e;
         } catch (Exception e) {
