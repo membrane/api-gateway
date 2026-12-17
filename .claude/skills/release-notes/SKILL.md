@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Write release notes for the Membrane api-gateway repo. Two jobs. (1) Add a release-note fragment for the current branch or PR to `distribution/release-notes/next/`. (2) Assemble the notes for the next release from those fragments plus the commits since the last release, grouped into Security / New Features / Improvements / Fixes / Breaking Changes / Dependencies with PR links, written to `distribution/release-notes/<version>.md`. Use whenever the user wants to add a release note for a change, draft, collect, or write release notes / a changelog, prepare notes for the next GitHub release, or asks "what's unreleased on master". The user may name a base release (e.g. "since 7.2.3") or let the skill detect the latest one.
+description: Write release notes for the Membrane api-gateway repo. Two jobs. (1) Add a release-note fragment for the current branch or PR to `distribution/release-notes/next/`. (2) Assemble the notes for the next release from those fragments plus the commits since the last release, grouped into Security / New Features / Improvements / Fixes / Breaking Changes / Dependencies with PR links, written to `distribution/release-notes/<version>.md`, plus the matching `docs/MIGRATION-GUIDE.md` section and a short version for the GitHub release body. Use whenever the user wants to add a release note for a change, draft, collect, or write release notes / a changelog, prepare notes for the next GitHub release, or asks "what's unreleased on master". The user may name a base release (e.g. "since 7.2.3") or let the skill detect the latest one.
 ---
 
 # Release notes
@@ -145,11 +145,66 @@ Group entries in this order (skip any empty section). A fragment's `type` decide
 Within a section, group by `area` under `###` headings when the section has entries from more than
 one area. Order the areas as the previous release notes do; put new areas after them.
 
-### 5. Deliver
+Within an area, when two or more bullets are about the same plugin or element, merge them into one
+bullet with the name and nest the changes under it:
+
+```markdown
+- `webServer`:
+  - With an `http:` `docBase`, the backend decodes the request path only once
+  - A file whose name contains a character that a URI may not contain, like `[` or `é`, is served
+```
+
+Security fixes from a private advisory fork arrive as a `Merge commit from fork` with no PR number and
+usually no fragment. Write their entries from the commit message and the diff, without a link, in
+neutral wording: say what the gateway does now and what it did before, without naming the attack.
+
+### 5. Update the migration guide
+
+`docs/MIGRATION-GUIDE.md` has one `# Migrate to Membrane <version>` section per release that needs
+one, newest first, each starting with
+``See `distribution/release-notes/<version>.md` for the complete list of changes.``
+
+Add a section for the new version at the top when the release changes anything a user may have to
+act on: every Breaking Changes entry, and also entries from other sections that can break an
+existing setup, such as a security fix that changes behavior a backend or client relied on, a new
+minimum version of an external server, or a changed status code that monitoring counts. Give each
+topic a `##` heading and say what changed and what to do, with a before/now example where it helps.
+Read the surrounding sections for tone and length. Leave out changes that need no action.
+
+Then end each Breaking Changes bullet in `<version>.md` that has a guide section with
+`See the migration guide` before the PR link.
+
+If an open PR adds the guide section of an earlier version, both insert at the top of the file;
+tell the user that the newer version's section stays above when the conflict is resolved.
+
+### 6. Write the short version
+
+Write `distribution/release-notes/<version>.short.md` for the body of the GitHub release:
+
+- `# <version>`, then one or two sentences on what kind of release it is, e.g. a maintenance
+  release with security fixes, and who should upgrade.
+- Links to the full notes and the migration guide on `master`, not on the release tag: the
+  release commit is cut before the notes are merged, so the tag does not contain them.
+  `https://github.com/membrane/api-gateway/blob/master/distribution/release-notes/<version>.md` and
+  `https://github.com/membrane/api-gateway/blob/master/docs/MIGRATION-GUIDE.md`.
+- The same `##` sections, without `###` areas, one short line per entry. Merge related entries into
+  one line and leave out minor ones (warnings, small log or CLI changes, details of a fix).
+- Security: no concrete details. At most one line that names the affected plugins or components,
+  without saying what was wrong. The advisories may not be public yet.
+- Keep the PR links.
+
+The short version is not committed: the user pastes it into the GitHub release and deletes the file.
+
+### 7. Deliver
 
 Write `distribution/release-notes/<version>.md` (merge into it if it already exists), delete the
-fragments it now contains, and show the result to the user. Don't commit. The user reviews and
-commits it before running **Pull Request for Release** (`docs/RELEASE.md`).
+fragments it now contains, update the migration guide, write the short version, and show the
+results to the user. Don't commit. The user reviews and commits the notes and the guide before
+running **Pull Request for Release** (`docs/RELEASE.md`).
+
+If the release commit `Release <version>` already exists, the notes come after the release: the
+range ends at that commit, and the notes and guide go on a branch of their own for a later PR.
+Ask before committing or pushing; the user decides when the full notes go public.
 
 If the user only asked what is unreleased, print the notes in the conversation instead and leave
 the files alone.
