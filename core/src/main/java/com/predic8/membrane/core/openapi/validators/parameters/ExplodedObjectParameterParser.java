@@ -28,6 +28,7 @@ import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.resolveSchema;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.getPatternPropertyPatterns;
+import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.QUERY_PARAMETER;
 import static com.predic8.membrane.core.openapi.validators.parameters.ParameterTokens.propertySchema;
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
 import static java.net.URLDecoder.decode;
@@ -84,7 +85,8 @@ public class ExplodedObjectParameterParser extends AbstractParameterParser {
         values.forEach((k, vs) -> {
             if (known.contains(k) || otherParameterNames.contains(k) || vs == null || vs.isEmpty()) return;
             var json = ParameterTokens.toJson(api, aps, decode(vs.getFirst(), UTF_8));
-            ValidationErrors errs = validator.validate(new ValidationContext(), json);
+            // Same query-parameter rules as the validation of the object, so that both accept the same values
+            ValidationErrors errs = validator.validate(new ValidationContext().entityType(QUERY_PARAMETER), json);
             if (!errs.hasErrors()) {
                 obj.set(k, json);
             }

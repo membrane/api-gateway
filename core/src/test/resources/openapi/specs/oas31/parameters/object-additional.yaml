@@ -132,3 +132,20 @@ paths:
       responses:
         "200":
           description: Ok
+  /additional-one-of-explode:
+    get:
+      parameters:
+        - name: foo
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: object
+            additionalProperties:
+              oneOf:
+                - type: string
+                  maxLength: 3
+                - type: boolean
+      responses:
+        "200":
+          description: Ok

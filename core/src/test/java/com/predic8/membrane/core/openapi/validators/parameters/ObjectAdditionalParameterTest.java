@@ -156,6 +156,22 @@ class ObjectAdditionalParameterTest extends AbstractValidatorTest {
             assertEquals(0, validator.validate(get().path("/two-exploded-additional?x=abc")).size());
         }
 
+        /**
+         * A value is collected by the same query-parameter rules it is validated with, e.g. a number for a string branch of oneOf.
+         */
+        @Test
+        void oneOfStringBranchAcceptsNumber() {
+            final var err = validator.validate(get().path("/additional-one-of-explode?x=12"));
+            assertEquals(0, err.size(), err.toString());
+        }
+
+        @Test
+        void oneOfNoBranchMatchesReported() {
+            final var err = validator.validate(get().path("/additional-one-of-explode?x=abcd"));
+            assertEquals(1, err.size(), err.toString());
+            assertFalse(err.getFirst().getMessage().contains("Unknown query parameter"), err.toString());
+        }
+
         @Test
         void acceptedByNoneOfTwoObjectsIsUnknown() {
             final var err = validator.validate(get().path("/two-exploded-additional?x=abcd"));
