@@ -21,6 +21,7 @@ import org.junit.jupiter.api.*;
 
 import java.util.*;
 
+import static com.predic8.membrane.core.openapi.model.Request.get;
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -112,6 +113,36 @@ class ObjectParameterParserTest extends AbstractValidatorTest {
                 encodingParser.setValues(Map.of("explode-false", List.of("code,%C3%A4%3D%23")));
                 JsonNode j = encodingParser.getJson();
                 assertEquals(1, j.size());
+            }
+        }
+
+        /**
+         * A field matched by patternProperties is validated by its pattern schema, never by additionalProperties.
+         */
+        @Nested
+        class PatternProperties {
+
+            @Test
+            void patternSchemaAppliesInsteadOfAdditionalProperties() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,001"));
+                assertEquals(0, err.size(), err.toString());
+            }
+
+            @Test
+            void patternFieldKeptDespiteAdditionalPropertiesFalse() throws Exception {
+                final var closed = OpenAPIUtil.getParameter(OpenAPIUtil.getPath(validator.getApi(), "/pattern-explode-false").getGet(), "closed");
+                final var parser = AbstractParameterParser.instance(validator.getApi(), OBJECT, closed);
+                parser.setValues(Map.of("closed", List.of("x-trace,abc,other,1")));
+                final var fields = parser.getJson();
+                assertEquals(1, fields.size());
+                assertEquals("abc", fields.get("x-trace").asText());
+            }
+
+            @Test
+            void patternFieldStillValidatedByPatternSchema() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,0001"));
+                assertEquals(1, err.size(), err.toString());
+                assertTrue(err.getFirst().getMessage().contains("axLength"), err.toString());
             }
         }
     }

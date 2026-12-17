@@ -22,7 +22,9 @@ import org.slf4j.*;
 
 import java.util.*;
 
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.getPatternPropertyPatterns;
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.*;
+import static com.predic8.membrane.core.openapi.validators.parameters.ExplodedObjectParameterParser.matchesAny;
 import static com.predic8.membrane.core.openapi.validators.parameters.ParameterTokens.propertySchema;
 import static com.predic8.membrane.core.openapi.validators.parameters.ParameterTokens.toJson;
 import static java.net.URLDecoder.*;
@@ -64,13 +66,15 @@ public class ObjectParameterParser extends AbstractParameterParser {
         if (parameterSchema == null) {
                 return FACTORY.objectNode();
         }
+        final var patterns = getPatternPropertyPatterns(parameterSchema);
         while (!tokens.isEmpty()) {
             String fieldName = Optional.ofNullable(tokens.pollFirst()).orElse("").trim();
             if (fieldName.isEmpty()) continue;
             var json = toJson(api, propertySchema(api, parameterSchema, fieldName), decode(requireNonNullElse(tokens.pollFirst(), NULL), UTF_8));
 
-            // If parameter is listed as a property of the object
-            if (OpenAPIUtil.getProperty(parameterSchema, fieldName) != null) {
+            // If parameter is listed as a property of the object or matched by patternProperties,
+            // additionalProperties does not apply to it
+            if (OpenAPIUtil.getProperty(parameterSchema, fieldName) != null || matchesAny(patterns, fieldName)) {
                 obj.set(fieldName, json);
                 continue;
             }
