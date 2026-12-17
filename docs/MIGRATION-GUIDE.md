@@ -1,3 +1,196 @@
+# Migrate to Membrane 7.10
+
+See `distribution/release-notes/7.10.0.md` for the complete list of changes.
+
+## Proxy ids
+
+Every proxy can have an `id`, not only `api`. Ids are checked at startup:
+
+- Ids must be unique. Two proxies with the same `id` stop the gateway. Before, two `api`s could
+  share an id.
+- An id may only contain letters, digits and `-`, `.`, `_` and `~`. Change ids such as `orders/v1`
+  or `Order API`, e.g. to `orders-v1`.
+- In XML configurations, an `id` attribute on a proxy element other than `api`, e.g.
+  `<serviceProxy id="...">`, was only a Spring bean id. It is now the proxy's id and has to follow
+  the rules above.
+
+A proxy with an `id` but no `name` is shown with its id instead of a name generated from host, port
+and path. This changes the `rule` label of the Prometheus metrics, log messages and the admin
+console. A name taken from an OpenAPI title, a WSDL service or a Kafka or JMS topic or queue still
+wins over the id. Update dashboards and alerts that select on the old name, or set `name`.
+
+`internal://<x>` and the admin API (`/api/<x>`) look up ids before names. If an id equals the name
+of another proxy, these references now reach the proxy with the id. Rename one of them.
+
+In the admin console, a proxy with an `id` is addressed by its id. A proxy without id and without a
+port of its own, as in a `war` deployment, is addressed as `<name>:*`, e.g.
+`/admin/service-proxy/show?name=Orders:*`. Update bookmarks and scripts that use these URLs.
+
+## APIs without a port
+
+`internal`, `kafkaConsumer` and `jmsConsumer` open no port and no longer accept `port`, `ip`,
+`host`, `path` or `ssl`. A configuration that sets one of them fails to load with
+`Invalid field '<key>' in <element>`. Remove these keys.
+
+## `call` in the response flow
+
+`call` in the response flow works on the response: the URL is evaluated against the response, the
+response's header fields are sent, and `POST`, `PUT` and `PATCH` send the response body. The
+endpoint's body replaces the response body, and its header fields replace the response's fields of
+the same name, except `Set-Cookie`: the endpoint's cookies are added to those of the response. The
+status code of the response is kept.
+
+A `call` directly under `flow` runs in both flows: before the target and again after it. The
+second call now sends the target's response and replaces its body. To call the endpoint only
+before the target and keep the target's response, put the `call` under `request`:
+
+```yaml
+# before
+flow:
+  - call:
+      url: http://localhost:3000/audit
+
+# now
+flow:
+  - request:
+      - call:
+          url: http://localhost:3000/audit
+```
+
+## `limit`
+
+- A request over the limit is answered with `413 Content Too Large`, a response over the limit is
+  replaced by `502 Bad Gateway`. Before, both got `500`. Adapt clients and monitoring that check
+  for `500`.
+- A body up to `maxBodyLength` is held in memory while it passes, unless it has a known length and
+  no `Content-Encoding`. Streamed responses, such as server-sent events, are held back until they
+  end. Place `limit` in the `request` flow to limit only requests.
+- A body compressed once with gzip, deflate or br must stay within `maxBodyLength` both as received
+  and once decoded. A body with several codings, e.g. `gzip, gzip`, or another `Content-Encoding`
+  is limited by the bytes received.
+
+## HTTP requests
+
+- The parts of a request line must be separated by exactly one space. A line with two spaces, a
+  tab or a trailing space is answered with `400`.
+- An HTTP/1.1 request without `Host`, with more than one `Host`, or with a `Host` value that is not
+  `host[:port]` is answered with `400`. Clients and scripts that send raw HTTP/1.1 requests have to
+  send `Host`.
+- An HTTP/1 message may have at most 100 header fields. A request with more is answered with `431`,
+  a backend response with more with `502`. Change the limit with the system property
+  `membrane.core.http.header.maxfields`; `0` or less turns it off.
+
+## `Connection` and hop-by-hop fields
+
+The hop-by-hop fields `Keep-Alive`, `Proxy-Connection`, `TE` and `Trailer`, and `Upgrade` unless an
+upgrade is requested, are removed when a request or response arrives, together with the fields
+`Connection` names. Plugins and scripts no longer see them, and they are not forwarded. Fields a
+plugin sets in the flow are still sent. `Host`, `Content-Length`, `Transfer-Encoding` and the
+forwarding fields `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto` and `Forwarded` stay,
+even when `Connection` names them.
+
+`Connection` is replaced with Membrane's own options when a message is sent on, so a `Connection`
+field set in the flow is not sent. A `Connection: close` set on a request no longer closes the
+connection to the backend. One set on a response still closes the connection to the client.
+
+## Client certificates on shared TLS ports
+
+- `ssl` with `keyGenerator` or `acme` rejects `clientAuth` at startup. Remove `clientAuth`; Membrane
+  then no longer requests a client certificate. To keep client authentication, use a `keystore` or
+  `key` instead.
+- On a TLS port shared by several APIs, an API with `clientAuth: need` answers `421 Misdirected
+  Request` to requests whose TLS handshake did not check the client certificate the same way, a
+  forward proxy `403`. An API with `clientAuth: want` does the same when the client sent a
+  certificate that the API does not trust. The handshake is done by the first API whose certificate
+  covers the host name the client sends (SNI), or, without SNI, by the API marked `useAsDefault` or
+  the first one. When several APIs share a wildcard certificate, or a certificate without DNS names,
+  only the first of them does the handshakes. If such APIs differ in `clientAuth` or trust store,
+  give them certificates whose names do not overlap, or separate ports. Membrane logs a warning at
+  startup for such configurations.
+
+## Content-Type checks of `jsonProtection`, `xmlProtection` and `sqlInjectionProtection`
+
+A body with an ambiguous Content-Type is rejected with `400` (`502` for a response from
+`sqlInjectionProtection`), whatever `otherContentTypes` says. With `onDetect: warn`,
+`sqlInjectionProtection` only logs it. Ambiguous means:
+
+- several Content-Type header fields, even identical ones
+- a type that does not parse, e.g. `image/png,application/json`
+- a charset among parameters that do not parse, e.g. `application/xml;;charset=ISO-8859-1`
+- a parameter repeated with different values, e.g. `charset=utf-8; charset=iso-8859-1`
+- `boundary`, `charset`, `start` or `type` in the RFC 2231 form, e.g. `boundary*=''b`
+
+Clients have to send a single, plain Content-Type.
+
+## `json2Xml` accepts only standard JSON
+
+The body must be exactly one standard JSON value. Data after the first value, trailing commas,
+unquoted keys, single quotes and plain text are rejected with `400` in a request and `500` in a
+response, and so is an empty body with a JSON Content-Type. Clients have to send valid JSON. A
+`204`, `304` or other response that has no body by HTTP, and the response to a `HEAD` request,
+still pass through unchanged.
+
+## OpenAPI validation of `+json` media types
+
+Bodies declared with a `+json` media type, e.g. `application/merge-patch+json` or
+`application/problem+json`, are validated against their schema like `application/json`. Before,
+they were not validated. Requests that passed may now be answered with `400`; fix the clients or
+the schema.
+
+## SpEL in YAML `bean` values
+
+A `value` of a `bean` property or constructor argument that contains `#{` is evaluated as a SpEL
+expression. A literal value with `#{`, e.g. in a password, may fail to parse or produce a different
+value. Pass such a value in an environment variable instead, e.g. `value: "#{env.DB_PASSWORD}"`.
+
+## `rateLimiter`: `trustedProxyList` includes the connecting proxy
+
+`trustedProxyList` lists every trusted proxy, including the one that connects to Membrane. The
+`rateLimiter` uses `X-Forwarded-For` only for requests from an address in the list. The client
+address is then the first address that is not in the list, searched from the end of the header.
+Requests are counted by the client address unless a `keyExpression` yields a key. Each trusted proxy
+must append the address it received the request from to `X-Forwarded-For`.
+
+Before, the list had to match the end of `X-Forwarded-For` without the connecting proxy. If you
+configured it that way, add the address of the proxy in front of Membrane:
+
+```yaml
+rateLimiter:
+  trustForwardedFor: true
+  trustedProxyList: 10.0.0.1,10.0.0.2   # 10.0.0.2 connects to Membrane
+```
+
+Otherwise requests counted by client address are all counted by the address of that proxy.
+
+The list may contain IP addresses only. Before, a host name in the list could match an entry of
+`X-Forwarded-For`; now it never matches, and Membrane logs a warning at startup. Replace host names
+with the addresses of the proxies.
+
+## `rateLimiter`: `trustedProxyCount` includes the connecting proxy
+
+`trustedProxyCount` counts every trusted proxy, including the one that connects to Membrane, so it
+is 1 for a single load balancer. With 0, `X-Forwarded-For` is ignored and requests are counted by
+the address of the connection. Before, the count excluded the connecting proxy. If you configured it
+that way, add 1:
+
+```yaml
+rateLimiter:
+  trustForwardedFor: true
+  trustedProxyCount: 1   # a single load balancer, before: 0
+```
+
+Membrane logs a warning at startup when `trustForwardedFor` is true and `trustedProxyCount` is 0
+without a `trustedProxyList`.
+
+## Java API
+
+- Subclasses of `AbstractBody` have to implement `readChunksWithin(long maxLength)` instead of
+  `readLocal()`.
+- `LimitInterceptor.LengthLimitingStream` is removed. Use `Message.checkBodyLength(long)` or
+  `AbstractBody.readUpTo(long)`.
+- `Header.getContentEncoding()` is deprecated and will be removed in 8.0. Use
+  `getContentCodings()`.
+
 # Migrate to Membrane 7.9
 
 See `distribution/release-notes/7.9.0.md` for the complete list of changes.
@@ -84,45 +277,6 @@ part read before the discard. Scripts and plugins that read its content, e.g. wi
 With `bodyExceedingMaxSizeStrategy: ERROR`, exchange stores apply `maxBodySize` to HTTP/2 bodies
 as well. An HTTP/2 message whose body exceeds the limit fails instead of passing through. Raise
 `maxBodySize` or use `TRUNCATE` if large HTTP/2 bodies are expected.
-
-## `rateLimiter`: `trustedProxyList` includes the connecting proxy
-
-`trustedProxyList` lists every trusted proxy, including the one that connects to Membrane. The
-`rateLimiter` uses `X-Forwarded-For` only for requests from an address in the list. The client
-address is then the first address that is not in the list, searched from the end of the header.
-Requests are counted by the client address unless a `keyExpression` yields a key. Each trusted proxy
-must append the address it received the request from to `X-Forwarded-For`.
-
-Before, the list had to match the end of `X-Forwarded-For` without the connecting proxy. If you
-configured it that way, add the address of the proxy in front of Membrane:
-
-```yaml
-rateLimiter:
-  trustForwardedFor: true
-  trustedProxyList: 10.0.0.1,10.0.0.2   # 10.0.0.2 connects to Membrane
-```
-
-Otherwise requests counted by client address are all counted by the address of that proxy.
-
-The list may contain IP addresses only. Before, a host name in the list could match an entry of
-`X-Forwarded-For`; now it never matches, and Membrane logs a warning at startup. Replace host names
-with the addresses of the proxies.
-
-## `rateLimiter`: `trustedProxyCount` includes the connecting proxy
-
-`trustedProxyCount` counts every trusted proxy, including the one that connects to Membrane, so it
-is 1 for a single load balancer. With 0, `X-Forwarded-For` is ignored and requests are counted by
-the address of the connection. Before, the count excluded the connecting proxy. If you configured it
-that way, add 1:
-
-```yaml
-rateLimiter:
-  trustForwardedFor: true
-  trustedProxyCount: 1   # a single load balancer, before: 0
-```
-
-Membrane logs a warning at startup when `trustForwardedFor` is true and `trustedProxyCount` is 0
-without a `trustedProxyList`.
 
 # Migrate to Membrane 7.8.1
 
