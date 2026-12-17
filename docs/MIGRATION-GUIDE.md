@@ -67,18 +67,6 @@ flow:
 - A body compressed with gzip, deflate or br must stay within `maxBodyLength` both as received and
   once decoded.
 
-## Invalid backend responses
-
-- A backend response whose body cannot be read or decoded, e.g. a broken `Content-Encoding` or
-  chunked framing, or a connection closed in the middle of the body, is answered with
-  `502 Bad Gateway` instead of `500`. A body that was received intact but does not parse, e.g.
-  malformed JSON, XML or SOAP, is still answered with `500`.
-- These responses, and a backend connection that is reset or closed before the response is
-  complete, have the problem type `https://membrane-api.io/problems/gateway` instead of
-  `https://membrane-api.io/problems/internal`.
-
-Adapt clients and monitoring that check for `500` or for the `internal` type.
-
 ## HTTP requests
 
 - The parts of a request line must be separated by exactly one space. A line with two spaces, a
