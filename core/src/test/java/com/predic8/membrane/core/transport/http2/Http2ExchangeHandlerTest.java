@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.transport.http2;
 
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.http.WritingBodyException;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.twitter.hpack.Decoder;
 import com.twitter.hpack.Encoder;
@@ -90,7 +91,7 @@ class Http2ExchangeHandlerTest {
     @Test
     void bodyIsSentThroughASmallConnectionWindow() throws Exception {
         final var streamInfo = openStream(peerSettings.getInitialWindowSize());
-        sender.getConnectionFlowControl().reserve(peerSettings.getInitialWindowSize() - 1, 3);
+        sender.getConnectionFlowControl().reserve(peerSettings.getInitialWindowSize() - 1, new StreamInfo(3, sender, peerSettings, new Settings()));
         final var write = writeBodyAsync(streamInfo);
 
         assertEquals(BODY, receiveBody(streamInfo, length -> {
@@ -208,5 +209,11 @@ class Http2ExchangeHandlerTest {
                 (name, value, sensitive) -> headers.put(new String(name, ISO_8859_1), new String(value, ISO_8859_1)));
         decoder.endHeaderBlock();
         return headers;
+    }
+
+    @Test
+    void streamClosedIsFoundInTheCauseChain() {
+        assertTrue(Http2ExchangeHandler.isStreamClosed(new WritingBodyException(new StreamClosedException("closed"))));
+        assertFalse(Http2ExchangeHandler.isStreamClosed(new WritingBodyException(new IOException("broken pipe"))));
     }
 }

@@ -401,8 +401,9 @@ public class Http2Logic {
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR); // stream is in idle state
         }
 
-        streamInfo.receivedRstStream(rstStream.getErrorCode());
+        // Fails the call first: closing the stream wakes its body writer, which then reports how the call ended.
         messageHandler.handleStreamReset(streamId, rstStream.getErrorCode());
+        streamInfo.receivedRstStream(rstStream.getErrorCode());
         // A refused stream was counted when it was refused.
         if (!streamInfo.isRefused())
             countReset();
