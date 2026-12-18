@@ -342,7 +342,7 @@ class DynamicAdminPageInterceptorTest {
     }
 
     @Test
-    void policyAllowsOnlyScriptsOfTheConsole() {
+    void policyAllowsOnlySameOriginScripts() {
         assertTrue(DynamicAdminPageInterceptor.POLICY.contains("script-src 'self';"));
         assertFalse(DynamicAdminPageInterceptor.POLICY.contains("unsafe-eval"));
         assertTrue(DynamicAdminPageInterceptor.POLICY.contains("frame-ancestors 'none'"));

@@ -62,7 +62,9 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 
 	/**
 	 * Blocks inline scripts and event handlers, so a value that is not escaped cannot run script in the console.
-	 * The pages load all their JavaScript from /admin/. Inline styles stay allowed: they cannot run script.
+	 * The pages load all their JavaScript from /admin/. 'self' is the whole origin, not that path: when the console
+	 * shares its port with other APIs, scripts served by those APIs are allowed too.
+	 * Inline styles stay allowed: they cannot run script.
 	 * jQuery UI's stylesheet uses data: images.
 	 */
 	static final String POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
