@@ -52,6 +52,9 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
  * - What APIs are deployed?
  * - Is the Membrane instance healthy?
  * - Give me a summary about the requests
+ * <p>The MCP server is meant for trusted clients only. Its tools expose the gateway's configuration and the
+ * recorded exchanges, including their bodies. Do not make it reachable for untrusted clients: bind it to a
+ * local interface or protect the API with authentication.</p>
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/10-MCP-Server.yaml">tutorials/mcp/10-MCP-Server.yaml</a>.</p>
  * @topic 10. AI
  * @yaml
