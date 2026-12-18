@@ -384,6 +384,16 @@ class Http2ClientTest {
         assertEquals(200, response.getStatusCode());
     }
 
+    /** Only NO_ERROR says that the response was complete (RFC 9113 §8.1): after another error code, its body may not be. */
+    @Test
+    void responseThenResetWithErrorFailsUploadBlockedByStreamWindow() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.getOutputStream().write(RST_STREAM_1_CANCEL);
+            peer.getOutputStream().flush();
+        });
+    }
+
     @Test
     void unreadableRequestBodyCancelsStream() throws Exception {
         final var router = new DefaultRouter();
