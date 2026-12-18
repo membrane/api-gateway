@@ -534,11 +534,8 @@ public class Http2Logic {
                 throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
             if (isClosed(streamId1)) {
                 // Still in flight when we reset the stream, e.g. request trailers after an early response, or a
-                // response to a call we cancelled. Ignored (RFC 9113 §5.1), but decoded to keep the HPACK dynamic
-                // table in sync.
-                log.debug("Ignoring HEADERS for closed stream {}.", streamId1);
-                decoder.decode(getPackedHeaderStream(readHeaderBlock(headers, streamId1)), (name, value, sensitive) -> {});
-                decoder.endHeaderBlock();
+                // response to a call we cancelled. Ignored (RFC 9113 §5.1).
+                ignoreHeaderBlock(headers, streamId1);
                 return;
             }
             refused = exceedsConcurrentStreamLimit(streamId1);
@@ -549,7 +546,11 @@ public class Http2Logic {
 
         boolean isTrailer = streamInfo.isTrailer();
 
-        streamInfo.receivedHeaders();
+        if (!streamInfo.receivedHeaders()) {
+            // Closed by our reset after this frame's stream was looked up
+            ignoreHeaderBlock(headers, streamId1);
+            return;
+        }
 
         // Priority signaling is deprecated (RFC 9113 §5.3.2) and not used for sending, so only its validity is
         // checked: a stream cannot depend on itself (RFC 9113 §5.3.1).
@@ -585,6 +586,13 @@ public class Http2Logic {
         Header header;
         if (isTrailer) {
             request = streamInfo.getMessage();
+            if (request == null) {
+                // The stream was closed meanwhile, by our reset after our END_STREAM. The block is read already.
+                log.debug("Ignoring trailer for stream {}, closed meanwhile.", streamId1);
+                decoder.decode(getPackedHeaderStream(headerFrames), (name, value, sensitive) -> {});
+                decoder.endHeaderBlock();
+                return;
+            }
             header = new Header();
         } else {
             request = messageHandler.createMessage();
@@ -750,6 +758,13 @@ public class Http2Logic {
 
         if (headers.isEndStream())
             streamInfo.receivedEndStream(false);
+    }
+
+    /** Reads and decodes a header block for a closed stream, to keep the HPACK dynamic table in sync, and drops it. */
+    private void ignoreHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
+        log.debug("Ignoring HEADERS for closed stream {}.", streamId1);
+        decoder.decode(getPackedHeaderStream(readHeaderBlock(headers, streamId1)), (name, value, sensitive) -> {});
+        decoder.endHeaderBlock();
     }
 
     /**

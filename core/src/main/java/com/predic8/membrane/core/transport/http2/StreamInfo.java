@@ -21,6 +21,8 @@ import com.predic8.membrane.core.transport.http2.frame.Frame;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.concurrent.GuardedBy;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.concurrent.LinkedTransferQueue;
@@ -59,6 +61,8 @@ public class StreamInfo {
     private boolean resetForStreamError;
     /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
     private volatile boolean resetPeerAfterEndStream;
+    @GuardedBy("this")
+    private boolean closedByResetAfterEndStream;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -237,7 +241,13 @@ public class StreamInfo {
         }
     }
 
-    public synchronized void receivedHeaders() throws IOException {
+    /**
+     * @return false if the block is to be ignored: we closed the stream with RST_STREAM after our END_STREAM, possibly
+     *         after the receiver looked it up, and frames still in flight are ignored then (RFC 9113 §5.1).
+     */
+    public synchronized boolean receivedHeaders() throws IOException {
+        if (state == StreamState.CLOSED && closedByResetAfterEndStream)
+            return false;
         if (state != StreamState.IDLE && state != StreamState.RESERVED_REMOTE && state != StreamState.RESERVED_LOCAL && state != StreamState.OPEN && state != StreamState.HALF_CLOSED_LOCAL)
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
 
@@ -248,6 +258,7 @@ public class StreamInfo {
             setState(StreamState.HALF_CLOSED_LOCAL);
 
         isTrailer = true;
+        return true;
     }
 
     /** The next HEADERS frame carries the final response rather than a trailer. */
@@ -312,6 +323,7 @@ public class StreamInfo {
     synchronized boolean closeForResetAfterEndStream() {
         if (!resetPeerAfterEndStream || state != StreamState.HALF_CLOSED_LOCAL)
             return false;
+        closedByResetAfterEndStream = true;
         setState(StreamState.CLOSED);
         return true;
     }

@@ -15,12 +15,15 @@
 package com.predic8.membrane.core.transport.http2;
 
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.transport.http2.frame.FatalConnectionException;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
+import com.twitter.hpack.Encoder;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.predic8.membrane.core.http.BodyCollectingMessageObserver.Strategy.ERROR;
 import static com.predic8.membrane.core.transport.http2.frame.DataFrame.FLAG_END_STREAM;
@@ -177,6 +180,43 @@ class StreamInfoTest {
 
         assertFalse(streamInfo.keepsContentLength(2, false));
         assertTrue(streamInfo.keepsContentLength(2, true));
+    }
+
+    /**
+     * The receiver may have looked the stream up just before the frame sender closed it with RST_STREAM after our
+     * END_STREAM. HEADERS still in flight, e.g. request trailers, are ignored then (RFC 9113 §5.1), not a connection error.
+     */
+    @Test
+    void headersAfterOurResetAfterEndStreamAreIgnored() throws Exception {
+        final var stream = openStreamWithSender();
+        stream.resetPeerAfterEndStream();
+        stream.sendEndStream();
+        assertTrue(stream.closeForResetAfterEndStream());
+
+        assertFalse(stream.receivedHeaders());
+        assertNull(stream.getMessage());
+    }
+
+    /** On a stream closed by both END_STREAMs, HEADERS stay a connection error. */
+    @Test
+    void headersOnStreamClosedNormallyAreAConnectionError() throws Exception {
+        final var stream = openStreamWithSender();
+        stream.sendEndStream();
+        stream.receivedEndStream(true);
+
+        assertThrows(FatalConnectionException.class, stream::receivedHeaders);
+    }
+
+    /** A stream that received request HEADERS without END_STREAM. */
+    private static StreamInfo openStreamWithSender() throws IOException {
+        final var settings = new Settings();
+        final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
+        final var sender = new FrameSender(new ByteArrayOutputStream(), new Encoder(4096), settings, streams, "test");
+        final var stream = new StreamInfo(1, sender, settings, settings);
+        streams.put(1, stream);
+        assertTrue(stream.receivedHeaders());
+        stream.setMessage(new Request());
+        return stream;
     }
 
     private void receiveData(String data, boolean endStream) throws IOException {
