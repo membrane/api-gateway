@@ -305,14 +305,17 @@ class FrameSenderTest {
         sender.send(headerFrame(TYPE_HEADERS, 0, 3, new byte[]{(byte) 0x82}));
         final var thread = new Thread(sender);
         thread.start();
-        // Without the rest of the block, the sender would take the DATA meanwhile.
-        assertTrue(idle.await(2, TimeUnit.SECONDS));
-        sender.send(headerFrame(TYPE_CONTINUATION, FLAG_END_HEADERS, 3, new byte[]{(byte) 0x84}));
-        final var deadline = nanoTime() + MILLISECONDS.toNanos(2000);
-        while (!streamInfo.getDataFramesToBeSent().isEmpty() && nanoTime() < deadline)
-            Thread.sleep(10);
-        sender.stop();
-        thread.join(2000);
+        try {
+            // Without the rest of the block, the sender would take the DATA meanwhile.
+            assertTrue(idle.await(2, TimeUnit.SECONDS));
+            sender.send(headerFrame(TYPE_CONTINUATION, FLAG_END_HEADERS, 3, new byte[]{(byte) 0x84}));
+            final var deadline = nanoTime() + MILLISECONDS.toNanos(2000);
+            while (!streamInfo.getDataFramesToBeSent().isEmpty() && nanoTime() < deadline)
+                Thread.sleep(10);
+        } finally {
+            sender.stop();
+            thread.join(2000);
+        }
 
         assertEquals(List.of(TYPE_HEADERS, TYPE_CONTINUATION, TYPE_DATA), frameTypes(out.toByteArray()));
     }
