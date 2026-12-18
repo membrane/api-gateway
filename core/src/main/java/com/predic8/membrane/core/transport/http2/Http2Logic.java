@@ -121,6 +121,12 @@ public class Http2Logic {
     final Settings peerSettings = new Settings();
     private final List<Settings> wantedSettings = new ArrayList<>();
     final Map<Integer, StreamInfo> streams = new ConcurrentHashMap<>();
+    /**
+     * Held while a stream is created and registered, and while a SETTINGS_INITIAL_WINDOW_SIZE change is applied. So each
+     * stream gets every change exactly once: in its initial window, or as a delta. On the client, streams are opened
+     * on caller threads, while the receiver thread applies SETTINGS.
+     */
+    private final Object initialWindowSizeLock = new Object();
     private final ExecutorService executor;
     private final Http2MessageHandler messageHandler;
     final AtomicInteger nextClientStreamId = new AtomicInteger(1);
@@ -184,6 +190,15 @@ public class Http2Logic {
         sb.append(":");
         sb.append(sourceSocket.getPort());
         return sb.toString();
+    }
+
+    /** Creates a stream and registers it, see {@link #initialWindowSizeLock}. */
+    StreamInfo openStream(int streamId) {
+        synchronized (initialWindowSizeLock) {
+            final var streamInfo = new StreamInfo(streamId, sender, peerSettings, ourSettings);
+            streams.put(streamId, streamInfo);
+            return streamInfo;
+        }
     }
 
     public void handle() throws IOException, EndOfStreamException {
@@ -536,8 +551,7 @@ public class Http2Logic {
             if (isClosed(streamId1))
                 throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
             refused = exceedsConcurrentStreamLimit(streamId1);
-            streamInfo = new StreamInfo(streamId1, sender, peerSettings, ourSettings);
-            streams.put(streamId1, streamInfo);
+            streamInfo = openStream(streamId1);
         }
         highestPeerStreamId = Math.max(highestPeerStreamId, streamId1);
 
@@ -990,15 +1004,17 @@ public class Http2Logic {
                 case ID_SETTINGS_INITIAL_WINDOW_SIZE -> {
                     if (settingsValue > Integer.MAX_VALUE)
                         throw new FatalConnectionException(ERROR_FLOW_CONTROL_ERROR);
-                    int delta = (int) settingsValue - peerSettings.getInitialWindowSize();
-                    for (StreamInfo si : streams.values()) {
-                        if (!si.getPeerFlowControl().tryIncrement(delta)) {
-                            log.info("Closing HTTP/2 connection from {}: SETTINGS_INITIAL_WINDOW_SIZE makes the window of stream {} exceed 2^31-1 (RFC 9113 §6.9.2).",
-                                    remoteAddr, si.getStreamId());
-                            throw new FatalConnectionException(ERROR_FLOW_CONTROL_ERROR);
+                    synchronized (initialWindowSizeLock) {
+                        int delta = (int) settingsValue - peerSettings.getInitialWindowSize();
+                        for (StreamInfo si : streams.values()) {
+                            if (!si.getPeerFlowControl().tryIncrement(delta)) {
+                                log.info("Closing HTTP/2 connection from {}: SETTINGS_INITIAL_WINDOW_SIZE makes the window of stream {} exceed 2^31-1 (RFC 9113 §6.9.2).",
+                                        remoteAddr, si.getStreamId());
+                                throw new FatalConnectionException(ERROR_FLOW_CONTROL_ERROR);
+                            }
                         }
+                        peerSettings.setInitialWindowSize((int) settingsValue);
                     }
-                    peerSettings.setInitialWindowSize((int) settingsValue);
                 }
                 case ID_SETTINGS_MAX_HEADER_LIST_SIZE -> {
                     if (settingsValue > Integer.MAX_VALUE)
