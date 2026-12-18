@@ -354,8 +354,10 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return switch (id) {
                 case null -> responseId.isNull();
                 case String text -> responseId.isTextual() && text.equals(responseId.textValue());
-                // Clients may match 1.0 or 1e0 to the request id 1. Too large to be finite, 1e400 cannot be compared as a decimal
-                case Number number -> responseId.isNumber() && Double.isFinite(responseId.doubleValue())
+                // Clients may match 1.0 or 1e0 to the request id 1. A fraction is read as a double, so it is compared
+                // as clients in JavaScript compare it: beyond 2^53, it would otherwise miss ids they take as equal
+                case Number number when responseId.isFloatingPointNumber() -> responseId.doubleValue() == number.doubleValue();
+                case Number number -> responseId.isNumber()
                         && responseId.decimalValue().compareTo(BigDecimal.valueOf(number.longValue())) == 0;
                 default -> false;
             };

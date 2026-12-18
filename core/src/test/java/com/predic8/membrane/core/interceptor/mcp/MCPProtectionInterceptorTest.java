@@ -673,6 +673,24 @@ class MCPProtectionInterceptorTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"9007199254740993.0", "9.007199254740993E15"})
+    void filtersEventStreamToolsListResponseWithFractionalIdBeyondDoublePrecision(String id) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        // 2^53 + 1: read as a double, as clients in JavaScript do, it equals the response id
+        final var exc = toolsListExchange((Object) 9007199254740993L);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n".formatted(id)
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertFalse(body.contains("admin.delete"), body);
+        assertTrue(body.contains("public.info"), body);
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"1.5", "\"1\"", "18446744073709551617", "1e400", "-1e400"})
     void leavesEventStreamResponseForNumericallyDifferentIdUnchanged(String id) throws Exception {
         final var interceptor = interceptor("tools:\n  - deny: '.*'");
