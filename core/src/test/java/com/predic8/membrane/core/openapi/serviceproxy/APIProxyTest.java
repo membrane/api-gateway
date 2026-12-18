@@ -13,19 +13,32 @@
    limitations under the License. */
 package com.predic8.membrane.core.openapi.serviceproxy;
 
+import com.predic8.membrane.core.proxies.ServiceProxy;
+import com.predic8.membrane.core.proxies.ServiceProxyKey;
+import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.router.TestRouter;
 import com.predic8.membrane.core.util.ConfigurationException;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPISpec.YesNoOpenAPIOption.YES;
+import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.MANUAL;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.openapi.util.OpenAPITestUtils.createProxy;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
+import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static org.junit.jupiter.api.Assertions.*;
 
 class APIProxyTest {
@@ -84,7 +97,7 @@ class APIProxyTest {
     }
 
     @Test
-    void xApiId() {
+    void xApiIdDoesNotNameTheApi() {
         var p = new APIProxy();
         p.apiRecords = Map.of(
                 "id1", new OpenAPIRecord(new OpenAPI().info(new Info().title("Test-API")), new OpenAPISpec()),
@@ -92,7 +105,140 @@ class APIProxyTest {
         );
         p.apiRecords.values().iterator().next().getApi().getInfo().addExtension("x-api-id", "Foo");
         p.setName(p.assignOpenAPIName());
-        assertEquals("Foo", p.getName());
+        assertEquals("Test-API +1 more", p.getName());
+    }
+
+    @Test
+    void idIsTakenFromXApiId(@TempDir Path dir) throws IOException {
+        final var proxy = apiProxy(2000, ordersSpec(dir, "order-api"));
+        proxy.init(new DummyTestRouter());
+        assertEquals("order-api", proxy.getId());
+        assertEquals("Orders", proxy.getName());
+    }
+
+    @Test
+    void configuredIdWinsOverXApiId(@TempDir Path dir) throws IOException {
+        final var proxy = apiProxy(2000, ordersSpec(dir, "order-api"));
+        proxy.setId("orders");
+        proxy.init(new DummyTestRouter());
+        assertEquals("orders", proxy.getId());
+    }
+
+    @Test
+    void xApiIdThatIsNoValidIdIsIgnored(@TempDir Path dir) throws IOException {
+        final var proxy = apiProxy(2000, ordersSpec(dir, "Order API"));
+        proxy.init(new DummyTestRouter());
+        assertNull(proxy.getId());
+        assertEquals("Orders", proxy.getName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.10", "42", "true"})
+    void xApiIdThatIsNoStringIsIgnored(String unquoted, @TempDir Path dir) throws IOException {
+        final var proxy = apiProxy(2000, specWithRawXApiId(dir, "orders.yml", "Orders", unquoted, "/orders"));
+        proxy.init(new DummyTestRouter());
+        assertNull(proxy.getId());
+    }
+
+    @Test
+    void noIdIsTakenFromSeveralOpenAPIDocuments(@TempDir Path dir) throws IOException {
+        final var proxy = apiProxy(2000, ordersSpec(dir, "order-api"), spec(dir, "billing.yml", "Billing", "billing-api", "/billing"));
+        proxy.init(new DummyTestRouter());
+        assertNull(proxy.getId());
+    }
+
+    @Test
+    void xApiIdThatIsTheIdOfAnotherProxyIsRejected(@TempDir Path dir) throws IOException {
+        final var router = new DummyTestRouter();
+        final var other = new ServiceProxy(new ServiceProxyKey(2001), null, 0);
+        other.setId("order-api");
+        router.getRuleManager().addProxy(other, MANUAL);
+        final var proxy = apiProxy(2000, ordersSpec(dir, "order-api"));
+        router.getRuleManager().addProxy(proxy, MANUAL);
+
+        final var e = assertThrows(ConfigurationException.class, () -> proxy.init(router));
+        assertTrue(e.getMessage().contains("'order-api'"), e.getMessage());
+        assertTrue(e.getMessage().contains("x-api-id"), e.getMessage());
+        assertNull(proxy.getId());
+    }
+
+    @Test
+    void sameXApiIdInTwoApisStopsStartup(@TempDir Path dir) throws Exception {
+        final var spec = ordersSpec(dir, "order-api");
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: %d
+                  openapi:
+                    - location: %s
+                ---
+                api:
+                  port: %d
+                  openapi:
+                    - location: %s
+                """.formatted(freePort(), spec.location, freePort(), spec.location));
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            final var e = assertThrows(ConfigurationException.class, router::init);
+            assertTrue(e.getMessage().contains("'order-api'"), e.getMessage());
+        } finally {
+            router.stop();
+        }
+    }
+
+    @Test
+    void replacementKeepsTheIdFromXApiId(@TempDir Path dir) throws IOException {
+        final var router = new TestRouter();
+        try {
+            router.init();
+            final var proxy = apiProxy(2000, ordersSpec(dir, "order-api"));
+            router.getRuleManager().addProxy(proxy, MANUAL);
+            proxy.init(router);
+
+            final var replacement = apiProxy(2000, ordersSpec(dir, "order-api"));
+            router.getRuleManager().replaceRule(proxy, replacement);
+
+            assertEquals("order-api", replacement.getId());
+            assertSame(replacement, router.getRuleManager().getRuleByIdOrName("order-api", APIProxy.class));
+        } finally {
+            router.stop();
+        }
+    }
+
+    private static APIProxy apiProxy(int port, OpenAPISpec... specs) {
+        final var proxy = new APIProxy();
+        proxy.setOpenapi(List.of(specs));
+        proxy.setKey(new APIProxyKey(port));
+        return proxy;
+    }
+
+    private static OpenAPISpec ordersSpec(Path dir, String xApiId) throws IOException {
+        return spec(dir, "orders.yml", "Orders", xApiId, "/orders");
+    }
+
+    private static OpenAPISpec spec(Path dir, String file, String title, String xApiId, String basePath) throws IOException {
+        return specWithRawXApiId(dir, file, title, "\"" + xApiId + "\"", basePath);
+    }
+
+    private static OpenAPISpec specWithRawXApiId(Path dir, String file, String title, String xApiId, String basePath) throws IOException {
+        final var spec = new OpenAPISpec();
+        spec.location = Files.writeString(dir.resolve(file), """
+                openapi: 3.0.3
+                info:
+                  title: %s
+                  version: 1.0.0
+                  x-api-id: %s
+                servers:
+                  - url: http://localhost:3000%s
+                paths:
+                  /items:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                """.formatted(title, xApiId, basePath)).toString();
+        return spec;
     }
 
     @Test
