@@ -141,8 +141,8 @@ public class AdminPageBuilder extends Html {
         script().attr("type", "text/javascript").src("/admin/jquery-ui/js/jquery-ui-1.13.2.custom.min.js").end();
         script().attr("type", "text/javascript").src("/admin/formValidator/jquery.validationEngine-en.js").end();
         script().attr("type", "text/javascript").src("/admin/formValidator/jquery.validationEngine.js").end();
-        script().attr("type", "text/javascript").raw("var relativeRootPath=\"" + StringEscapeUtils.escapeEcmaScript(relativeRootPath) + "\";").end();
-        script().attr("type", "text/javascript").src("/admin/js/membrane.js").end();
+        // The Content-Security-Policy blocks inline scripts: membrane.js reads the path from this attribute.
+        script().attr("type", "text/javascript").src("/admin/js/membrane.js").attr("data-relative-root-path", relativeRootPath).end();
         createMetaElements();
         end();
     }
@@ -518,7 +518,6 @@ public class AdminPageBuilder extends Html {
         }
         end();
         end();
-        script().raw("$(document).ready(function() { $('.nodesTable').dataTable({'bJQueryUI': true, \"bPaginate\": false}); } );").end();
     }
 
     private String getStatusString(Node n) {
@@ -652,68 +651,32 @@ public class AdminPageBuilder extends Html {
             longDescription = longDescription.replaceAll("\"/admin", "\"" + relativeRootPath + "/admin");
 
             String did = "d" + id;
-            div().id(did).style("border: 1px solid black; padding:8px 5px; margin: 10px;overflow-x: auto; background-color: #FFC04F;" +
+            div().id(did).classAttr("mb-interceptor").style("border: 1px solid black; padding:8px 5px; margin: 10px;overflow-x: auto; background-color: #FFC04F;" +
                                 (columnSpan == 1 ? "width: 299px;" : "width: 630px;") + (noMarginTop ? "margin-top: 0px;" : ""));
 
-            String iid = "i" + id;
-            div().id("i" + id);
+            div().id("i" + id).classAttr("mb-interceptor-icons");
             createHelpIcon(i);
             if (!shortDescription.isEmpty() && !longDescription.equals(shortDescription)) {
                 createExpandIcon(id);
             }
             end();
-            createShowIconsScript(did, iid);
 
             div().classAttr("name");
             text(i.getDisplayName());
             end();
             if (!shortDescription.isEmpty()) {
                 div().style("padding-top: 4px;");
-                String sid = "s" + id;
-                div().id(sid);
+                final var expandable = !longDescription.equals(shortDescription);
+                div().id("s" + id).classAttr("mb-interceptor-short");
                 raw(shortDescription);
-                if (!longDescription.equals(shortDescription)) {
-                    String aid = "a" + id;
-                    String lid = "l" + id;
-                    String eid = "e" + id;
-                    String cid = "c" + id;
-                    a().id(aid).href("#").text("...").end();
-                    end();
-                    div().id(lid).style("margin: 0px;");
+                if (expandable)
+                    a().id("a" + id).classAttr("mb-interceptor-more").href("#").text("...").end();
+                end();
+                if (expandable) {
+                    div().id("l" + id).classAttr("mb-interceptor-long").style("margin: 0px;");
                     raw(longDescription);
                     end();
-                    script();
-                    raw("jQuery(document).ready(function() {\r\n" +
-                        "  jQuery(\"#" + eid + "\").css('cursor', 'pointer');\r\n" +
-                        "  jQuery(\"#" + cid + "\").css('cursor', 'pointer');\r\n" +
-                        "  jQuery(\"#" + lid + "\").hide();\r\n" +
-                        "  jQuery(\"#" + cid + "\").hide();\r\n" +
-                        "  jQuery(\"#" + eid + "\").click(function()\r\n" +
-                        "  {\r\n" +
-                        "    jQuery(\"#" + sid + "\").hide();\r\n" +
-                        "    jQuery(\"#" + lid + "\").slideToggle(500);\r\n" +
-                        "    jQuery(\"#" + eid + "\").hide();\r\n" +
-                        "    jQuery(\"#" + cid + "\").show();\r\n" +
-                        "  });\r\n" +
-                        "  jQuery(\"#" + aid + "\").click(function()\r\n" +
-                        "  {\r\n" +
-                        "    jQuery(\"#" + sid + "\").hide();\r\n" +
-                        "    jQuery(\"#" + lid + "\").slideToggle(500);\r\n" +
-                        "    jQuery(\"#" + eid + "\").hide();\r\n" +
-                        "    jQuery(\"#" + cid + "\").show();\r\n" +
-                        "  });\r\n" +
-                        "  jQuery(\"#" + cid + "\").click(function()\r\n" +
-                        "  {\r\n" +
-                        "    jQuery(\"#" + sid + "\").show();\r\n" +
-                        "    jQuery(\"#" + lid + "\").slideToggle(500);\r\n" +
-                        "    jQuery(\"#" + cid + "\").hide();\r\n" +
-                        "    jQuery(\"#" + eid + "\").show();\r\n" +
-                        "  });\r\n" +
-                        "});\r\n" +
-                        "</script>\r\n" +
-                        "\r\n");
                 }
-                end();
                 end();
             }
             end();
@@ -723,10 +686,10 @@ public class AdminPageBuilder extends Html {
 
     private void createExpandIcon(String id) {
         div().style("float:right;");
-        span().id("e" + id).classAttr("ui-icon ui-icon-triangle-1-w").title("expand").end();
+        span().id("e" + id).classAttr("mb-interceptor-expand ui-icon ui-icon-triangle-1-w").title("expand").end();
         end();
         div().style("float:right;");
-        span().id("c" + id).classAttr("ui-icon ui-icon-triangle-1-s").title("collapse").end();
+        span().id("c" + id).classAttr("mb-interceptor-collapse ui-icon ui-icon-triangle-1-s").title("collapse").end();
         end();
     }
 
@@ -739,21 +702,6 @@ public class AdminPageBuilder extends Html {
             end();
             end();
         }
-    }
-
-    private void createShowIconsScript(String did, String iid) {
-        script();
-        raw("jQuery(document).ready(function() {\r\n" +
-            "  jQuery(\"#" + iid + "\").hide();\r\n" +
-            "  jQuery(\"#" + did + "\").hover(function()\r\n" +
-            "  {\r\n" +
-            "    jQuery(\"#" + iid + "\").show();\r\n" +
-            "  }, function()\r\n" +
-            "  {\r\n" +
-            "    jQuery(\"#" + iid + "\").hide();\r\n" +
-            "  });\r\n" +
-            "});\r\n");
-        end();
     }
 
     /**

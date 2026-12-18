@@ -74,6 +74,18 @@ class AdminRESTInterceptorTest {
      * only the one on the first field line.
      */
     @Test
+    void beautifiedBodyCarriesContentSecurityPolicy() throws Exception {
+        final var exc = post("/foo").contentType("text/xml").body("<a>b</a>").buildExchange();
+        store.snap(exc, REQUEST);
+
+        final var res = interceptor.getBeautifiedBody(params("/admin/web/exchanges/%d/request/body".formatted(exc.getId()),
+                "/admin/web/exchanges/(-?\\d+)/(response|request)/body"), "");
+
+        assertEquals(200, res.getStatusCode());
+        assertEquals(DynamicAdminPageInterceptor.POLICY, res.getHeader().getFirstValue(CONTENT_SECURITY_POLICY));
+    }
+
+    @Test
     void storedBodyKeepsAllContentCodings() throws Exception {
         final var exc = post("/foo").body("encoded")
                 .header(CONTENT_ENCODING, "gzip")

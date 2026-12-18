@@ -16,6 +16,7 @@ package com.predic8.membrane.core.interceptor.administration;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.balancer.Balancer;
 import com.predic8.membrane.core.interceptor.balancer.BalancerUtil;
 import com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor;
@@ -32,6 +33,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.URLEncoder;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.balancer.Balancer.DEFAULT_NAME;
@@ -314,7 +316,60 @@ class DynamicAdminPageInterceptorTest {
     void callPageLoadsExchangeWithNumericId() throws Exception {
         final var exc = dispatch(Request.get("/admin/call?id=42"));
         assertEquals(200, exc.getResponse().getStatusCode());
-        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("membrane.loadExchange(42);"));
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("<div id=\"exchangeTab\" data-exchange-id=\"42\">"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/admin", "/admin/proxy", "/admin/service-proxy/show?name=victim%3A3999", "/admin/transport",
+            "/admin/system", "/admin/balancers", "/admin/clusters?balancer=" + DEFAULT_NAME,
+            "/admin/clusters/show?balancer=" + DEFAULT_NAME + "&cluster=" + DEFAULT_NAME,
+            "/admin/node/show?balancer=" + DEFAULT_NAME + "&cluster=" + DEFAULT_NAME + "&host=localhost&port=8080",
+            "/admin/node/sessions?balancer=" + DEFAULT_NAME + "&cluster=" + DEFAULT_NAME + "&host=localhost&port=8080",
+            "/admin/statistics", "/admin/streams", "/admin/calls", "/admin/call?id=1", "/admin/clients", "/admin/about",
+    })
+    void pagesAreServedWithContentSecurityPolicyAndWithoutInlineScript(String pathQuery) throws Exception {
+        addBalancer().up(DEFAULT_NAME, "localhost", 8080);
+        addDescribedInterceptor();
+
+        final var response = dispatch(Request.get(pathQuery)).getResponse();
+        final var body = response.getBodyAsStringDecoded();
+
+        assertEquals(200, response.getStatusCode(), body);
+        assertEquals(DynamicAdminPageInterceptor.POLICY, response.getHeader().getFirstValue(CONTENT_SECURITY_POLICY));
+        assertFalse(Pattern.compile("<script(?![^>]*\\ssrc=)").matcher(body).find(), body);
+        assertFalse(Pattern.compile("<[a-z][^>]*\\son[a-z]+=").matcher(body).find(), body);
+    }
+
+    @Test
+    void policyAllowsOnlyScriptsOfTheConsole() {
+        assertTrue(DynamicAdminPageInterceptor.POLICY.contains("script-src 'self';"));
+        assertFalse(DynamicAdminPageInterceptor.POLICY.contains("unsafe-eval"));
+        assertTrue(DynamicAdminPageInterceptor.POLICY.contains("frame-ancestors 'none'"));
+    }
+
+    @Test
+    void scriptGetsRelativeRootPathFromAttribute() throws Exception {
+        final var body = dispatch(Request.get("/admin/service-proxy/show?name=victim%3A3999")).getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("src=\"../../admin/js/membrane.js\" data-relative-root-path=\"../..\""), body);
+    }
+
+    private void addDescribedInterceptor() {
+        final var proxy = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", 3992, null), "localhost", 80);
+        proxy.setName("described");
+        proxy.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public String getShortDescription() {
+                return "short";
+            }
+
+            @Override
+            public String getLongDescription() {
+                return "long";
+            }
+        });
+        proxy.init(router);
+        router.getRuleManager().addProxy(proxy, MANUAL);
     }
 
     private Balancer addBalancer() {
