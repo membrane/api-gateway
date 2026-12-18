@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.transport.http.client.protocol;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.transport.http.Connection;
@@ -93,6 +94,58 @@ class Http1ProtocolHandlerTest {
             handler.checkUpgradeResponse(exc);
 
             assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        /**
+         * A server may only switch to a protocol the client asked for (RFC 9110 §7.8). What follows a 101 is not
+         * HTTP, so the connection cannot be used for the next request.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\n\r\n"})
+        void switchNotAskedForIsRejected(String response) throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(response), new CollectingOutputStream());
+            final var exc = get("/foo").buildExchange();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection(), "a closed connection must not be reused");
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        @Test
+        void switchToAnotherProtocolThanAllowedIsRejected() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"), new CollectingOutputStream());
+            final var exc = webSocketUpgrade();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        @Test
+        void allowedSwitchKeepsConnection() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"), new CollectingOutputStream());
+            final var exc = webSocketUpgrade();
+            exc.setTargetConnection(ct.con());
+
+            handler.handle(exc, ct, new HostColonPort("localhost", 8080));
+
+            verify(ct.con(), never()).close();
+            assertSame(ct.con(), exc.getTargetConnection());
+            assertEquals("websocket", exc.getProperty(UPGRADED_PROTOCOL, String.class));
+        }
+
+        private static Exchange webSocketUpgrade() throws Exception {
+            final var exc = get("/ws").header(CONNECTION, UPGRADE).header(UPGRADE, "websocket").buildExchange();
+            exc.setProperty(ALLOW_WEBSOCKET, TRUE);
+            return exc;
         }
 
         private static Response switchingProtocols(String connection, String upgrade) {

@@ -113,6 +113,19 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         // Only HTTP 1?
         checkUpgradeResponse(exchange);
+        rejectSwitchNotAskedFor(exchange, ct.con());
+    }
+
+    /**
+     * A server may only switch to a protocol the request asked for (RFC 9110, section 7.8), and Membrane only relays
+     * the upgrades the API allows. What follows any other 101 is not HTTP, so the connection is closed: read as the
+     * response to the next request, it would answer a request it does not belong to.
+     */
+    private static void rejectSwitchNotAskedFor(Exchange exchange, Connection connection) {
+        if (exchange.getResponse().getStatusCode() != 101 || exchange.getProperty(UPGRADED_PROTOCOL) != null)
+            return;
+        detachAndClose(exchange, connection);
+        throw new MalformedHeaderException("The backend switched to a protocol the request did not ask for or that the API does not allow.");
     }
 
     /**
