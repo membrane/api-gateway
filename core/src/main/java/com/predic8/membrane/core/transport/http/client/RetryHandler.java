@@ -24,6 +24,7 @@ import com.predic8.membrane.core.transport.http.ConnectTimeoutException;
 import com.predic8.membrane.core.transport.http.EOFWhileReadingFirstLineException;
 import com.predic8.membrane.core.transport.http.LineTooLongException;
 import com.predic8.membrane.core.transport.http.NoResponseException;
+import com.predic8.membrane.core.transport.http2.HeaderListTooLargeException;
 import com.predic8.membrane.core.transport.http2.StreamNotProcessedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -262,6 +263,12 @@ public class RetryHandler {
         if (e instanceof StreamNotProcessedException) {
             log.debug("{} did not process the request: {}", dest, e.getMessage());
             return false;
+        }
+        // The request header fields exceed the limit the backend announced, so the request was not sent. Another node
+        // may accept them, but the same node would refuse them again. Safe for any method.
+        if (e instanceof HeaderListTooLargeException) {
+            log.warn("Request to {} not sent: {}", uriForLog(dest), e.getMessage());
+            return attempt + 1 >= exc.getDestinations().size();
         }
         // The socket read took too long and exceeded the configured timeout. No data was received
         // from the server in time, but the request may already have been processed.

@@ -19,7 +19,8 @@ public class Settings {
     private int headerTableSize = 4096;
     private int maxConcurrentStreams = -1; // initially, there is no limit
     private int initialWindowSize = 65535;
-    private int maxHeaderListSize = -1; // initially, there is no limit
+    /** PeerSettings: written on the receiver thread, read while header blocks are encoded. */
+    private volatile int maxHeaderListSize = -1; // initially, there is no limit
     private int enablePush = 1;
 
     public Settings() {

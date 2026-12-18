@@ -197,6 +197,46 @@ class Http2ExchangeHandlerTest {
         }
     }
 
+    /**
+     * A header list over the peer's SETTINGS_MAX_HEADER_LIST_SIZE is refused before anything is encoded: the encoder's
+     * dynamic table stays as the peer's decoder knows it.
+     */
+    @Test
+    void headerListOverPeerLimitIsRefusedBeforeEncoding() throws Exception {
+        final var peerSettings = new Settings();
+        peerSettings.setMaxHeaderListSize(200);
+        final var encoder = new Encoder(4096);
+        final var request = get("/foo").header("Host", "example.com").header("X-Big", "x".repeat(200)).build();
+
+        assertThrows(HeaderListTooLargeException.class,
+                () -> createHeadersFrames(request, request.getHeader(), 1, encoder, peerSettings, false));
+
+        // A decoder that never saw the refused block decodes the next one: no table entry was added.
+        final var next = get("/bar").header("Host", "example.com").build();
+        final var headersFrame = createHeadersFrames(next, next.getHeader(), 3, encoder, peerSettings, false).getFirst().asHeaders();
+        final var headers = new LinkedHashMap<String, String>();
+        final var decoder = new Decoder(8192, 4096);
+        decoder.decode(new ByteArrayInputStream(headersFrame.getContent(), headersFrame.getHeaderBlockStartIndex(),
+                        headersFrame.getHeaderBlockLength()),
+                (name, value, sensitive) -> headers.put(new String(name, ISO_8859_1), new String(value, ISO_8859_1)));
+        decoder.endHeaderBlock();
+        assertEquals("/bar", headers.get(":path"));
+        assertEquals("example.com", headers.get(":authority"));
+    }
+
+    @Test
+    void headerListAtPeerLimitIsSent() throws Exception {
+        final var request = get("/foo").build();
+        // :method GET, :scheme https, :path /foo: 7 + 3 + 7 + 5 + 5 + 4 + 3 * 32 = 127 bytes (RFC 9113 §6.5.2)
+        final var peerSettings = new Settings();
+        peerSettings.setMaxHeaderListSize(127);
+        assertEquals(1, createHeadersFrames(request, request.getHeader(), 1, new Encoder(4096), peerSettings, false).size());
+
+        peerSettings.setMaxHeaderListSize(126);
+        assertThrows(HeaderListTooLargeException.class,
+                () -> createHeadersFrames(request, request.getHeader(), 1, new Encoder(4096), peerSettings, false));
+    }
+
     private static Map<String, String> encodeRequestHeaders(Request request) throws IOException {
         final var frames = createHeadersFrames(request, request.getHeader(), 1, new Encoder(4096), new Settings(), false);
         assertEquals(1, frames.size());

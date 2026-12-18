@@ -347,6 +347,22 @@ public class Http2ClientServerTest {
         assertRejectedWith431(70, 1000);
     }
 
+    /**
+     * A response over the client's SETTINGS_MAX_HEADER_LIST_SIZE would be dropped by the client, or make it close the
+     * connection (RFC 9113 §6.5.2). The server answers 502 instead, and the connection stays usable.
+     */
+    @Test
+    void responseOverClientMaxHeaderListSizeIsAnsweredWith502() throws Exception {
+        final var builder = Response.ok("too large");
+        for (var i = 0; i < 70; i++)
+            builder.header("x-large-" + i, largeHeaderValue(i));
+        final var r = testGet(builder.build());
+
+        assertEquals(502, r.getStatusCode());
+        assertNull(r.getHeader().getFirstValue("x-large-0"));
+        test200("still usable");
+    }
+
     private void assertRejectedWith431(int fields, int valueLength) throws Exception {
         this.response = Response.ok().build();
         final var reached = new CopyOnWriteArrayList<Request>();

@@ -207,7 +207,14 @@ public class Http2Client implements Runnable, AutoCloseable {
             logic.streams.put(streamId, streamInfo);
             streamOpened = true;
 
-            logic.sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(exc.getRequest(), exc.getRequest().getHeader(), streamId, encoder, peerSettings, false));
+            try {
+                logic.sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(exc.getRequest(), exc.getRequest().getHeader(), streamId, encoder, peerSettings, false));
+            } catch (HeaderListTooLargeException e) {
+                // Nothing was sent, so the stream is still idle: it must not be reset, only forgotten.
+                logic.streams.remove(streamId);
+                streamOpened = false;
+                throw e;
+            }
 
             writeMessageBody(streamId, streamInfo, logic.sender, logic.peerSettings, logic.peerFlowControl, exc.getRequest(), retainBody);
 
