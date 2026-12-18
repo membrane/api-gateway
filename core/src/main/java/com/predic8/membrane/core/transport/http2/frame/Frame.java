@@ -93,7 +93,32 @@ public class Frame {
                 readByte(stream) << 16 |
                 readByte(stream) << 8 |
                 readByte(stream);
+        // Before the payload is parsed, e.g. for logging: the frame classes read their fields without checking.
+        if (!hasValidLength(type, flags, length))
+            throw new FatalConnectionException(Error.ERROR_FRAME_SIZE_ERROR);
         content = ByteUtil.readByteArray(stream, length); // TODO: allocates a new byte[]
+    }
+
+    /**
+     * Whether the payload holds the fields that the frame's type and flags require, a connection error of type
+     * FRAME_SIZE_ERROR otherwise (RFC 9113 §4.2). Frames of a fixed size have to have exactly that size.
+     */
+    static boolean hasValidLength(int type, int flags, int length) {
+        return switch (type) {
+            case TYPE_DATA -> length >= padLengthField(flags);
+            case TYPE_HEADERS -> length >= padLengthField(flags) + ((flags & HeadersFrame.FLAG_PRIORITY) != 0 ? 5 : 0);
+            case TYPE_PUSH_PROMISE -> length >= padLengthField(flags) + 4;
+            case TYPE_PRIORITY -> length == 5;
+            case TYPE_RST_STREAM, TYPE_WINDOW_UPDATE -> length == 4;
+            case TYPE_PING -> length == 8;
+            case TYPE_GOAWAY -> length >= 8;
+            default -> true;
+        };
+    }
+
+    /** DATA, HEADERS and PUSH_PROMISE use the same PADDED flag. */
+    private static int padLengthField(int flags) {
+        return (flags & HeadersFrame.FLAG_PADDED) != 0 ? 1 : 0;
     }
 
     /**
