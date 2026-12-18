@@ -69,10 +69,6 @@ class AdminRESTInterceptorTest {
         assertEquals("sandbox", res.getHeader().getFirstValue(CONTENT_SECURITY_POLICY));
     }
 
-    /**
-     * The stored body is served as received, so the download has to declare every coding, not
-     * only the one on the first field line.
-     */
     @Test
     void beautifiedBodyCarriesContentSecurityPolicy() throws Exception {
         final var exc = post("/foo").contentType("text/xml").body("<a>b</a>").buildExchange();
@@ -85,6 +81,10 @@ class AdminRESTInterceptorTest {
         assertEquals(DynamicAdminPageInterceptor.POLICY, res.getHeader().getFirstValue(CONTENT_SECURITY_POLICY));
     }
 
+    /**
+     * The stored body is served as received, so the download has to declare every coding, not
+     * only the one on the first field line.
+     */
     @Test
     void storedBodyKeepsAllContentCodings() throws Exception {
         final var exc = post("/foo").body("encoded")
