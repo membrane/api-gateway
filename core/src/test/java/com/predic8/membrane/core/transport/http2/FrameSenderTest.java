@@ -287,7 +287,14 @@ class FrameSenderTest {
     void dataDoesNotGetIntoAHeaderBlock() throws Exception {
         final var settings = new Settings();
         final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
-        final var out = new ByteArrayOutputStream();
+        // The sender flushes when it finds no frame to send: by then it has written everything it may.
+        final var idle = new CountDownLatch(1);
+        final var out = new ByteArrayOutputStream() {
+            @Override
+            public void flush() {
+                idle.countDown();
+            }
+        };
         final var sender = new FrameSender(out, new Encoder(4096), settings, streams, "test");
         final var streamInfo = new StreamInfo(1, sender, settings, settings);
         streams.put(1, streamInfo);
@@ -299,7 +306,7 @@ class FrameSenderTest {
         final var thread = new Thread(sender);
         thread.start();
         // Without the rest of the block, the sender would take the DATA meanwhile.
-        Thread.sleep(100);
+        assertTrue(idle.await(2, TimeUnit.SECONDS));
         sender.send(headerFrame(TYPE_CONTINUATION, FLAG_END_HEADERS, 3, new byte[]{(byte) 0x84}));
         final var deadline = nanoTime() + MILLISECONDS.toNanos(2000);
         while (!streamInfo.getDataFramesToBeSent().isEmpty() && nanoTime() < deadline)
