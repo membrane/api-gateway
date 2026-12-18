@@ -673,10 +673,10 @@ class MCPProtectionInterceptorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"9007199254740993.0", "9.007199254740993E15"})
-    void filtersEventStreamToolsListResponseWithFractionalIdBeyondDoublePrecision(String id) throws Exception {
+    @ValueSource(strings = {"9007199254740993.0", "9.007199254740993E15", "9007199254740992"})
+    void filtersEventStreamToolsListResponseWithIdBeyondDoublePrecision(String id) throws Exception {
         final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
-        // 2^53 + 1: read as a double, as clients in JavaScript do, it equals the response id
+        // 2^53 + 1: read as a double, as servers and clients in JavaScript do, it equals the response id
         final var exc = toolsListExchange((Object) 9007199254740993L);
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
 

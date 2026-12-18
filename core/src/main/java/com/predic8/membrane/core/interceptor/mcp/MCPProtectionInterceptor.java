@@ -34,7 +34,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -354,11 +353,9 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return switch (id) {
                 case null -> responseId.isNull();
                 case String text -> responseId.isTextual() && text.equals(responseId.textValue());
-                // Clients may match 1.0 or 1e0 to the request id 1. A fraction is read as a double, so it is compared
-                // as clients in JavaScript compare it: beyond 2^53, it would otherwise miss ids they take as equal
-                case Number number when responseId.isFloatingPointNumber() -> responseId.doubleValue() == number.doubleValue();
-                case Number number -> responseId.isNumber()
-                        && responseId.decimalValue().compareTo(BigDecimal.valueOf(number.longValue())) == 0;
+                // Compared as doubles, as servers and clients in JavaScript compare them: 1.0 and 1e0 match the request
+                // id 1, and beyond 2^53 a server may answer with the rounded id. Matching too much only filters more
+                case Number number -> responseId.isNumber() && responseId.doubleValue() == number.doubleValue();
                 default -> false;
             };
         }
