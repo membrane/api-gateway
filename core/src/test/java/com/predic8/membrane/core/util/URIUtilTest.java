@@ -180,6 +180,8 @@ public class URIUtilTest {
         assertEquals(Path.of("/a/cache"), toLocalPath("/a/cache"));
         assertEquals("/1/cache", pathFromFileURI("/1/cache"));
         assertEquals("/_/cache", pathFromFileURI("/_/cache"));
+        assertEquals("/1:/cache", pathFromFileURI("/1:/cache"));
+        assertEquals("/_:/cache", pathFromFileURI("file:///_:/cache"));
     }
 
     @Test
