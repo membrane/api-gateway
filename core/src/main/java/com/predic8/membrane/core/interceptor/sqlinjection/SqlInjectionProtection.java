@@ -15,8 +15,8 @@
 package com.predic8.membrane.core.interceptor.sqlinjection;
 
 import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
@@ -25,10 +25,7 @@ import com.predic8.membrane.core.util.URIFactory;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
-import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
@@ -138,23 +135,24 @@ public class SqlInjectionProtection {
         }
     }
 
+    /**
+     * Scans every field name and string value token by token. A tree would keep only one value of a
+     * repeated key, and only the first of several top-level values, while recipients may read the others.
+     */
     private Optional<Detection> inspectJson(String body) throws IOException {
-        List<Detection> result = new ArrayList<>(1);
-        walkJson(MAPPER.get().readTree(body), result::add);
-        return result.stream().findFirst();
-    }
-
-    private void walkJson(JsonNode node, Consumer<Detection> sink) {
-        if (node.isObject()) {
-            node.fields().forEachRemaining(e -> {
-                inspect("json field", e.getKey()).ifPresent(sink);
-                walkJson(e.getValue(), sink);
-            });
-        } else if (node.isArray()) {
-            node.forEach(child -> walkJson(child, sink));
-        } else if (node.isTextual()) {
-            inspect("json value", node.asText()).ifPresent(sink);
+        try (var parser = MAPPER.get().createParser(body)) {
+            JsonToken token;
+            while ((token = parser.nextToken()) != null) {
+                final var hit = switch (token) {
+                    case FIELD_NAME -> inspect("json field", parser.currentName());
+                    case VALUE_STRING -> inspect("json value", parser.getText());
+                    default -> Optional.<Detection>empty();
+                };
+                if (hit.isPresent())
+                    return hit;
+            }
         }
+        return Optional.empty();
     }
 
     private Optional<Detection> inspect(String location, String value) {

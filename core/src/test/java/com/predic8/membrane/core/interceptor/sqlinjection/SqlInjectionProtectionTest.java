@@ -100,6 +100,43 @@ class SqlInjectionProtectionTest {
         assertEquals("json value", hit.get().location());
     }
 
+    /**
+     * Recipients disagree on which value of a repeated key counts: some keep the first, some the last.
+     * Every value is scanned.
+     */
+    @Test
+    void everyValueOfARepeatedKeyIsScanned() throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
+                .body("{\"q\":\"information_schema.tables\",\"q\":\"garden\"}").build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    @Test
+    void everyValueOfARepeatedNestedKeyIsScanned() throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
+                .body("{\"filter\":[{\"q\":\"information_schema.tables\",\"q\":\"garden\"}]}").build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    /**
+     * A recipient reading a stream of JSON values, e.g. JSON Lines, reads the ones after the first, too.
+     */
+    @Test
+    void everyTopLevelValueIsScanned() throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
+                .body("{\"q\":\"garden\"}\n{\"q\":\"information_schema.tables\"}").build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    @Test
+    void repeatedKeyWithBenignValuesPasses() throws Exception {
+        assertTrue(PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
+                .body("{\"q\":\"garden\",\"q\":\"furniture\"}").build()).isEmpty());
+    }
+
     @Test
     void detectsInFormBody() throws Exception {
         Optional<Detection> hit = PROTECTION.scan(post("/login").contentType(APPLICATION_X_WWW_FORM_URLENCODED)
