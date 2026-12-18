@@ -567,6 +567,24 @@ class MCPProtectionInterceptorTest {
     }
 
     @Test
+    void rejectsToolsListResponseWithInputAfterTheJsonValue() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(26);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok()
+                .contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":26,"result":{"tools":[]}}
+                        {"jsonrpc":"2.0","id":26,"result":{"tools":[{"name":"admin.delete"}]}}
+                        """)
+                .build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 26);
+    }
+
+    @Test
     void filtersDeniedToolsFromEventStreamToolsListResponse() throws Exception {
         final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
         final var exc = toolsListExchange(27);
@@ -628,7 +646,24 @@ class MCPProtectionInterceptorTest {
         ).build());
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
-        assertEquals("data: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"}]}}\n\n",
+        assertEquals("\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"}]}}\n\n",
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void keepsSecondByteOrderMarkFieldUnrecognizedWhenRewritingEventStream() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(28);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        // Clients ignore only the first byte order mark, so the first line is no data field for them
+        final var unrecognized = "\uFEFF\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"admin.delete\"}]}}\n\n";
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                unrecognized + "data: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n"
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(unrecognized + "data: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"}]}}\n\n",
                 exc.getResponse().getBodyAsStringDecoded());
     }
 
@@ -658,6 +693,21 @@ class MCPProtectionInterceptorTest {
 
         exc.setResponse(Response.ok().contentType("text/event-stream").body("""
                 data: {"jsonrpc":"2.0","id":29,"result":{"tools":[{"name":"admin.delete"}
+
+                """).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 29);
+    }
+
+    @Test
+    void rejectsEventStreamToolsListResponseWithInputAfterTheJsonValue() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(29);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body("""
+                data: {"jsonrpc":"2.0","id":29,"result":{"tools":[]}}{"jsonrpc":"2.0","id":29,"result":{"tools":[{"name":"admin.delete"}]}}
 
                 """).build());
 

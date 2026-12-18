@@ -50,6 +50,7 @@ import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INTERNAL_ERR
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INVALID_REQUEST;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.error;
 import static com.predic8.membrane.core.mcp.MCPToolsList.METHOD;
+import static com.predic8.membrane.core.util.json.JsonUtil.readSingleValue;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.withoutByteOrderMark;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -183,7 +184,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
     }
 
     private void filterJson(Response response) throws JsonProcessingException {
-        final var message = OM.get().readTree(response.getBodyAsStringDecoded());
+        final var message = readSingleValue(response.getBodyAsStringDecoded());
         if (removeDeniedTools(message)) {
             response.setBodyContent(OM.get().writeValueAsBytes(message));
         }
@@ -200,8 +201,11 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
     private void filterEventStream(Response response, ToolsListRequest toolsList) throws JsonProcessingException {
         // Event streams are always UTF-8
         // Clients ignore one leading byte order mark, so it must not hide the first field
-        final var lines = EventStreamLine.split(withoutByteOrderMark(new String(MessageUtil.getContent(response), UTF_8)));
-        final var filtered = new StringBuilder();
+        final var stream = new String(MessageUtil.getContent(response), UTF_8);
+        final var withoutBom = withoutByteOrderMark(stream);
+        final var lines = EventStreamLine.split(withoutBom);
+        // Kept, so that clients read a second one as part of the first field, as they do in the original
+        final var filtered = new StringBuilder(stream.substring(0, stream.length() - withoutBom.length()));
         var changed = false;
         var eventStart = 0;
         for (var i = 0; i < lines.size(); i++) {
@@ -224,7 +228,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
     private boolean filterEvent(List<EventStreamLine> event, ToolsListRequest toolsList, StringBuilder filtered) throws JsonProcessingException {
         final var dataLines = event.stream().filter(EventStreamLine::isData).toList();
         if (!dataLines.isEmpty()) {
-            final var message = OM.get().readTree(String.join("\n", dataLines.stream().map(EventStreamLine::value).toList()));
+            final var message = readSingleValue(String.join("\n", dataLines.stream().map(EventStreamLine::value).toList()));
             if (toolsList.isAnsweredBy(message) && removeDeniedTools(message)) {
                 final var data = "data: " + OM.get().writeValueAsString(message) + dataLines.getFirst().end();
                 for (final var line : event) {
