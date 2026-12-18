@@ -49,9 +49,16 @@ public interface Proxy extends Cloneable {
 	 * @throws ConfigurationException if the id contains other characters or is empty
 	 */
 	static String checkId(String id) {
-		if (id == null || id.matches("[A-Za-z0-9._~-]+"))
+		if (id == null || isValidId(id))
 			return id;
 		throw new ConfigurationException("Invalid id '%s': an id may only contain letters, digits and '-', '.', '_', '~'.".formatted(id));
+	}
+
+	/**
+	 * @see #checkId(String)
+	 */
+	static boolean isValidId(String id) {
+		return id.matches("[A-Za-z0-9._~-]+");
 	}
 
 	RuleStatisticCollector getStatisticCollector();

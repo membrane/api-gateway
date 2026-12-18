@@ -46,6 +46,11 @@ public class RuleManager {
     // Copy-on-write: getMatchingRule() iterates on every request without a lock while proxies can be added or removed at runtime
     protected final List<Proxy> proxies = new CopyOnWriteArrayList<>();
 
+    /**
+     * The proxy that {@link #replaceRule(Proxy, Proxy)} replaces while it initializes the new one. Guarded by this.
+     */
+    private Proxy replacing;
+
     public enum RuleDefinitionSource {
         /**
          * rule defined in the spring context that created the router
@@ -121,6 +126,22 @@ public class RuleManager {
             if (other != replaced && proxy.getId().equals(other.getId()))
                 throw new ConfigurationException("The proxies %s and %s have the same id '%s'. Give each proxy an id of its own."
                         .formatted(describe(other), describe(proxy), proxy.getId()));
+        }
+    }
+
+    /**
+     * Checks an id that a proxy takes in its init(), like the id an API takes from its OpenAPI document. Configured
+     * ids are checked when the proxy is added; this one is only known after the proxy was added. Ignores the proxy
+     * itself and, while {@link #replaceRule(Proxy, Proxy)} initializes the new proxy, the one it replaces.
+     *
+     * @param origin where the id comes from, for the error message
+     * @throws ConfigurationException if another proxy has the id
+     */
+    public synchronized void checkIdIsUnique(Proxy proxy, String id, String origin) {
+        for (Proxy other : proxies) {
+            if (other != proxy && other != replacing && id.equals(other.getId()))
+                throw new ConfigurationException("%s takes the id '%s' from %s, but %s already has this id. Give each proxy an id of its own."
+                        .formatted(describe(proxy), id, origin, describe(other)));
         }
     }
 
@@ -341,7 +362,12 @@ public class RuleManager {
         getExchangeStore().removeAllExchanges(proxy);
 
         int i = proxies.indexOf(proxy);
-        newProxy.init(router);
+        replacing = proxy;
+        try {
+            newProxy.init(router);
+        } finally {
+            replacing = null;
+        }
         proxies.set(i, newProxy);
     }
 
