@@ -20,6 +20,7 @@ import com.predic8.membrane.core.proxies.SSLableProxy;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.transport.Transport;
 import com.predic8.membrane.core.transport.ssl.SSLProvider;
+import com.predic8.membrane.core.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -75,12 +76,11 @@ public class HttpTransport extends Transport {
 			new SynchronousQueue<>(), new HttpServerThreadFactory());
 
 	/**
-	 * Runs the exchanges of HTTP/2 connections. Not limited by maxThreadPoolSize, which limits the connections: each
-	 * one occupies a thread of {@link #executorService}. closeAll(true) waits for these exchanges as well.
+	 * Runs the exchanges of HTTP/2 connections, on virtual threads where available. Not limited by maxThreadPoolSize,
+	 * which limits the connections: each one occupies a thread of {@link #executorService}. closeAll(true) waits for
+	 * these exchanges as well.
 	 */
-	private final ThreadPoolExecutor http2ExchangeExecutor = new ThreadPoolExecutor(0,
-			MAX_VALUE, 60L, SECONDS,
-			new SynchronousQueue<>(), new HttpServerThreadFactory());
+	private final ExecutorService http2ExchangeExecutor = Util.createNewThreadPool();
 
 	@Override
 	public void init(Router router) {
