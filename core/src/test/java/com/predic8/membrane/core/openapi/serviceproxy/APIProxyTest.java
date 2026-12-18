@@ -23,6 +23,8 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -130,6 +132,14 @@ class APIProxyTest {
         assertEquals("Orders", proxy.getName());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"1.10", "42", "true"})
+    void xApiIdThatIsNoStringIsIgnored(String unquoted, @TempDir Path dir) throws IOException {
+        final var proxy = apiProxy(2000, specWithRawXApiId(dir, "orders.yml", "Orders", unquoted, "/orders"));
+        proxy.init(new DummyTestRouter());
+        assertNull(proxy.getId());
+    }
+
     @Test
     void noIdIsTakenFromSeveralOpenAPIDocuments(@TempDir Path dir) throws IOException {
         final var proxy = apiProxy(2000, ordersSpec(dir, "order-api"), spec(dir, "billing.yml", "Billing", "billing-api", "/billing"));
@@ -208,13 +218,17 @@ class APIProxyTest {
     }
 
     private static OpenAPISpec spec(Path dir, String file, String title, String xApiId, String basePath) throws IOException {
+        return specWithRawXApiId(dir, file, title, "\"" + xApiId + "\"", basePath);
+    }
+
+    private static OpenAPISpec specWithRawXApiId(Path dir, String file, String title, String xApiId, String basePath) throws IOException {
         final var spec = new OpenAPISpec();
         spec.location = Files.writeString(dir.resolve(file), """
                 openapi: 3.0.3
                 info:
                   title: %s
                   version: 1.0.0
-                  x-api-id: "%s"
+                  x-api-id: %s
                 servers:
                   - url: http://localhost:3000%s
                 paths:

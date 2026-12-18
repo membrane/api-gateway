@@ -214,7 +214,11 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
         final var extensions = apiRecords.values().iterator().next().getApi().getInfo().getExtensions();
         if (extensions == null || extensions.get(X_API_ID) == null)
             return;
-        final var id = extensions.get(X_API_ID).toString();
+        if (!(extensions.get(X_API_ID) instanceof String id)) {
+            log.warn("API {} gets no id from the {} '{}' of its OpenAPI document: the value is not a string. Quote it in the document.",
+                    getName(), X_API_ID, escapeControlCharsForLog(String.valueOf(extensions.get(X_API_ID))));
+            return;
+        }
         if (!Proxy.isValidId(id)) {
             log.warn("API {} gets no id from the {} '{}' of its OpenAPI document: an id may only contain letters, digits and '-', '.', '_', '~'.",
                     getName(), X_API_ID, escapeControlCharsForLog(id));
