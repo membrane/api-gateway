@@ -202,13 +202,18 @@ class Http1ProtocolHandlerTest {
 
         /**
          * A proxy refusing the tunnel must not be reported to the client as a working tunnel. As no
-         * tunnel is set up, nothing downstream owns the connection to the proxy - it has to be closed here.
+         * tunnel is set up, nothing downstream owns the connection to the proxy - it has to be closed here. Only a 2xx
+         * sets up a tunnel (RFC 9110, section 9.3.6): a 1xx, such as a 101 the proxy was not asked for, does not.
          */
-        @Test
-        void connectThroughProxyRejected() throws Exception {
-            OutgoingConnectionType ct = getConnectionType(
-                    getInputStreamFor("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"), new CollectingOutputStream());
-            Exchange exc = sendConnectThroughProxy(ct);
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+                "HTTP/1.1 100 Continue\r\n\r\n",
+        })
+        void connectThroughProxyRejected(String response) throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(response), new CollectingOutputStream());
+            final var exc = sendConnectThroughProxy(ct);
 
             assertEquals(502, exc.getResponse().getStatusCode());
             assertNull(exc.getProperty(UPGRADED_PROTOCOL, String.class), "no tunnel was established");

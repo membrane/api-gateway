@@ -318,8 +318,9 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         if (ct.con().getProxyConfiguration() != null) {
             exchange.getRequest().write(ct.con().out, retainBodyForRetry());
             Response response = fromStream(ct.con().in, false);
-            if (response.getStatusCode() > 299) {
-                log.info("Proxy rejected CONNECT request with status code {}.", response.getStatusCode());
+            // Only a 2xx sets up a tunnel (RFC 9110, section 9.3.6). What follows a 1xx, e.g. a 101, is not the tunnel.
+            if (!response.isOk()) {
+                log.info("Proxy did not accept CONNECT request, status code {}.", response.getStatusCode());
                 gateway(isProduction(exchange), "proxy")
                         .title("Bad Gateway")
                         .addSubSee("connect")
