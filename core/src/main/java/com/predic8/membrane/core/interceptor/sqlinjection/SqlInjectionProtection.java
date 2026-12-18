@@ -22,6 +22,7 @@ import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.util.URI;
 import com.predic8.membrane.core.util.URIFactory;
+import com.predic8.membrane.core.util.MessageUtil;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -76,7 +77,7 @@ public class SqlInjectionProtection {
         if (!message.isBodyEmpty()) {
             String contentType = message.getHeader().getContentType();
             if (message.isJSON()) {
-                hit = inspectJsonOrText(message.getBodyAsStringDecoded());
+                hit = inspectJsonOrText(message);
                 if (hit.isPresent()) return hit;
             } else if (isWWWFormUrlEncoded(contentType)) {
                 hit = inspectParams("form", message.getBodyAsStringDecoded());
@@ -118,20 +119,23 @@ public class SqlInjectionProtection {
     }
 
     /**
-     * Inspects a body whose Content-Type claims JSON. If the body does not actually parse as JSON
-     * ({@link Message#isJSON()} only inspects the header), fall back to scanning it as raw text so a
-     * malformed body never breaks inspection.
+     * Inspects a body whose Content-Type claims JSON. The JSON is read from the bytes, so its encoding
+     * (UTF-8, UTF-16 or UTF-32) is detected from the content and a charset parameter is ignored: JSON
+     * defines none (RFC 8259, section 11), and compliant parsers ignore it. If the body does not actually
+     * parse as JSON ({@link Message#isJSON()} only inspects the header), fall back to scanning it as raw
+     * text, decoded with the declared charset, so a malformed body never breaks inspection.
      *
      * @throws UninspectableBodyException if the body exceeds the JSON read limits. The raw text is no substitute
      *                                    then: it still holds JSON escapes that the recipient decodes.
      */
-    private Optional<Detection> inspectJsonOrText(String body) throws UninspectableBodyException {
+    private Optional<Detection> inspectJsonOrText(Message message) throws UninspectableBodyException {
+        final var body = MessageUtil.getContent(message);
         try {
             return inspectJson(body);
         } catch (StreamConstraintsException e) {
             throw new UninspectableBodyException(e);
         } catch (IOException e) {
-            return inspect("body", body);
+            return inspect("body", new String(body, message.getCharsetOrDefault()));
         }
     }
 
@@ -139,7 +143,7 @@ public class SqlInjectionProtection {
      * Scans every field name and string value token by token. A tree would keep only one value of a
      * repeated key, and only the first of several top-level values, while recipients may read the others.
      */
-    private Optional<Detection> inspectJson(String body) throws IOException {
+    private Optional<Detection> inspectJson(byte[] body) throws IOException {
         try (var parser = MAPPER.get().createParser(body)) {
             JsonToken token;
             while ((token = parser.nextToken()) != null) {

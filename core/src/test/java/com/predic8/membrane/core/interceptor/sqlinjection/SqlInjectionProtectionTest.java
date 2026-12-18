@@ -22,12 +22,16 @@ import com.predic8.membrane.core.router.JsonLimits;
 import com.predic8.membrane.core.util.json.JsonReadLimits;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.charset.Charset;
 import java.util.Optional;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -127,6 +131,31 @@ class SqlInjectionProtectionTest {
     void everyTopLevelValueIsScanned() throws Exception {
         Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
                 .body("{\"q\":\"garden\"}\n{\"q\":\"information_schema.tables\"}").build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    private static final String JSON_INJECTION = "{\"q\":\"information_schema.tables\"}";
+
+    /**
+     * JSON has no charset parameter (RFC 8259, section 11): compliant parsers ignore it and read the bytes.
+     */
+    @Test
+    void jsonIsReadFromTheBytesWhateverCharsetIsDeclared() throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON + "; charset=IBM037")
+                .body(JSON_INJECTION.getBytes(UTF_8)).build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    /**
+     * The encoding of JSON is detected from its first bytes, as parsers following RFC 4627 do.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"UTF-16BE", "UTF-16LE", "UTF-32BE"})
+    void jsonEncodingIsDetectedFromTheContent(String encoding) throws Exception {
+        Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
+                .body(JSON_INJECTION.getBytes(Charset.forName(encoding))).build());
         assertTrue(hit.isPresent());
         assertEquals("json value", hit.get().location());
     }
