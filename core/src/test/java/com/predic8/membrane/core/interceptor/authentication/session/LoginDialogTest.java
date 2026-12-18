@@ -64,6 +64,26 @@ class LoginDialogTest {
         assertThrows(ConfigurationException.class, () -> initDialog("login", dir.resolve("apis.yaml").toString()));
     }
 
+    /**
+     * The dialog strips its own path and passes the rest to its web server before anyone has logged in, so a
+     * path that turns absolute must not reach a file outside the dialog directory.
+     */
+    @Test
+    void leadingSlashPathStaysInDialogDirectory(@TempDir Path dir) throws Exception {
+        final var configDir = Files.createDirectory(dir.resolve("config"));
+        writeDialog(configDir.resolve("login"));
+        final var secret = Files.writeString(dir.resolve("secret.txt"), "secret");
+        final var dialog = initDialog("login", configDir.resolve("apis.yaml").toString());
+
+        final var relative = secret.toUri().getRawPath().substring(1);
+        for (final var path : List.of("/login/%2F" + relative, "/login/%2F%2F" + relative, "/login/%5C" + relative,
+                "/login/%2Flog4j2.xml")) {
+            final var exc = get(path).buildExchange();
+            dialog.handleLoginRequest(exc);
+            assertEquals(400, exc.getResponse().getStatusCode(), path);
+        }
+    }
+
     private static void writeDialog(Path dir) throws Exception {
         Files.createDirectory(dir);
         Files.writeString(dir.resolve("index.html"), "<html></html>");

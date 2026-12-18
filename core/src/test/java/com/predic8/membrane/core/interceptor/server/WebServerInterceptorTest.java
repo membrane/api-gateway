@@ -160,6 +160,29 @@ class WebServerInterceptorTest {
         }
     }
 
+    /**
+     * On Windows, an encoded backslash separates segments like a slash, so {@code %5C..} climbs out of the
+     * document base. Elsewhere it is part of a file name.
+     */
+    @Test
+    void encodedBackslashDotSegmentsStayInFileDocBase(@TempDir Path dir) throws Exception {
+        final var docBase = Files.createDirectory(dir.resolve("www"));
+        Files.writeString(dir.resolve("secret.txt"), "secret");
+
+        for (final var base : List.of(docBase.toUri().toString(), docBase.toAbsolutePath() + File.separator)) {
+            ws = new WebServerInterceptor(r);
+            ws.setDocBase(base);
+            for (final var path : List.of("/a%5C../%5C../secret.txt", "/%5C..%5Csecret.txt", "/a/..%5C..%5Csecret.txt")) {
+                final var response = request(path).getResponse();
+                if (WINDOWS.isCurrentOs())
+                    assertEquals(400, response.getStatusCode(), "%s in %s".formatted(path, base));
+                else
+                    assertNotEquals(200, response.getStatusCode(), "%s in %s".formatted(path, base));
+                assertFalse(response.getBodyAsStringDecoded().contains("secret"), "%s in %s".formatted(path, base));
+            }
+        }
+    }
+
     @Test
     void leadingSlashPathStaysInClasspathDocBase() {
         ws.setDocBase("classpath:/html/");
