@@ -15,6 +15,7 @@ package com.predic8.membrane.core.interceptor.antivirus;
 
 import com.predic8.membrane.core.http.DecodingException;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MimeType;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.multipart.MultipartUtil;
 import com.predic8.membrane.core.util.MessageUtil;
@@ -130,15 +131,20 @@ public final class ClamAvScanner implements ContentScanner {
      * @throws InvalidScanContentException if the content cannot be parsed or decoded
      */
     private boolean validateContent(Message message) throws InvalidScanContentException {
+        // The type decides, so parameters that do not parse, e.g. an unquoted SOAP 1.2 action, don't
+        // fail the scan. A multipart body needs its parameters: if they don't parse, splitting fails below.
+        if (!message.getHeader().isMultipart()) {
+            final var contentType = message.getHeader().getContentType();
+            if (contentType != null && !MimeType.isParsable(contentType))
+                throw new InvalidScanContentException("Invalid content for virus scan", null);
+            return false;
+        }
         try {
-            boolean multipart = MultipartUtil.isMultipart(message);
-            if (multipart) {
-                // Validate every part before contacting ClamAV: an unavailable scanner must not
-                // allow malformed content through when onScanFailure is pass.
-                log.debug("Validating multipart structure and transfer encodings before scanning");
-                MultipartUtil.allDecodedPartsMatch(message, MAX_PART_SIZE, part -> true);
-            }
-            return multipart;
+            // Validate every part before contacting ClamAV: an unavailable scanner must not
+            // allow malformed content through when onScanFailure is pass.
+            log.debug("Validating multipart structure and transfer encodings before scanning");
+            MultipartUtil.allDecodedPartsMatch(message, MAX_PART_SIZE, part -> true);
+            return true;
         } catch (IOException | ParseException | RuntimeException e) {
             throw new InvalidScanContentException("Invalid content for virus scan", e);
         }

@@ -146,7 +146,20 @@ class XOPReconstitutorTest {
     // Unparsable Content-Type header
     // -------------------------------------------------------------------------
 
-    private static final String UNPARSABLE_CONTENT_TYPE = "application/json; charset";
+    /** Unparsable even by type and subtype alone: the parameters that do not parse declare a charset. */
+    private static final String UNPARSABLE_CONTENT_TYPE = "application/json; charset=utf-8; a=b/c";
+
+    /**
+     * Only the parameters do not parse, here an unquoted SOAP 1.2 action: the type tells the content,
+     * which is not XOP, so the body is read as it is.
+     */
+    @Test
+    void brokenParametersOfAnotherTypeAreNotXop() throws Exception {
+        final var response = response("<Envelope/>", "application/soap+xml; action=http://x/y");
+
+        assertNull(reconstitutor.getReconstitutedMessage(response));
+        assertEquals("<Envelope/>", IOUtils.toString(response.getBodyAsStreamDecoded(), UTF_8));
+    }
 
     @Test
     void unparsableContentTypeIsRejected() {
@@ -156,7 +169,7 @@ class XOPReconstitutorTest {
                 () -> reconstitutor.getReconstitutedMessage(response));
         assertTrue(e.belongsTo(response));
         assertEquals(UNPARSABLE_CONTENT_TYPE, e.getContentType());
-        assertEquals("Content-Type header could not be parsed: In parameter list <; charset>, expected '=', got \"null\"",
+        assertEquals("Content-Type header could not be parsed: In parameter list <; charset=utf-8; a=b/c>, expected ';', got \"/\"",
                 e.getMessage());
     }
 

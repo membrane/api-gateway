@@ -89,7 +89,7 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
      *
      * @return {@link Outcome#CONTINUE}, or whatever the subclass returned from the first violation
      */
-    protected final Outcome protect(Exchange exc, Message message) throws ParseException {
+    protected final Outcome protect(Exchange exc, Message message) {
         if (message.isBodyEmpty())
             return CONTINUE;
 
@@ -98,7 +98,9 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
             return rejectUnprocessableBody(exc, Origin.body(message.getHeader()), AMBIGUOUS_CONTENT_TYPE);
 
         // A plain body is inspected straight off the body stream, without buffering it into a byte[].
-        if (!MultipartUtil.isMultipart(message))
+        // The type alone decides: a multipart Content-Type that does not parse is ambiguous and rejected above,
+        // and other ones with broken parameters fall back to their type in holdsInspectableContent().
+        if (!message.getHeader().isMultipart())
             return inspectBody(exc, message);
 
         return inspectParts(exc, message);
