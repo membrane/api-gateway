@@ -66,8 +66,7 @@ class Http1ProtocolHandlerTest {
         @ParameterizedTest
         @ValueSource(strings = {"Upgrade", "upgrade", "keep-alive, Upgrade", "Upgrade, keep-alive"})
         void webSocketUpgradeIsRecognized(String connection) throws Exception {
-            final var exc = get("/ws").buildExchange();
-            exc.setProperty(ALLOW_WEBSOCKET, TRUE);
+            final var exc = webSocketUpgrade();
             exc.setResponse(switchingProtocols(connection, "websocket"));
 
             handler.checkUpgradeResponse(exc);
@@ -126,6 +125,24 @@ class Http1ProtocolHandlerTest {
             assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
 
             verify(ct.con()).close();
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        /**
+         * A plugin after the one that allowed the upgrade may remove it from the request: the flag alone does not
+         * accept the backend's switch.
+         */
+        @Test
+        void switchAllowedButNotAskedForIsRejected() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"), new CollectingOutputStream());
+            final var exc = get("/ws").buildExchange();
+            exc.setProperty(ALLOW_WEBSOCKET, TRUE);
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection());
             assertNull(exc.getProperty(UPGRADED_PROTOCOL));
         }
 

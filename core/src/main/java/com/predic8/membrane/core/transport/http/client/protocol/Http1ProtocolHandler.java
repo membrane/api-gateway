@@ -145,22 +145,27 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             request.getHeader().replaceConnection();
     }
 
+    /**
+     * The flags only say that the API allows an upgrade. The request that was sent must still ask for it: a plugin
+     * after the one that set the flag may have removed or changed the upgrade.
+     */
     @Override
     public void checkUpgradeResponse(Exchange exchange) {
-        if (isUpgradeToResponse(exchange.getResponse(), WEBSOCKET) &&
+        if (isUpgradeTo(exchange, WEBSOCKET) &&
             exchange.getProperty(ALLOW_WEBSOCKET) == TRUE) {
             exchange.setProperty(UPGRADED_PROTOCOL, WEBSOCKET);
             return;
         }
-        if (isUpgradeToResponse(exchange.getResponse(), TCP) &&
+        if (isUpgradeTo(exchange, TCP) &&
             exchange.getProperty(ALLOW_TCP) == TRUE) {
             exchange.setProperty(UPGRADED_PROTOCOL, TCP);
         }
     }
 
-    private boolean isUpgradeToResponse(Response res, String protocol) {
-        return res.getStatusCode() == 101 &&
-               protocol.equalsIgnoreCase(res.getHeader().getUpgradeProtocol());
+    private static boolean isUpgradeTo(Exchange exchange, String protocol) {
+        return exchange.getResponse().getStatusCode() == 101 &&
+               protocol.equalsIgnoreCase(exchange.getResponse().getHeader().getUpgradeProtocol()) &&
+               protocol.equalsIgnoreCase(exchange.getRequest().getHeader().getUpgradeProtocol());
     }
 
     @Override
