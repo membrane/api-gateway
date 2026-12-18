@@ -19,6 +19,7 @@ import jakarta.mail.internet.ParameterList;
 import jakarta.mail.internet.ParseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 
@@ -184,11 +185,33 @@ public class MimeTypeTest {
     }
 
     /**
-     * Without its parameters a multipart body cannot be split, so the type alone does not count.
+     * Without its parameters a multipart body cannot be split, so the type alone does not count. Neither
+     * does Jakarta Activation accepting an empty parameter name: Jakarta Mail, which splits the body, does not.
      */
-    @Test
-    void multipartWithBrokenParametersIsNotParsable() {
-        assertFalse(MimeType.isParsable("multipart/form-data;;boundary=abc"));
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data;;boundary=abc",
+            "multipart/related; type=\"application/xop+xml\"; start=\"<a>\"; boundary=x; =b"})
+    void multipartWithBrokenParametersIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isMultipart(mediaType));
+    }
+
+    /**
+     * Whitespace around the '/' parses with Jakarta Mail and Activation alike, so such a body is split
+     * into its parts like any other multipart body.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data; boundary=abc", "multipart /form-data; boundary=abc",
+            "multipart/ mixed; boundary=abc", "Multipart/Related; boundary=abc"})
+    void multipartIsMultipart(String mediaType) {
+        assertTrue(MimeType.isMultipart(mediaType));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"application/json", "application/soap+xml; action=http://x/y", "multipartx/mixed; boundary=abc"})
+    void otherTypesAreNotMultipart(String mediaType) {
+        assertFalse(MimeType.isMultipart(mediaType));
     }
 
     /**

@@ -323,6 +323,20 @@ public class JsonProtectionInterceptorTest {
         assertTrue(pd.getDetail().contains("data"), "should name the offending part: " + pd.getDetail());
     }
 
+    /**
+     * Whitespace around the '/' still makes it multipart to the MIME parsers, so the parts are inspected,
+     * not skipped as a body of another type.
+     */
+    @Test
+    void jsonPartOfMultipartWithSpacedTypeIsInspected() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        final var exc = multipartExchange(part("data", APPLICATION_JSON, deeplyNested()));
+        exc.getRequest().getHeader().setContentType("multipart /form-data; boundary=" + BOUNDARY);
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+    }
+
     @Test
     void benignMultipartPasses() throws Exception {
         var exc = multipartExchange(part("data", APPLICATION_JSON, "{\"a\":\"b\"}"));

@@ -101,7 +101,8 @@ public class MimeType {
      * the first ';' decide alone, e.g. <code>application/soap+xml</code> for
      * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not if the value
      * declares a charset or several media types: other parsers may read those in spite of the broken
-     * parameters. Nor for multipart, whose body cannot be split without its parameters.
+     * parameters. Nor for multipart, whose body cannot be split without its parameters: a multipart media
+     * type must parse with Jakarta Mail as well, which splits the body.
      * <p>
      * A parameter repeated with another value, as in <code>charset=utf-8; charset=iso-8859-1</code>, makes
      * the media type unparsable: Jakarta Activation keeps the last value, other parsers keep the first and
@@ -124,9 +125,25 @@ public class MimeType {
         if (mediaType == null)
             return null;
         try {
-            return new jakarta.activation.MimeType(mediaType);
+            final var type = new jakarta.activation.MimeType(mediaType);
+            return isMultipartJakartaMailRejects(type, mediaType) ? null : type;
         } catch (MimeTypeParseException e) {
             return typeAndSubtype(mediaType);
+        }
+    }
+
+    /**
+     * Whether Jakarta Activation accepted a multipart media type that Jakarta Mail, which splits the body,
+     * does not, as <code>multipart/related; boundary=x; =b</code> with an empty parameter name.
+     */
+    private static boolean isMultipartJakartaMailRejects(jakarta.activation.MimeType type, String mediaType) {
+        if (!"multipart".equalsIgnoreCase(type.getPrimaryType()))
+            return false;
+        try {
+            new ContentType(mediaType);
+            return false;
+        } catch (ParseException e) {
+            return true;
         }
     }
 
@@ -404,6 +421,17 @@ public class MimeType {
 
     public static boolean isWWWFormUrlEncoded(String mediaType) {
         return isOfMediaType(APPLICATION_X_WWW_FORM_URLENCODED, mediaType);
+    }
+
+    /**
+     * Whether the primary type is multipart, as the MIME parsers read it: also with whitespace around the
+     * '/', as in <code>multipart /form-data</code>, which a check of the raw text would miss.
+     *
+     * @return false as well if the media type is not parsable (see {@link #isParsable(String)})
+     */
+    public static boolean isMultipart(String mediaType) {
+        final var type = parse(mediaType);
+        return type != null && "multipart".equalsIgnoreCase(type.getPrimaryType());
     }
 
     public static boolean isMultipartFormData(String mediaType) {

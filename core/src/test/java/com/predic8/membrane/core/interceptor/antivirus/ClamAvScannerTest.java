@@ -238,6 +238,19 @@ class ClamAvScannerTest {
     }
 
     /**
+     * Whitespace around the '/' still makes it multipart, so its parts are validated before ClamAV is
+     * contacted.
+     */
+    @Test
+    void malformedMultipartWithSpacedTypeIsBlocked() throws Exception {
+        exchange.setResponse(Response.ok().contentType("multipart /mixed; boundary=outer")
+                .body("--outer\r\nContent-Transfer-Encoding: unknown\r\n\r\ndata\r\n--outer--\r\n").build());
+
+        assertThrows(InvalidScanContentException.class, () -> scanner.scan(exchange.getResponse()));
+        verifyNoInteractions(client);
+    }
+
+    /**
      * SOAP 1.2 with an unquoted action: the parameters don't parse, but the type tells the content.
      */
     @Test

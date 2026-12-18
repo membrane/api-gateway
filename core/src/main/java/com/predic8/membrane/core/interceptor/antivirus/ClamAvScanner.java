@@ -132,13 +132,12 @@ public final class ClamAvScanner implements ContentScanner {
      */
     private boolean validateContent(Message message) throws InvalidScanContentException {
         // The type decides, so parameters that do not parse, e.g. an unquoted SOAP 1.2 action, don't
-        // fail the scan. A multipart body needs its parameters: if they don't parse, splitting fails below.
-        if (!message.getHeader().isMultipart()) {
-            final var contentType = message.getHeader().getContentType();
-            if (contentType != null && !MimeType.isParsable(contentType))
-                throw new InvalidScanContentException("Invalid content for virus scan", null);
+        // fail the scan. A multipart body needs its parameters: if they don't parse, it is not parsable.
+        final var contentType = message.getHeader().getContentType();
+        if (contentType != null && !MimeType.isParsable(contentType))
+            throw new InvalidScanContentException("Invalid content for virus scan", null);
+        if (!MimeType.isMultipart(contentType))
             return false;
-        }
         try {
             // Validate every part before contacting ClamAV: an unavailable scanner must not
             // allow malformed content through when onScanFailure is pass.

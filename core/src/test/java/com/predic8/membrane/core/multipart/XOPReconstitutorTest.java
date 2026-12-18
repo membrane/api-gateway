@@ -173,6 +173,19 @@ class XOPReconstitutorTest {
                 e.getMessage());
     }
 
+    /**
+     * Jakarta Activation accepts the empty parameter name, Jakarta Mail does not. A multipart body needs its
+     * parameters, so it is not read as it is.
+     */
+    @Test
+    void multipartWithEmptyParameterNameIsRejected() {
+        final var contentType = "multipart/related; type=\"application/xop+xml\"; start=\"<a>\"; boundary=x; =b";
+        final var response = response("--x\r\n\r\n<a/>\r\n--x--\r\n", contentType);
+
+        assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
+                () -> reconstitutor.getReconstitutedMessage(response));
+    }
+
     @Test
     void unparsableContentTypeFallsBackToOriginalStream() throws IOException {
         final var response = response("{}", UNPARSABLE_CONTENT_TYPE);
