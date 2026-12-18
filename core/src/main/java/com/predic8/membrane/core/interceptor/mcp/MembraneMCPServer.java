@@ -61,6 +61,7 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
  * <pre><code>
  * api:
  *   port: 2000
+ *   ip: 127.0.0.1
  *   flow:
  *     - membraneMCPServer:
  *         maxExchanges: 10000
