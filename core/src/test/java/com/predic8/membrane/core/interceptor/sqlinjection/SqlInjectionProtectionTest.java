@@ -31,6 +31,7 @@ import java.util.Optional;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -156,6 +157,18 @@ class SqlInjectionProtectionTest {
     void jsonEncodingIsDetectedFromTheContent(String encoding) throws Exception {
         Optional<Detection> hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON)
                 .body(JSON_INJECTION.getBytes(Charset.forName(encoding))).build());
+        assertTrue(hit.isPresent());
+        assertEquals("json value", hit.get().location());
+    }
+
+    /**
+     * Bytes that are not UTF-8, UTF-16 or UTF-32 are decoded with the declared charset and parsed again,
+     * so JSON escapes in the values are resolved as the recipient resolves them.
+     */
+    @Test
+    void jsonInDeclaredLegacyCharsetIsParsedWithEscapesResolved() throws Exception {
+        final var hit = PROTECTION.scan(post("/api").contentType(APPLICATION_JSON + "; charset=ISO-8859-1")
+                .body("{\"name\":\"caf\u00e9\",\"q\":\"information\\u005fschema.tables\"}".getBytes(ISO_8859_1)).build());
         assertTrue(hit.isPresent());
         assertEquals("json value", hit.get().location());
     }

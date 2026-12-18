@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.interceptor.sqlinjection;
 
 import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -121,9 +122,11 @@ public class SqlInjectionProtection {
     /**
      * Inspects a body whose Content-Type claims JSON. The JSON is read from the bytes, so its encoding
      * (UTF-8, UTF-16 or UTF-32) is detected from the content and a charset parameter is ignored: JSON
-     * defines none (RFC 8259, section 11), and compliant parsers ignore it. If the body does not actually
-     * parse as JSON ({@link Message#isJSON()} only inspects the header), fall back to scanning it as raw
-     * text, decoded with the declared charset, so a malformed body never breaks inspection.
+     * defines none (RFC 8259, section 11), and compliant parsers ignore it. If the bytes do not parse, they
+     * are decoded with the declared charset and parsed again, for a sender that encodes JSON in a legacy
+     * charset: its JSON escapes are then still resolved before the values are inspected. If the body does
+     * not parse as JSON either way ({@link Message#isJSON()} only inspects the header), fall back to
+     * scanning that text as is, so a malformed body never breaks inspection.
      *
      * @throws UninspectableBodyException if the body exceeds the JSON read limits. The raw text is no substitute
      *                                    then: it still holds JSON escapes that the recipient decodes.
@@ -131,11 +134,18 @@ public class SqlInjectionProtection {
     private Optional<Detection> inspectJsonOrText(Message message) throws UninspectableBodyException {
         final var body = MessageUtil.getContent(message);
         try {
-            return inspectJson(body);
+            return inspectJson(MAPPER.get().createParser(body));
         } catch (StreamConstraintsException e) {
             throw new UninspectableBodyException(e);
         } catch (IOException e) {
-            return inspect("body", new String(body, message.getCharsetOrDefault()));
+            final var text = new String(body, message.getCharsetOrDefault());
+            try {
+                return inspectJson(MAPPER.get().createParser(text));
+            } catch (StreamConstraintsException e2) {
+                throw new UninspectableBodyException(e2);
+            } catch (IOException e2) {
+                return inspect("body", text);
+            }
         }
     }
 
@@ -143,8 +153,8 @@ public class SqlInjectionProtection {
      * Scans every field name and string value token by token. A tree would keep only one value of a
      * repeated key, and only the first of several top-level values, while recipients may read the others.
      */
-    private Optional<Detection> inspectJson(byte[] body) throws IOException {
-        try (var parser = MAPPER.get().createParser(body)) {
+    private Optional<Detection> inspectJson(JsonParser jsonParser) throws IOException {
+        try (var parser = jsonParser) {
             JsonToken token;
             while ((token = parser.nextToken()) != null) {
                 final var hit = switch (token) {
