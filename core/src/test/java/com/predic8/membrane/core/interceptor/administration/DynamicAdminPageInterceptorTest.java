@@ -321,7 +321,7 @@ class DynamicAdminPageInterceptorTest {
 
     @ParameterizedTest
     @ValueSource(strings = {
-            "/admin", "/admin/proxy", "/admin/service-proxy/show?name=victim%3A3999", "/admin/transport",
+            "/admin", "/admin/proxy", "/admin/service-proxy/show?name=described%3A3992", "/admin/transport",
             "/admin/system", "/admin/balancers", "/admin/clusters?balancer=" + DEFAULT_NAME,
             "/admin/clusters/show?balancer=" + DEFAULT_NAME + "&cluster=" + DEFAULT_NAME,
             "/admin/node/show?balancer=" + DEFAULT_NAME + "&cluster=" + DEFAULT_NAME + "&host=localhost&port=8080",
