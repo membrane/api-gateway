@@ -34,6 +34,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -230,12 +231,12 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
         if (!dataLines.isEmpty()) {
             final var message = readSingleValue(String.join("\n", dataLines.stream().map(EventStreamLine::value).toList()));
             if (toolsList.isAnsweredBy(message) && removeDeniedTools(message)) {
-                final var data = "data: " + OM.get().writeValueAsString(message) + dataLines.getFirst().end();
+                final var data = "data: " + OM.get().writeValueAsString(message) + dataLines.getFirst().endNotJoiningNext();
                 for (final var line : event) {
                     if (line == dataLines.getFirst()) {
                         filtered.append(data);
                     } else if (!line.isData()) {
-                        filtered.append(line.text()).append(line.end());
+                        filtered.append(line.text()).append(line.endNotJoiningNext());
                     }
                 }
                 return true;
@@ -301,6 +302,16 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return lines;
         }
 
+        /**
+         * With data lines removed, a line that ends with CR may come before the blank line ending the event.
+         * If that blank line ends with LF, clients would read CR LF as one line end and lose the blank line.
+         *
+         * @return the line end, with CR LF in place of a CR alone
+         */
+        String endNotJoiningNext() {
+            return end.equals("\r") ? "\r\n" : end;
+        }
+
         boolean isData() {
             return text.equals("data") || text.startsWith("data:");
         }
@@ -343,7 +354,9 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return switch (id) {
                 case null -> responseId.isNull();
                 case String text -> responseId.isTextual() && text.equals(responseId.textValue());
-                case Number number -> responseId.isIntegralNumber() && responseId.canConvertToLong() && responseId.longValue() == number.longValue();
+                // Clients may match 1.0 or 1e0 to the request id 1. Too large to be finite, 1e400 cannot be compared as a decimal
+                case Number number -> responseId.isNumber() && Double.isFinite(responseId.doubleValue())
+                        && responseId.decimalValue().compareTo(BigDecimal.valueOf(number.longValue())) == 0;
                 default -> false;
             };
         }

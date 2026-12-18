@@ -32,6 +32,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -632,6 +633,57 @@ class MCPProtectionInterceptorTest {
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals("data: {\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"result\":{\"tools\":[{\"name\":\"ünïcode\"}]}}\r\n\r\n",
                 exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // A data line removed between a line ended by CR and the blank line ended by LF
+            "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":{\"tools\":[\rdata: {\"name\":\"admin.delete\"}]}}\n\n",
+            "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":\r:comment\rdata: {\"tools\":[{\"name\":\"admin.delete\"}]}}\n\n"
+    })
+    void keepsBlankLineAfterRemovedDataLineWithMixedLineEnds(String event) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(27);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(event).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertFalse(body.contains("admin.delete"));
+        // CR LF is one line end, so the event must end with a further one to be dispatched
+        assertTrue(body.endsWith("\r\n\n"), body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.0", "1e0", "1.00E+0"})
+    void filtersEventStreamToolsListResponseWithNumericallyEqualId(String id) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(1);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n".formatted(id)
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertFalse(body.contains("admin.delete"), body);
+        assertTrue(body.contains("public.info"), body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.5", "\"1\"", "18446744073709551617", "1e400", "-1e400"})
+    void leavesEventStreamResponseForNumericallyDifferentIdUnchanged(String id) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(1);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"hidden\"}]}}\n\n".formatted(id);
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(body).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
     }
 
     @Test
