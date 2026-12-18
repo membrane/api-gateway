@@ -57,6 +57,8 @@ public class StreamInfo {
     private long receivedContentLength;
     /** Whether we reset the stream because of a stream error the peer caused. Accessed on the receiver thread only. */
     private boolean resetForStreamError;
+    /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
+    private volatile boolean resetPeerAfterEndStream;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -289,6 +291,29 @@ public class StreamInfo {
             setState(StreamState.OPEN);
         if (state == StreamState.RESERVED_LOCAL)
             setState(StreamState.HALF_CLOSED_REMOTE);
+    }
+
+    /**
+     * Has the frame sender end the peer's side with RST_STREAM(NO_ERROR) once it has written our END_STREAM, if the
+     * peer is still sending then. Used for a response that is complete before the request: the rest of the request
+     * is not read, so the stream would stay open, keep its DATA and count against the concurrent stream limit
+     * (RFC 9113 §8.1).
+     */
+    void resetPeerAfterEndStream() {
+        resetPeerAfterEndStream = true;
+    }
+
+    /**
+     * Called by the frame sender after it wrote our END_STREAM. Closes the stream if {@link #resetPeerAfterEndStream()}
+     * was asked for and the peer has not ended its side.
+     *
+     * @return whether the stream was closed, so the frame sender has to write RST_STREAM(NO_ERROR)
+     */
+    synchronized boolean closeForResetAfterEndStream() {
+        if (!resetPeerAfterEndStream || state != StreamState.HALF_CLOSED_LOCAL)
+            return false;
+        setState(StreamState.CLOSED);
+        return true;
     }
 
     public synchronized void sendEndStream() {

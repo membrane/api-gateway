@@ -17,6 +17,7 @@ package com.predic8.membrane.core.transport.http2;
 import com.predic8.membrane.core.transport.http.HttpServerThreadFactory;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.predic8.membrane.core.transport.http2.frame.HeadersFrame;
+import com.predic8.membrane.core.transport.http2.frame.RstStreamFrame;
 import com.twitter.hpack.Encoder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
 
 /**
  * The FrameSender instance synchronized access to the OutputStream as well as the Encoder.
@@ -54,6 +57,12 @@ public class FrameSender implements Runnable {
      * have to follow directly (RFC 9113 §6.10), so no DATA is taken from the streams meanwhile. Sender thread only.
      */
     private boolean inHeaderBlock;
+    /**
+     * A stream whose END_STREAM was written, and whose peer is to be reset then, see
+     * {@link StreamInfo#resetPeerAfterEndStream()}. Waits until a header block carrying the END_STREAM has ended.
+     * Sender thread only.
+     */
+    private StreamInfo resetAfterEndStream;
 
     public FrameSender(OutputStream out, Encoder encoder, Settings peerSettings, Map<Integer, StreamInfo> streams, String remoteAddr) {
         this.out = out;
@@ -245,8 +254,10 @@ public class FrameSender implements Runnable {
                         if (frame.getType() == Frame.TYPE_HEADERS)
                             streamInfo.sendHeaders();
 
-                        if (frame.getType() != Frame.TYPE_RST_STREAM && (frame.getFlags() & HeadersFrame.FLAG_END_STREAM) != 0)
+                        if (frame.getType() != Frame.TYPE_RST_STREAM && (frame.getFlags() & HeadersFrame.FLAG_END_STREAM) != 0) {
                             streamInfo.sendEndStream();
+                            resetAfterEndStream = streamInfo;
+                        }
                     }
                 }
 
@@ -259,6 +270,17 @@ public class FrameSender implements Runnable {
 
                 if (frame.getType() == Frame.TYPE_HEADERS || frame.getType() == Frame.TYPE_CONTINUATION || frame.getType() == Frame.TYPE_PUSH_PROMISE)
                     inHeaderBlock = (frame.getFlags() & HeadersFrame.FLAG_END_HEADERS) == 0;
+
+                // Right behind our END_STREAM: queued earlier, the reset could overtake DATA of the response and
+                // truncate it, as a closed stream does not carry DATA anymore.
+                if (resetAfterEndStream != null && !inHeaderBlock) {
+                    final var reset = resetAfterEndStream;
+                    resetAfterEndStream = null;
+                    if (reset.closeForResetAfterEndStream()) {
+                        log.debug("Resetting stream {} with NO_ERROR: the response is complete, the rest of the request is not read.", reset.getStreamId());
+                        RstStreamFrame.construct(reset.getStreamId(), ERROR_NO_ERROR).write(out);
+                    }
+                }
             }
         } catch (IOException e) {
             // Usually the connection was closed, deliberately or by the peer.

@@ -873,6 +873,72 @@ class Http2ClientTest {
     }
 
     /**
+     * HEADERS for a stream that is closed, e.g. a response to a call that was cancelled, are ignored (RFC 9113 §5.1)
+     * rather than closing the connection, which other calls may share.
+     */
+    @Test
+    void headersOnClosedStreamAreIgnored() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var first = callAsync(client);
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+                peer.getOutputStream().flush();
+                assertEquals(200, first.get(2, TimeUnit.SECONDS).getStatusCode());
+                awaitIdle(client);
+
+                peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+                peer.getOutputStream().flush();
+
+                final var second = callAsync(client);
+                readUntilFrame(peer.getInputStream(), TYPE_HEADERS);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM_3);
+                peer.getOutputStream().flush();
+                assertEquals(200, second.get(2, TimeUnit.SECONDS).getStatusCode());
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A response body that fails, here because it exceeds the length the caller reads, cancels its stream. Otherwise
+     * the backend keeps sending it, and it counts against the backend's concurrent stream limit on the connection.
+     */
+    @Test
+    void failingResponseBodyCancelsStream() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200);
+                peer.getOutputStream().write(DATA_1_AB);
+                peer.getOutputStream().flush();
+                final var response = call.get(2, TimeUnit.SECONDS);
+
+                assertThrows(ReadingBodyException.class, () -> {
+                    response.getBody().readUpTo(1);
+                    response.getBody().getContent();
+                });
+
+                assertEquals(ERROR_CANCEL, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
      * PRIORITY may be sent for an idle stream (RFC 9113 §5.1). That must not create a stream which never
      * closes: it would count against the concurrent stream limit and keep the connection from becoming idle.
      */
