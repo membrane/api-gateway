@@ -30,6 +30,7 @@ import com.predic8.membrane.core.router.TestRouter;
 import com.predic8.membrane.core.transport.http.AbstractHttpHandler;
 import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.HttpServerHandler;
+import com.predic8.membrane.core.transport.http.HttpTransport;
 import com.predic8.membrane.core.transport.http.client.ConnectionConfiguration;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.transport.http.client.protocol.Http2ProtocolHandler;
@@ -42,9 +43,11 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
@@ -365,6 +368,85 @@ public class Http2ClientServerTest {
 
     private static String largeHeaderValue(int i) {
         return (i + "-abcdefghijklmnopqrstuvwxyz0123456789").repeat(30).substring(0, 1000);
+    }
+
+    /**
+     * Like for HTTP/1.1, closeAll(true) waits for running exchanges and, after forceSocketCloseOnHotDeployAfter,
+     * interrupts those still running: it returns only once they have ended.
+     */
+    @Test
+    void closeAllInterruptsRunningExchangeAfterForceCloseTime() throws Exception {
+        final var entered = new CountDownLatch(1);
+        final var finished = new CountDownLatch(1);
+        final var release = new CountDownLatch(1);
+        response = Response.ok().build();
+        requestAsserter = req -> blockUntilReleased(entered, release, finished);
+        final var transport = (HttpTransport) router.getTransport();
+        transport.setForceSocketCloseOnHotDeployAfter(200);
+
+        final var call = CompletableFuture.runAsync(this::callIgnoringFailure);
+        try {
+            assertTrue(entered.await(10, SECONDS), "request did not reach the interceptor");
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> transport.closeAll(true));
+            assertEquals(0, finished.getCount(), "closeAll(true) returned while the exchange was still running");
+        } finally {
+            release.countDown();
+            call.get(10, SECONDS);
+        }
+    }
+
+    /**
+     * A stream opened on a connection that is still open while the transport shuts down is refused, rather than
+     * processed after closeAll(true) has stopped waiting for exchanges.
+     */
+    @Test
+    void streamOpenedWhileClosingIsNotProcessed() throws Exception {
+        final var entered = new CountDownLatch(1);
+        final var finished = new CountDownLatch(1);
+        final var release = new CountDownLatch(1);
+        final var requests = new AtomicInteger();
+        response = Response.ok().build();
+        requestAsserter = req -> {
+            if (requests.incrementAndGet() == 1)
+                blockUntilReleased(entered, release, finished);
+        };
+        final var transport = (HttpTransport) router.getTransport();
+        transport.setForceSocketCloseOnHotDeployAfter(2000);
+
+        final var first = CompletableFuture.runAsync(this::callIgnoringFailure);
+        try {
+            assertTrue(entered.await(10, SECONDS), "request did not reach the interceptor");
+            final var closing = CompletableFuture.runAsync(() -> transport.closeAll(true));
+            // closeAll(true) shuts the executor down first and keeps the busy HTTP/2 connection open meanwhile.
+            while (!transport.getExecutorService().isShutdown())
+                Thread.sleep(10);
+            callIgnoringFailure();
+            assertEquals(1, requests.get(), "the second request was processed");
+            release.countDown();
+            closing.get(10, SECONDS);
+        } finally {
+            release.countDown();
+            first.get(10, SECONDS);
+        }
+    }
+
+    private static void blockUntilReleased(CountDownLatch entered, CountDownLatch release, CountDownLatch finished) {
+        entered.countDown();
+        try {
+            release.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            finished.countDown();
+        }
+    }
+
+    private void callIgnoringFailure() {
+        try {
+            hc.call(new Request.Builder().get("https://localhost:3049").buildExchange());
+        } catch (Exception e) {
+            // The connection is closed or the stream refused while the transport shuts down.
+        }
     }
 
     private void test200(String body) throws Exception {

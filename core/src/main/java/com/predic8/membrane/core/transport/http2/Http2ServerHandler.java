@@ -25,6 +25,8 @@ import com.predic8.membrane.core.util.DNSCache;
 import com.predic8.membrane.core.util.EndOfStreamException;
 import com.predic8.membrane.core.util.Util;
 import org.apache.commons.lang3.NotImplementedException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,16 +34,21 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import static com.predic8.membrane.core.http.Response.statusCode;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.createHeadersFrames;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_REFUSED_STREAM;
 
 public class Http2ServerHandler extends AbstractHttpHandler {
 
     public static final byte[] PREFACE = new byte[]{0x50, 0x52, 0x49, 0x20, 0x2a, 0x20, 0x48, 0x54, 0x54, 0x50, 0x2f, 0x32, 0x2e,
             0x30, 0x0d, 0x0a, 0x0d, 0x0a, 0x53, 0x4d, 0x0d, 0x0a, 0x0d, 0x0a};
+    private static final Logger log = LoggerFactory.getLogger(Http2ServerHandler.class);
+    /** Runs the frame senders. Exchanges run on the transport's executor. */
     private static final ExecutorService executor = Util.createNewThreadPool();
     public static final String HTTP2_SERVER = "h2_server";
 
@@ -75,13 +82,35 @@ public class Http2ServerHandler extends AbstractHttpHandler {
 
                 final var exchangeHandler = new Http2ExchangeHandler(streamInfo, httpServerHandler.getTransport(), logic.sender, logic.peerSettings, logic.peerFlowControl, exchange, showSSLExceptions, remoteAddr);
                 logic.exchangeStarted();
-                executor.submit(() -> {
-                    try {
-                        exchangeHandler.run();
-                    } finally {
-                        logic.exchangeFinished();
-                    }
-                });
+                // On the transport's executor, like HTTP/1.1 connections: closeAll(true) waits for the exchange and,
+                // after forceSocketCloseOnHotDeployAfter, interrupts it.
+                try {
+                    httpServerHandler.getTransport().getExecutorService().execute(() -> {
+                        try {
+                            exchangeHandler.run();
+                        } finally {
+                            logic.exchangeFinished();
+                        }
+                    });
+                } catch (RejectedExecutionException e) {
+                    logic.exchangeFinished();
+                    refuse(streamInfo);
+                }
+            }
+
+            /**
+             * Refuses a stream that arrives while the transport shuts down, e.g. during a hot deployment. REFUSED_STREAM
+             * tells the client that the request was not processed, so it may retry it on a new connection (RFC 9113 §8.7).
+             */
+            private void refuse(StreamInfo streamInfo) {
+                final var streamId = streamInfo.getStreamId();
+                log.debug("Refusing stream {}: the transport is shutting down.", streamId);
+                streamInfo.refuse(new IOException("HTTP/2 stream %d was refused: the transport is shutting down.".formatted(streamId)));
+                try {
+                    logic.sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_REFUSED_STREAM)));
+                } catch (IOException e) {
+                    log.debug("Could not refuse HTTP/2 stream {}: {}", streamId, e.toString());
+                }
             }
 
             /** Answers 431 (RFC 6585) and, if the request is still open, ends it with RST_STREAM(NO_ERROR) (RFC 9113 §8.1). */
