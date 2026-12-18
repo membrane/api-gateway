@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.util.json;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.predic8.membrane.core.http.Request;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,6 +23,9 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
+import java.nio.charset.Charset;
+
+import static java.nio.charset.StandardCharsets.UTF_16BE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JsonUtilTest {
@@ -152,6 +156,40 @@ class JsonUtilTest {
             final var message = assertThrows(InvalidJsonException.class, () -> JsonUtil.readSingleValue(json)).getMessage();
             assertFalse(message.contains("Jackson") || message.contains("JsonNode") || message.contains("Source")
                         || message.contains("FAIL_ON_TRAILING_TOKENS"), message);
+        }
+    }
+
+    @Nested
+    class GetJsonText {
+
+        private static final String JSON = "{\"name\":\"lösche\"}";
+
+        /**
+         * JSON defines no charset parameter (RFC 8259, section 11).
+         */
+        @Test
+        void charsetParameterIsIgnored() throws Exception {
+            final var message = Request.post("/").contentType("application/json; charset=ISO-8859-1").body(JSON).build();
+            assertEquals(JSON, JsonUtil.getJsonText(message));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"UTF-8", "UTF-16BE", "UTF-16LE", "UTF-32BE", "UTF-32LE"})
+        void encodingIsDetectedFromTheContent(String encoding) throws Exception {
+            final var message = Request.post("/").contentType("application/json")
+                    .body(JSON.getBytes(Charset.forName(encoding))).build();
+            assertEquals(JSON, JsonUtil.getJsonText(message));
+        }
+
+        @Test
+        void byteOrderMarkIsSkipped() throws Exception {
+            final var bom = new byte[]{(byte) 0xFE, (byte) 0xFF};
+            final var content = JSON.getBytes(UTF_16BE);
+            final var body = new byte[bom.length + content.length];
+            System.arraycopy(bom, 0, body, 0, bom.length);
+            System.arraycopy(content, 0, body, bom.length, content.length);
+            final var message = Request.post("/").contentType("application/json").body(body).build();
+            assertEquals(JSON, JsonUtil.getJsonText(message));
         }
     }
 }

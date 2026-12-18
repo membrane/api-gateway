@@ -25,9 +25,13 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.util.MessageUtil;
+import com.predic8.membrane.core.util.text.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -181,6 +185,23 @@ public class JsonUtil {
             log.debug("Error reading JSON: {}", e.getMessage());
         }
         return empty();
+    }
+
+    /**
+     * Returns the decoded body of a JSON message as text. The encoding (UTF-8, UTF-16 or UTF-32) is
+     * detected from the content, see {@link TextUtil#detectEncoding(BufferedInputStream)}, and a
+     * <code>charset</code> parameter is ignored: JSON defines none (RFC 8259, section 11), and JSON
+     * parsers, e.g. Jackson, read the bytes the same way.
+     *
+     * @throws ReadingBodyException if the body cannot be read or decoded
+     */
+    public static String getJsonText(Message msg) {
+        try (var in = new BufferedInputStream(MessageUtil.getContentAsStream(msg))) {
+            final var charset = TextUtil.detectEncoding(in);
+            return new String(in.readAllBytes(), charset);
+        } catch (IOException e) {
+            throw new ReadingBodyException(e, msg);
+        }
     }
 
     /**

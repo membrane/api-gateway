@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.util.List;
 
+import static com.predic8.membrane.core.util.json.JsonUtil.getJsonText;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.Response.statusCode;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -127,7 +128,7 @@ public class JsonRPCProtectionInterceptor extends AbstractInterceptor {
 
         exc.setProperty(JSON_RPC_ELIGIBLE, Boolean.TRUE);
 
-        RequestValidationResult validation = validator.validateRequest(exc.getRequest().getBodyAsStringDecoded());
+        RequestValidationResult validation = validator.validateRequest(getJsonText(exc.getRequest()));
         if (validation.responseValidationContext() != null) {
             exc.setProperty(RESPONSE_VALIDATION_CONTEXT, validation.responseValidationContext());
         }
@@ -144,12 +145,13 @@ public class JsonRPCProtectionInterceptor extends AbstractInterceptor {
             return CONTINUE;
         }
 
+        final var body = getJsonText(exc.getResponse());
         ResponseValidationContext context = exc.getProperty(RESPONSE_VALIDATION_CONTEXT, ResponseValidationContext.class);
         if (context == null && schemaValidation.hasErrorValidation()) {
-            context = new ResponseValidationContext(getPayloadType(exc.getResponse().getBodyAsStringDecoded()), java.util.Map.of());
+            context = new ResponseValidationContext(getPayloadType(body), java.util.Map.of());
         }
 
-        return rejectResponse(exc, validator.validateResponse(exc.getResponse().getBodyAsStringDecoded(), context));
+        return rejectResponse(exc, validator.validateResponse(body, context));
     }
 
     private Outcome rejectRequest(Exchange exc, ValidationError error) {

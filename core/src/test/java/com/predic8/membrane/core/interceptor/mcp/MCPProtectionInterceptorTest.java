@@ -45,6 +45,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.*;
 import static com.predic8.membrane.test.TestAppender.captureLog;
+import static java.nio.charset.StandardCharsets.UTF_16BE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MCPProtectionInterceptorTest {
@@ -578,6 +579,53 @@ class MCPProtectionInterceptorTest {
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    /**
+     * JSON defines no charset parameter (RFC 8259, section 11): JSON parsers read the bytes, as UTF-8 here.
+     */
+    @Test
+    void toolNameIsReadFromTheBytesWhateverCharsetIsDeclared() throws Exception {
+        var interceptor = interceptor("tools:\n  - deny: '^lösche$'");
+        var exc = exchange(METHOD_POST, APPLICATION_JSON + "; charset=ISO-8859-1", """
+                {"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"lösche","arguments":{}}}
+                """);
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertError(exc, 403, ERR_INVALID_PARAMS, "is not allowed", 30);
+    }
+
+    /**
+     * The encoding of JSON is detected from its first bytes.
+     */
+    @Test
+    void utf16RequestIsRead() throws Exception {
+        var interceptor = interceptor("tools:\n  - allow: '^getStatistics$'\n  - deny: '.*'");
+        var exc = new Request.Builder().method(METHOD_POST).uri("/").contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"getStatistics","arguments":{}}}
+                        """.getBytes(UTF_16BE))
+                .buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
+    @Test
+    void deniedToolIsFilteredWhateverCharsetIsDeclared() throws Exception {
+        var interceptor = interceptor("tools:\n  - deny: '^lösche$'");
+        var exc = toolsListExchange(32);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok()
+                .contentType(APPLICATION_JSON + "; charset=ISO-8859-1")
+                .body("""
+                        {"jsonrpc":"2.0","id":32,"result":{"tools":[{"name":"lösche"},{"name":"read"}]}}
+                        """)
+                .build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(List.of("read"), toolNames(exc));
     }
 
     private Exchange toolsListExchange(int id) {
