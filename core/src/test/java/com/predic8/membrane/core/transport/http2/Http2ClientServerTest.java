@@ -418,7 +418,7 @@ public class Http2ClientServerTest {
             assertTrue(entered.await(10, SECONDS), "request did not reach the interceptor");
             final var closing = CompletableFuture.runAsync(() -> transport.closeAll(true));
             // closeAll(true) shuts the executor down first and keeps the busy HTTP/2 connection open meanwhile.
-            while (!transport.getExecutorService().isShutdown())
+            while (!transport.getHttp2ExchangeExecutor().isShutdown())
                 Thread.sleep(10);
             callIgnoringFailure();
             assertEquals(1, requests.get(), "the second request was processed");
@@ -428,6 +428,19 @@ public class Http2ClientServerTest {
             release.countDown();
             first.get(10, SECONDS);
         }
+    }
+
+    /**
+     * maxThreadPoolSize limits the connections, each of which occupies a thread. The exchanges of an HTTP/2 connection
+     * do not count against it: otherwise, connections using up the limit could not process any request.
+     */
+    @Test
+    void exchangesDoNotCountAgainstMaxThreadPoolSize() throws Exception {
+        final var transport = (HttpTransport) router.getTransport();
+        transport.setCoreThreadPoolSize(1);
+        transport.setMaxThreadPoolSize(1);
+
+        test200("here");
     }
 
     private static void blockUntilReleased(CountDownLatch entered, CountDownLatch release, CountDownLatch finished) {

@@ -48,7 +48,7 @@ public class Http2ServerHandler extends AbstractHttpHandler {
     public static final byte[] PREFACE = new byte[]{0x50, 0x52, 0x49, 0x20, 0x2a, 0x20, 0x48, 0x54, 0x54, 0x50, 0x2f, 0x32, 0x2e,
             0x30, 0x0d, 0x0a, 0x0d, 0x0a, 0x53, 0x4d, 0x0d, 0x0a, 0x0d, 0x0a};
     private static final Logger log = LoggerFactory.getLogger(Http2ServerHandler.class);
-    /** Runs the frame senders. Exchanges run on the transport's executor. */
+    /** Runs the frame senders. Exchanges run on the transport's HTTP/2 exchange executor. */
     private static final ExecutorService executor = Util.createNewThreadPool();
     public static final String HTTP2_SERVER = "h2_server";
 
@@ -82,10 +82,10 @@ public class Http2ServerHandler extends AbstractHttpHandler {
 
                 final var exchangeHandler = new Http2ExchangeHandler(streamInfo, httpServerHandler.getTransport(), logic.sender, logic.peerSettings, logic.peerFlowControl, exchange, showSSLExceptions, remoteAddr);
                 logic.exchangeStarted();
-                // On the transport's executor, like HTTP/1.1 connections: closeAll(true) waits for the exchange and,
-                // after forceSocketCloseOnHotDeployAfter, interrupts it.
+                // On an executor of the transport: closeAll(true) waits for the exchange and, after
+                // forceSocketCloseOnHotDeployAfter, interrupts it, like an HTTP/1.1 connection.
                 try {
-                    httpServerHandler.getTransport().getExecutorService().execute(() -> {
+                    httpServerHandler.getTransport().getHttp2ExchangeExecutor().execute(() -> {
                         try {
                             exchangeHandler.run();
                         } finally {
