@@ -34,14 +34,12 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 
 import static com.predic8.membrane.core.http.Response.statusCode;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.createHeadersFrames;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
-import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_REFUSED_STREAM;
 
 public class Http2ServerHandler extends AbstractHttpHandler {
 
@@ -66,7 +64,7 @@ public class Http2ServerHandler extends AbstractHttpHandler {
             }
 
             @Override
-            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) throws IOException {
                 Exchange exchange = new Exchange(httpServerHandler);
                 exchange.setProperty(HTTP2_SERVER, true);
                 exchange.setRequest((Request) message);
@@ -93,23 +91,10 @@ public class Http2ServerHandler extends AbstractHttpHandler {
                         }
                     });
                 } catch (RejectedExecutionException e) {
+                    // The transport shuts down, e.g. during a hot deployment: the client may retry the request on a new
+                    // connection. Subject to the same limits as streams refused for the concurrent stream limit.
                     logic.exchangeFinished();
-                    refuse(streamInfo);
-                }
-            }
-
-            /**
-             * Refuses a stream that arrives while the transport shuts down, e.g. during a hot deployment. REFUSED_STREAM
-             * tells the client that the request was not processed, so it may retry it on a new connection (RFC 9113 §8.7).
-             */
-            private void refuse(StreamInfo streamInfo) {
-                final var streamId = streamInfo.getStreamId();
-                log.debug("Refusing stream {}: the transport is shutting down.", streamId);
-                streamInfo.refuse(new IOException("HTTP/2 stream %d was refused: the transport is shutting down.".formatted(streamId)));
-                try {
-                    logic.sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_REFUSED_STREAM)));
-                } catch (IOException e) {
-                    log.debug("Could not refuse HTTP/2 stream {}: {}", streamId, e.toString());
+                    logic.refuseStream(streamInfo, () -> log.debug("Refusing stream {}: the transport is shutting down.", streamInfo.getStreamId()));
                 }
             }
 

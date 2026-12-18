@@ -413,20 +413,29 @@ public class Http2ClientServerTest {
         final var transport = (HttpTransport) router.getTransport();
         transport.setForceSocketCloseOnHotDeployAfter(2000);
 
-        final var first = CompletableFuture.runAsync(this::callIgnoringFailure);
+        // Without retries: a retry would open a new connection and hide whether the stream was refused.
+        clientConfiguration.getRetryHandler().setRetries(0);
+        final var client = new HttpClient(clientConfiguration);
+        final var first = CompletableFuture.runAsync(() -> callIgnoringFailure(client));
         try {
             assertTrue(entered.await(10, SECONDS), "request did not reach the interceptor");
             final var closing = CompletableFuture.runAsync(() -> transport.closeAll(true));
             // closeAll(true) shuts the executor down first and keeps the busy HTTP/2 connection open meanwhile.
-            while (!transport.getHttp2ExchangeExecutor().isShutdown())
+            final var deadline = System.nanoTime() + SECONDS.toNanos(10);
+            while (!transport.getHttp2ExchangeExecutor().isShutdown()) {
+                assertTrue(System.nanoTime() < deadline, "closeAll(true) did not shut the executor down");
                 Thread.sleep(10);
-            callIgnoringFailure();
+            }
+            // On the existing connection: the listener is closed, so a new connection would fail to connect instead.
+            assertThrows(StreamNotProcessedException.class,
+                    () -> client.call(new Request.Builder().get("https://localhost:3049").buildExchange()));
             assertEquals(1, requests.get(), "the second request was processed");
             release.countDown();
             closing.get(10, SECONDS);
         } finally {
             release.countDown();
             first.get(10, SECONDS);
+            client.close();
         }
     }
 
@@ -455,8 +464,12 @@ public class Http2ClientServerTest {
     }
 
     private void callIgnoringFailure() {
+        callIgnoringFailure(hc);
+    }
+
+    private static void callIgnoringFailure(HttpClient client) {
         try {
-            hc.call(new Request.Builder().get("https://localhost:3049").buildExchange());
+            client.call(new Request.Builder().get("https://localhost:3049").buildExchange());
         } catch (Exception e) {
             // The connection is closed or the stream refused while the transport shuts down.
         }
