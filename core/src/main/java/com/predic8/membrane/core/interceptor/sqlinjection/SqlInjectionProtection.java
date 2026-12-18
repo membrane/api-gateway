@@ -102,6 +102,15 @@ public class SqlInjectionProtection {
         return Optional.empty();
     }
 
+    /**
+     * Whether {@link #scan(Message)} inspects the body of this message: JSON, form or text, but not binary
+     * content or images.
+     */
+    static boolean scansBody(Message message) {
+        return message.isJSON() || isWWWFormUrlEncoded(message.getHeader().getContentType())
+               || (!message.isBinary() && !message.isImage());
+    }
+
     private Optional<Detection> inspectParams(String location, String queryString) {
         return parseQueryString(queryString).entrySet().stream()
                 .flatMap(e -> Stream.concat(Stream.of(e.getKey()), e.getValue().stream()))
