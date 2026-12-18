@@ -17,6 +17,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.proxies.Proxy;
@@ -34,6 +35,7 @@ import java.util.Optional;
 
 import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
 import static com.predic8.membrane.core.http.Header.SEC_WEBSOCKET_EXTENSIONS;
+import static com.predic8.membrane.core.transport.http.client.protocol.WebSocketProtocolHandler.WEBSOCKET;
 import static java.lang.Boolean.TRUE;
 
 /**
@@ -122,7 +124,7 @@ public class WebSocketInterceptor extends AbstractInterceptor {
 
 	@Override
 	public Outcome handleRequest(Exchange exc) {
-		if ("websocket".equalsIgnoreCase(exc.getRequest().getHeader().getFirstValue("Upgrade"))) {
+		if (isWebSocketHandshake(exc.getRequest())) {
 			exc.setProperty(ALLOW_WEBSOCKET, TRUE);
 			if (url != null) {
 				exc.getRequest().setUri(pathQuery);
@@ -133,6 +135,14 @@ public class WebSocketInterceptor extends AbstractInterceptor {
 				exc.getRequest().getHeader().removeFields(SEC_WEBSOCKET_EXTENSIONS);
 		}
 		return Outcome.CONTINUE;
+	}
+
+	/**
+	 * A WebSocket handshake is a <code>GET</code> (RFC 6455, section 4.1), and <code>Upgrade</code> only applies when
+	 * <code>Connection</code> names it (RFC 9110, section 7.8).
+	 */
+	private static boolean isWebSocketHandshake(Request request) {
+		return request.isGETRequest() && WEBSOCKET.equalsIgnoreCase(request.getHeader().getUpgradeProtocol());
 	}
 
 	@Override
