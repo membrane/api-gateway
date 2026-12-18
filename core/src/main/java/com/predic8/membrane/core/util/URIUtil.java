@@ -35,7 +35,11 @@ import static java.util.stream.Collectors.joining;
 
 public class URIUtil {
 
-    private static final Pattern driveLetterPattern = Pattern.compile("^(\\w)[/:|].*");
+    /**
+     * A Windows drive letter in the path of a file URI, like {@code C:} or {@code C|} (RFC 8089, Appendix E.2).
+     * A letter followed by a slash is a directory, like {@code /a/cache}.
+     */
+    private static final Pattern driveLetterPattern = Pattern.compile("^(\\w)[:|].*");
     private static final Pattern URI_SCHEME_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:.*");
     private static final Pattern MULTIPLE_SLASHES = Pattern.compile("/{2,}");
 
