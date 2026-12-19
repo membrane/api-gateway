@@ -16,6 +16,7 @@ package com.predic8.membrane.core.transport.http.client;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
+import com.predic8.membrane.core.interceptor.balancer.ExchangeNodeStatusTracker;
 import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
@@ -26,6 +27,7 @@ import com.predic8.membrane.core.transport.http.HttpClientStatusEventBus;
 import com.predic8.membrane.core.transport.http.HttpClientStatusEventListener;
 import com.predic8.membrane.core.transport.http.LineTooLongException;
 import com.predic8.membrane.core.transport.http.NoResponseException;
+import com.predic8.membrane.core.transport.http2.HeaderListTooLargeException;
 import com.predic8.membrane.core.transport.http2.StreamNotProcessedException;
 import org.apache.logging.log4j.Level;
 import org.jetbrains.annotations.NotNull;
@@ -432,6 +434,25 @@ class RetryHandlerTest {
             RetryableExchangeCallMock mock = new RetryableExchangeCallMock(new ConnectException("Firewall blocks!"));
             assertThrows(ConnectException.class, () -> rh.executeWithRetries(post("/foo").buildExchange(), mock));
             assertEquals(1, mock.attempts);
+        }
+
+        /**
+         * Request header fields over a node's HTTP/2 SETTINGS_MAX_HEADER_LIST_SIZE are refused before anything is sent:
+         * tried on the other node, also for POST, but not reported as a failure of the node.
+         */
+        @Test
+        void requestOverTheHeaderListLimitIsNotReportedAsNodeFailure() throws Exception {
+            final var mock = new RetryableExchangeCallMock(new HeaderListTooLargeException("The header fields exceed the limit."));
+            final var exc = post("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/"));
+            exc.setNodeStatusTracker(new ExchangeNodeStatusTracker(2));
+            final var listener = registerHttpClientStatusEventBus(exc);
+
+            assertThrows(HeaderListTooLargeException.class, () -> rh.executeWithRetries(exc, mock));
+
+            assertEquals(2, mock.attempts);
+            assertEquals(Map.of(), listener.exceptions);
+            assertNull(exc.getNodeStatusTracker().getNodeExceptions());
         }
 
         @Test

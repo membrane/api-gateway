@@ -160,7 +160,11 @@ public class RetryHandler {
                 // The caller gets the 503 of the last attempt, not the exception of the first one.
                 exceptionInLastCall = null;
             } catch (Exception e) {
-                reportException(exc, e, dest);
+                // Refused locally, as the request header fields exceed the node's limit: nothing was sent, so it says
+                // nothing about the node's health, and must not change the routing for other requests.
+                final var nodeFailure = !(e instanceof HeaderListTooLargeException);
+                if (nodeFailure)
+                    reportException(exc, e, dest);
                 log.debug("Exception in retry #{}", attempt, e);
                 exceptionInLastCall = e;
 
@@ -170,7 +174,7 @@ public class RetryHandler {
                 }
 
                 log.debug("Retryable failure on attempt #{} to {}: {}", attempt, dest, e.getMessage());
-                if (exc.getNodeStatusTracker() != null)
+                if (nodeFailure && exc.getNodeStatusTracker() != null)
                     exc.getNodeStatusTracker().trackNodeException(attempt, e);
             }
             if (attempt < retries) {
