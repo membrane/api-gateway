@@ -34,9 +34,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_PLAIN;
@@ -46,6 +49,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.*;
 import static com.predic8.membrane.test.TestAppender.captureLog;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MCPProtectionInterceptorTest {
@@ -786,6 +790,58 @@ class MCPProtectionInterceptorTest {
     }
 
     @Test
+    void filtersGzippedEventStreamToolsListResponse() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(31);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(gzip("""
+                data: {"jsonrpc":"2.0","id":31,"result":{"tools":[{"name":"public.info"},{"name":"admin.delete"}]}}
+
+                """.getBytes(UTF_8))).header("Content-Encoding", "gzip").build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("""
+                data: {"jsonrpc":"2.0","id":31,"result":{"tools":[{"name":"public.info"}]}}
+
+                """, exc.getResponse().getBodyAsStringDecoded());
+        assertNull(exc.getResponse().getHeader().getFirstValue("Content-Encoding"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip, gzip", "zstd"})
+    void rejectsEventStreamToolsListResponseWithContentCodingThatIsNotDecoded(String contentEncoding) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(32);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var event = """
+                data: {"jsonrpc":"2.0","id":32,"result":{"tools":[{"name":"public.info"},{"name":"admin.delete"}]}}
+
+                """.getBytes(UTF_8);
+        // No zstd encoder on the classpath: the body only has to be one Membrane leaves encoded
+        final var body = contentEncoding.equals("gzip, gzip") ? gzip(gzip(event)) : event;
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(body).header("Content-Encoding", contentEncoding).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 32);
+    }
+
+    @Test
+    void rejectsJsonToolsListResponseWithContentCodingThatIsNotDecoded() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(33);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("""
+                {"jsonrpc":"2.0","id":33,"result":{"tools":[{"name":"public.info"},{"name":"admin.delete"}]}}
+                """).header("Content-Encoding", "zstd").build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 33);
+    }
+
+    @Test
     void leavesToolsListResponseOfOtherContentTypeUnchanged() throws Exception {
         final var interceptor = interceptor("tools:\n  - deny: '.*'");
         final var exc = toolsListExchange(30);
@@ -814,6 +870,14 @@ class MCPProtectionInterceptorTest {
                         {"jsonrpc":"2.0","id":%s,"method":"tools/list","params":{}}
                         """.formatted(jsonId)
         );
+    }
+
+    private static byte[] gzip(byte[] content) throws IOException {
+        final var bytes = new ByteArrayOutputStream();
+        try (final var out = new GZIPOutputStream(bytes)) {
+            out.write(content);
+        }
+        return bytes.toByteArray();
     }
 
     private List<String> toolNames(Exchange exc) throws Exception {

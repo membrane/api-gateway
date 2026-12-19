@@ -80,8 +80,8 @@ import static java.util.Locale.ROOT;
  * clients do not discover tools they are not allowed to call, in
  * <code>application/json</code> as well as in <code>text/event-stream</code>
  * responses. A <code>tools/list</code> response that cannot be parsed, e.g.
- * because it exceeds the JSON limits, is answered with <code>502</code> and a
- * JSON-RPC error.</p>
+ * because it exceeds the JSON limits or uses a content encoding Membrane does
+ * not decode, is answered with <code>502</code> and a JSON-RPC error.</p>
  *
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/mcp/20-MCP-Protection.yaml">tutorials/mcp/20-MCP-Protection.yaml</a>.</p>
  *
@@ -162,25 +162,42 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             return CONTINUE;
         }
 
+        final var response = exc.getResponse();
+        final var json = response.isJSON();
+        if (!json && !isEventStream(response)) {
+            return CONTINUE;
+        }
+        // The body would stay encoded, so denied tools could not be found in it
+        if (!response.getHeader().getContentCodings().isEmpty() && !response.isContentEncodingDecoded()) {
+            log.info("Rejected MCP tools/list response with a Content-Encoding that cannot be decoded: {}",
+                    escapeControlCharsForLog(String.join(", ", response.getHeader().getContentCodings())));
+            return rejectUnfilterable(exc, toolsList);
+        }
         try {
-            if (exc.getResponse().isJSON()) {
-                filterJson(exc.getResponse());
-            } else if (isEventStream(exc.getResponse())) {
-                filterEventStream(exc.getResponse(), toolsList);
+            if (json) {
+                filterJson(response);
+            } else {
+                filterEventStream(response, toolsList);
             }
         } catch (JsonProcessingException e) {
-            // Forwarding the catalog unfiltered would disclose denied tools
             log.info("Rejected MCP tools/list response that cannot be filtered: {}", escapeControlCharsForLog(e.getOriginalMessage()));
-            exc.setResponse(createErrorResponse(new ValidationError(
-                    toolsList.id(),
-                    false,
-                    502,
-                    ERR_INTERNAL_ERROR,
-                    "The tools/list response of the MCP server could not be filtered."
-            ), false));
-            return ABORT;
+            return rejectUnfilterable(exc, toolsList);
         }
         return CONTINUE;
+    }
+
+    /**
+     * Forwarding the catalog unfiltered would disclose denied tools.
+     */
+    private Outcome rejectUnfilterable(Exchange exc, ToolsListRequest toolsList) {
+        exc.setResponse(createErrorResponse(new ValidationError(
+                toolsList.id(),
+                false,
+                502,
+                ERR_INTERNAL_ERROR,
+                "The tools/list response of the MCP server could not be filtered."
+        ), false));
+        return ABORT;
     }
 
     private void filterJson(Response response) throws JsonProcessingException {
