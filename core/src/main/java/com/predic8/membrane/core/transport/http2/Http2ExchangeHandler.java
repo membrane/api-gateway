@@ -49,20 +49,6 @@ import static java.util.Locale.ROOT;
 public class Http2ExchangeHandler implements Runnable {
     private static final Logger log = LoggerFactory.getLogger(Http2ExchangeHandler.class.getName());
 
-    private static final AbstractBodyTransferer DROPPING_TRANSFERER = new AbstractBodyTransferer() {
-        @Override
-        public void write(byte[] content, int i, int length) {
-        }
-
-        @Override
-        public void write(Chunk chunk) {
-        }
-
-        @Override
-        public void finish(Header header) {
-        }
-    };
-
     private final StreamInfo streamInfo;
     private final Transport transport;
     private final FrameSender sender;
@@ -232,7 +218,7 @@ public class Http2ExchangeHandler implements Runnable {
         } catch (HeaderListTooLargeException e) {
             // The client might drop such a response, or close the connection (RFC 9113 §6.5.2).
             log.warn("Answering 502 on HTTP/2 stream {} instead of the response: {}", streamId, e.getMessage());
-            dropBody(res);
+            res.discardBody();
             res = badGateway(transport.getRouter().getConfiguration().isProduction(), "http2-exchange-handler")
                     .detail("The response header fields exceed the size the client accepts.")
                     .build();
@@ -244,18 +230,6 @@ public class Http2ExchangeHandler implements Runnable {
 
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
-    }
-
-    /**
-     * Reads the rest of a body that is not sent, so that the backend's stream or connection completes. Unlike
-     * {@link Message#discardBody()}, does not keep it: that would read an HTTP/2 body, of any size, into memory.
-     */
-    static void dropBody(Message message) {
-        try {
-            message.getBody().write(DROPPING_TRANSFERER, false);
-        } catch (RuntimeException e) {
-            log.debug("Could not read the body that is not sent: {}", e.getMessage());
-        }
     }
 
     private void sendHeaders(Response res) throws IOException {

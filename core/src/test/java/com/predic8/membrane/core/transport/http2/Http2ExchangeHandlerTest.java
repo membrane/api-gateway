@@ -26,7 +26,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -38,7 +37,6 @@ import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.createHeadersFrames;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.writeMessageBody;
 import static com.predic8.membrane.core.transport.http2.frame.DataFrame.FLAG_END_STREAM;
-import static com.predic8.membrane.core.transport.http2.frame.Frame.TYPE_DATA;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -237,28 +235,6 @@ class Http2ExchangeHandlerTest {
         peerSettings.setMaxHeaderListSize(126);
         assertThrows(HeaderListTooLargeException.class,
                 () -> createHeadersFrames(request, request.getHeader(), 1, new Encoder(4096), peerSettings, false));
-    }
-
-    /**
-     * The body of a response that is not sent is read to its end, so the backend stream completes, but not into
-     * memory: an HTTP/2 body can be of any size.
-     */
-    @Test
-    void droppedBodyIsReadWithoutBeingRetained() throws Exception {
-        final var backendStream = new StreamInfo(1, null, new Settings(), new Settings());
-        final var response = ok().build();
-        final var body = backendStream.createBody();
-        response.setBody(body);
-        for (final var part : List.of("Ice ", "cream")) {
-            final var data = new Frame();
-            data.fill(TYPE_DATA, part.equals("cream") ? FLAG_END_STREAM : 0, 1, part.getBytes(US_ASCII), 0, part.length());
-            backendStream.receivedDataFrame(data.asData());
-        }
-
-        Http2ExchangeHandler.dropBody(response);
-
-        assertTrue(body.isRead());
-        assertThrows(IllegalStateException.class, body::getContent);
     }
 
     private static Map<String, String> encodeRequestHeaders(Request request) throws IOException {
