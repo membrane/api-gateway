@@ -39,6 +39,7 @@ import java.util.List;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_EVENT_STREAM;
+import static com.predic8.membrane.core.http.MimeType.isOfMediaType;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.http.Response.statusCode;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
@@ -55,7 +56,6 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
 import static com.predic8.membrane.core.util.text.TextUtil.withoutByteOrderMark;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.EnumSet.of;
-import static java.util.Locale.ROOT;
 
 /**
  * @description
@@ -292,7 +292,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
 
     private static boolean isEventStream(Response response) {
         final var contentType = response.getHeader().getContentType();
-        return contentType != null && contentType.strip().toLowerCase(ROOT).startsWith(TEXT_EVENT_STREAM);
+        return contentType != null && isOfMediaType(TEXT_EVENT_STREAM, contentType);
     }
 
     /**

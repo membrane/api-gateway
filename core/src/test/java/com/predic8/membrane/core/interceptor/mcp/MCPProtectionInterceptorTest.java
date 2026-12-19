@@ -842,6 +842,22 @@ class MCPProtectionInterceptorTest {
     }
 
     @Test
+    void leavesToolsListResponseOfEventStreamLookalikeMediaTypeUnchanged() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(34);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = """
+                data: not-json
+
+                """;
+        exc.setResponse(Response.ok().contentType("text/event-stream-custom").body(body).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
     void leavesToolsListResponseOfOtherContentTypeUnchanged() throws Exception {
         final var interceptor = interceptor("tools:\n  - deny: '.*'");
         final var exc = toolsListExchange(30);
