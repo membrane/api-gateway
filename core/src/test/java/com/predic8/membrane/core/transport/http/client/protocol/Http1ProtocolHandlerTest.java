@@ -32,6 +32,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.*;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
@@ -245,6 +246,45 @@ class Http1ProtocolHandlerTest {
             final var sent = new String(wire.toByteArray(), ISO_8859_1);
             assertFalse(sent.contains(CONNECTION + ":"), sent);
             assertTrue(sent.contains("X-Added: by Membrane"), sent);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void connectDeadlineSurvivesInterimResponses(boolean keepSending) throws Exception {
+            try (var listener = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+                 var client = new Socket(listener.getInetAddress(), listener.getLocalPort());
+                 var proxy = listener.accept()) {
+                client.setSoTimeout(2000); // Safety net if the handler fails to apply its deadline.
+                var ct = getConnectionType(client.getInputStream(), new CollectingOutputStream());
+                ct.con().socket = client;
+                when(ct.con().getProxyConfiguration()).thenReturn(new ProxyConfiguration());
+                var config = new HttpClientConfiguration();
+                config.getConnection().setSoTimeout(150);
+                var handler = new Http1ProtocolHandler(config, null);
+                var exc = connect("/foo").buildExchange();
+                var hints = "HTTP/1.1 103 Early Hints\r\n\r\n".getBytes(ISO_8859_1);
+                proxy.getOutputStream().write(hints);
+                var sender = Thread.startVirtualThread(() -> {
+                    try {
+                        for (int i = 0; keepSending && i < 50; i++) {
+                            Thread.sleep(20);
+                            proxy.getOutputStream().write(hints);
+                        }
+                    } catch (IOException | InterruptedException ignored) {
+                        // Test finished.
+                    }
+                });
+                try {
+                    assertTimeout(java.time.Duration.ofMillis(800), () ->
+                            assertThrows(SocketTimeoutException.class, () ->
+                                    handler.handle(exc, ct, new HostColonPort("localhost", 8080))));
+                    verify(ct.con()).close();
+                    assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+                } finally {
+                    sender.interrupt();
+                    sender.join();
+                }
+            }
         }
 
         private static Exchange sendConnectThroughProxy(OutgoingConnectionType ct) throws Exception {
