@@ -15,8 +15,10 @@
 package com.predic8.membrane.core.interceptor.tunnel;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
+import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.transport.http.streampump.WebSocketStreamPump;
 import com.predic8.membrane.core.transport.ws.WebSocketFrame;
@@ -25,14 +27,19 @@ import com.predic8.membrane.core.transport.ws.WebSocketSender;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
+import static com.predic8.membrane.core.exchange.Exchange.ALLOW_WEBSOCKET;
 import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.http.Request.post;
+import static java.lang.Boolean.TRUE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WebSocketInterceptorTest {
@@ -102,6 +109,49 @@ class WebSocketInterceptorTest {
         assertNull(upgradeThrough(withFlow).getRequest().getHeader().getFirstValue("Sec-WebSocket-Extensions"));
 
         assertEquals("permessage-deflate", upgradeThrough(new WebSocketInterceptor()).getRequest().getHeader().getFirstValue("Sec-WebSocket-Extensions"));
+    }
+
+    @Test
+    void webSocketUpgradeIsRoutedToUrl() throws Exception {
+        final var exc = get("/ws").header("Connection", "keep-alive, Upgrade").header("Upgrade", "WebSocket").buildExchange();
+
+        withUrl().handleRequest(exc);
+
+        assertEquals(TRUE, exc.getProperty(ALLOW_WEBSOCKET));
+        assertEquals("/backend", exc.getRequest().getUri());
+        assertEquals("http://localhost:61614/backend", exc.getDestinations().getFirst());
+    }
+
+    /**
+     * Only a <code>GET</code> starts a WebSocket handshake (RFC 6455 §4.1), and <code>Upgrade</code> only applies
+     * when <code>Connection</code> names it (RFC 9110 §7.8). Other requests go to the API's target.
+     */
+    @ParameterizedTest
+    @MethodSource("notAWebSocketUpgrade")
+    void otherRequestsAreNotRoutedToUrl(Request.Builder builder) throws Exception {
+        final var exc = builder.header("Upgrade", "websocket").buildExchange();
+        final var destinations = List.copyOf(exc.getDestinations());
+
+        withUrl().handleRequest(exc);
+
+        assertNull(exc.getProperty(ALLOW_WEBSOCKET));
+        assertEquals("/ws", exc.getRequest().getUri());
+        assertEquals(destinations, exc.getDestinations());
+    }
+
+    static Stream<Request.Builder> notAWebSocketUpgrade() throws Exception {
+        return Stream.of(
+                post("/ws").header("Connection", "Upgrade"),
+                Request.put("/ws").header("Connection", "Upgrade"),
+                get("/ws"),
+                get("/ws").header("Connection", "keep-alive"));
+    }
+
+    private static WebSocketInterceptor withUrl() {
+        final var webSocket = new WebSocketInterceptor();
+        webSocket.setUrl("http://localhost:61614/backend");
+        webSocket.init(new DummyTestRouter());
+        return webSocket;
     }
 
     private static Exchange upgradeThrough(WebSocketInterceptor webSocket) throws Exception {

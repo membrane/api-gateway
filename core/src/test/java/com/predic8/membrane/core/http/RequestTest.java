@@ -1225,4 +1225,36 @@ public class RequestTest {
             return req.getRoutingPath();
         }
     }
+
+    /**
+     * Auth schemes are case-insensitive (RFC 9110 §11.1), and any <code>Authorization</code> line may carry one.
+     */
+    @Nested
+    class BindTargetConnectionToIncoming {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"NTLM TlRMTVNTUAAB", "ntlm TlRMTVNTUAAB", "Negotiate YIIB", "NEGOTIATE YIIB", "  Ntlm TlRMTVNTUAAB"})
+        void connectionAuthenticationSchemes(String authorization) throws Exception {
+            assertTrue(Request.get("/foo").header("Authorization", authorization).build().isBindTargetConnectionToIncoming());
+        }
+
+        @Test
+        void schemeOnALaterLine() throws Exception {
+            assertTrue(Request.get("/foo")
+                    .header("Authorization", "Basic dXNlcjpwYXNz")
+                    .header("Authorization", "ntlm TlRMTVNTUAAB")
+                    .build().isBindTargetConnectionToIncoming());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"Basic dXNlcjpwYXNz", "Bearer abc", "NTLMx abc", "Negotiated abc"})
+        void otherSchemes(String authorization) throws Exception {
+            assertFalse(Request.get("/foo").header("Authorization", authorization).build().isBindTargetConnectionToIncoming());
+        }
+
+        @Test
+        void noAuthorization() throws Exception {
+            assertFalse(Request.get("/foo").build().isBindTargetConnectionToIncoming());
+        }
+    }
 }

@@ -19,11 +19,8 @@ import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.tunnel.TCPInterceptor;
 import com.predic8.membrane.core.interceptor.tunnel.WebSocketInterceptor;
 import com.predic8.membrane.core.proxies.Proxy;
-import com.predic8.membrane.core.transport.http.Connection;
-import com.predic8.membrane.core.transport.http.ConnectionFactory;
+import com.predic8.membrane.core.transport.http.*;
 import com.predic8.membrane.core.transport.http.ConnectionFactory.OutgoingConnectionType;
-import com.predic8.membrane.core.transport.http.FakeHttpHandler;
-import com.predic8.membrane.core.transport.http.HostColonPort;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.EndOfStreamException;
 import com.predic8.membrane.core.util.Util;
@@ -32,7 +29,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.predic8.membrane.annot.Constants.NOT_APPLICABLE;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.gateway;
@@ -113,6 +113,19 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         // Only HTTP 1?
         checkUpgradeResponse(exchange);
+        rejectSwitchNotAskedFor(exchange, ct.con());
+    }
+
+    /**
+     * A server may only switch to a protocol the request asked for (RFC 9110, section 7.8), and Membrane only relays
+     * the upgrades the API allows. What follows any other 101 is not HTTP, so the connection is closed: read as the
+     * response to the next request, it would answer a request it does not belong to.
+     */
+    private static void rejectSwitchNotAskedFor(Exchange exchange, Connection connection) {
+        if (exchange.getResponse().getStatusCode() != 101 || exchange.getProperty(UPGRADED_PROTOCOL) != null)
+            return;
+        detachAndClose(exchange, connection);
+        throw new MalformedHeaderException("The backend switched to a protocol the request did not ask for or that the API does not allow.");
     }
 
     /**
@@ -132,22 +145,27 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             request.getHeader().replaceConnection();
     }
 
+    /**
+     * The flags only say that the API allows an upgrade. The request that was sent must still ask for it: a plugin
+     * after the one that set the flag may have removed or changed the upgrade.
+     */
     @Override
     public void checkUpgradeResponse(Exchange exchange) {
-        if (isUpgradeToResponse(exchange.getResponse(), WEBSOCKET) &&
+        if (isUpgradeTo(exchange, WEBSOCKET) &&
             exchange.getProperty(ALLOW_WEBSOCKET) == TRUE) {
             exchange.setProperty(UPGRADED_PROTOCOL, WEBSOCKET);
             return;
         }
-        if (isUpgradeToResponse(exchange.getResponse(), TCP) &&
+        if (isUpgradeTo(exchange, TCP) &&
             exchange.getProperty(ALLOW_TCP) == TRUE) {
             exchange.setProperty(UPGRADED_PROTOCOL, TCP);
         }
     }
 
-    private boolean isUpgradeToResponse(Response res, String protocol) {
-        return res.getStatusCode() == 101 &&
-               protocol.equalsIgnoreCase(res.getHeader().getUpgradeProtocol());
+    private static boolean isUpgradeTo(Exchange exchange, String protocol) {
+        return exchange.getResponse().getStatusCode() == 101 &&
+               protocol.equalsIgnoreCase(exchange.getResponse().getHeader().getUpgradeProtocol()) &&
+               protocol.equalsIgnoreCase(exchange.getRequest().getHeader().getUpgradeProtocol());
     }
 
     @Override
@@ -237,7 +255,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
     private boolean readFinalResponse(Exchange exchange, Connection c) throws IOException, EndOfStreamException {
         Response response = exchange.getResponse();
         boolean bodyPending = exchange.getRequest().getHeader().is100ContinueExpected();
-        while (response.getStatusCode() < 200 && response.getStatusCode() >= 100 && response.getStatusCode() != 101) {
+        while (isInterim(response.getStatusCode())) {
             if (response.getStatusCode() == 100 && bodyPending) {
                 exchange.getRequest().getBody().write(getBodyTransferer(exchange, c), retainBodyForRetry());
                 c.out.flush();
@@ -248,6 +266,10 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             response.read(c.in, !exchange.getRequest().isHEADRequest());
         }
         return bodyPending;
+    }
+
+    private static boolean isInterim(int status) {
+        return status >= 100 && status < 200 && status != 101;
     }
 
     /**
@@ -299,9 +321,10 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         if (ct.con().getProxyConfiguration() != null) {
             exchange.getRequest().write(ct.con().out, retainBodyForRetry());
-            Response response = fromStream(ct.con().in, false);
-            if (response.getStatusCode() > 299) {
-                log.info("Proxy rejected CONNECT request with status code {}.", response.getStatusCode());
+            Response response = readConnectResponse(ct.con());
+            // Only a 2xx sets up a tunnel (RFC 9110, section 9.3.6).
+            if (!response.isOk()) {
+                log.info("Proxy did not accept CONNECT request, status code {}.", response.getStatusCode());
                 gateway(isProduction(exchange), "proxy")
                         .title("Bad Gateway")
                         .addSubSee("connect")
@@ -311,7 +334,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
                         .buildAndSetResponse(exchange);
                 // No tunnel was established: do not mark the exchange as upgraded and
                 // close the connection to the proxy, as nobody else will.
-                ct.con().close();
+                detachAndClose(exchange, ct.con());
                 return true;
             }
         }
@@ -319,6 +342,62 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         exchange.setResponse(ok().build());
         exchange.setProperty(UPGRADED_PROTOCOL, METHOD_CONNECT);
         return true;
+    }
+
+    // A TLS record can take multiple socket reads. Enforce one deadline independently of read progress.
+    private Response readConnectResponse(Connection connection) throws IOException, EndOfStreamException {
+        var settings = configuration.getConnection();
+        int timeout = settings.getSoTimeout() > 0 ? settings.getSoTimeout() : settings.getTimeout();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout > 0 ? timeout : 10_000);
+        var socket = connection.socket;
+        var pending = new AtomicBoolean(true);
+        var timer = Thread.startVirtualThread(() -> {
+            try {
+                TimeUnit.NANOSECONDS.sleep(deadline - System.nanoTime());
+                if (pending.getAndSet(false))
+                    socket.close();
+            } catch (InterruptedException ignored) {
+                // Response processing finished.
+            } catch (IOException e) {
+                log.debug("Could not close timed out proxy socket", e);
+            }
+        });
+        Response response;
+        try {
+            response = readProxyHeaders(connection);
+        } catch (IOException | EndOfStreamException | RuntimeException e) {
+            if (pending.getAndSet(false)) {
+                timer.interrupt();
+                throw e;
+            }
+            throw connectTimeout(e);
+        }
+        // Only the winner may use the socket. Interrupting the timer alone would race with close().
+        if (!pending.getAndSet(false))
+            throw connectTimeout(null);
+        timer.interrupt();
+        if (deadline - System.nanoTime() <= 0)
+            throw connectTimeout(null);
+        return response;
+    }
+
+    private static SocketTimeoutException connectTimeout(Exception cause) {
+        var failure = new SocketTimeoutException("Timed out waiting for the proxy CONNECT response");
+        failure.initCause(cause);
+        return failure;
+    }
+
+    private static Response readProxyHeaders(Connection connection) throws IOException, EndOfStreamException {
+        var response = fromStream(connection.in, false);
+        while (isInterim(response.getStatusCode())) {
+            try {
+                response = fromStream(connection.in, false);
+            } catch (NoResponseException e) {
+                // The proxy closed before the final response. Reject the tunnel below.
+                break;
+            }
+        }
+        return response;
     }
 
     /**

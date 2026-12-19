@@ -365,10 +365,19 @@ public class Request extends Message {
      * NTLM and SPNEGO authentication schemes authorize HTTP connections, not single requests.
      * We therefore have to "bind" the targetConnection to the incoming connection to ensure
      * the same targetConnection is used again for further requests.
+     * <p>
+     * Every <code>Authorization</code> line counts, and the scheme is compared ignoring case (RFC 9110, section 11.1).
      */
     public boolean isBindTargetConnectionToIncoming() {
-        String auth = header.getFirstValue(AUTHORIZATION);
-        return auth != null && (auth.startsWith("NTLM") || auth.startsWith("Negotiate"));
+        return header.getValues(new HeaderName(AUTHORIZATION)).stream()
+                .map(field -> authScheme(field.getValue()))
+                .anyMatch(scheme -> scheme.equalsIgnoreCase("NTLM") || scheme.equalsIgnoreCase("Negotiate"));
+    }
+
+    private static String authScheme(String authorization) {
+        final var credentials = authorization.strip();
+        final var end = credentials.indexOf(' ');
+        return end < 0 ? credentials : credentials.substring(0, end);
     }
 
     @Override
