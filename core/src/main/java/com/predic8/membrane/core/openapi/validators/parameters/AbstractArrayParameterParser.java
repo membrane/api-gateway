@@ -19,7 +19,10 @@ import com.fasterxml.jackson.databind.node.*;
 
 import java.util.stream.*;
 
-import static com.predic8.membrane.core.util.json.JsonUtil.*;
+import static com.predic8.membrane.core.openapi.util.OpenAPIUtil.resolveSchema;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.itemSchema;
+import static com.predic8.membrane.core.openapi.util.SchemaUtil.resolveRef;
+import static com.predic8.membrane.core.openapi.validators.parameters.ParameterTokens.toJson;
 import static java.net.URLDecoder.decode;
 import static java.nio.charset.StandardCharsets.*;
 
@@ -35,7 +38,10 @@ public abstract class AbstractArrayParameterParser extends AbstractParameterPars
         if (items == null) {
             return an.add(FACTORY.nullNode()); // Put null in an array, cause the OpenAPI wants an array.
         }
-        items.forEach(s -> an.add(scalarAsJson(decode(s, UTF_8))));
+        final var schema = resolveRef(api, resolveSchema(api, parameter));
+        final var tokens = items.toList();
+        for (var i = 0; i < tokens.size(); i++)
+            an.add(toJson(api, schema == null ? null : itemSchema(schema, i), decode(tokens.get(i), UTF_8)));
         return an;
     }
 
