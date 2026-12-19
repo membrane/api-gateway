@@ -173,6 +173,19 @@ public class MimeTypeTest {
         assertFalse(MimeType.isXML(mediaType) || MimeType.isJson(mediaType));
     }
 
+    @Test
+    void hasMediaType() {
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain"));
+        assertTrue(MimeType.hasMediaType("text/plain", "TEXT/Plain; charset=utf-8"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain;;foo=bar"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain; a=b/c"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain; charset=utf-8; charset=iso-8859-1"));
+        assertFalse(MimeType.hasMediaType("text/plain", "text/html"));
+        assertFalse(MimeType.hasMediaType("text/plain", "text/plain;;charset=utf-8"));
+        assertFalse(MimeType.hasMediaType("text/plain", "text/plain,application/json"));
+        assertFalse(MimeType.hasMediaType("text/plain", null));
+    }
+
     /**
      * Jakarta Activation accepts an empty parameter name, Jakarta Mail does not and so reads no charset.
      * Without a charset, the type alone decides.

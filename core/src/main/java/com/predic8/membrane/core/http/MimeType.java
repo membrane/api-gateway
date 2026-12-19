@@ -443,6 +443,25 @@ public class MimeType {
         return isOfMediaType(MULTIPART_FORM_DATA, mediaType);
     }
 
+    /**
+     * Like {@link #isOfMediaType(String, String)}, but reads the media type as the checks of this class do:
+     * if only its parameters do not parse, its type and subtype still decide, e.g. <code>text/plain</code>
+     * for <code>text/plain; a=b/c</code>. Conflicting parameters don't change the type, either.
+     *
+     * @param expectedType a media type without parameters, e.g. <code>text/plain</code>
+     * @return false as well if the type cannot be told (see {@link #parse(String)})
+     */
+    public static boolean hasMediaType(String expectedType, String mediaType) {
+        final var type = parseIgnoringConflictingParameters(mediaType);
+        if (type == null)
+            return false;
+        try {
+            return type.match(expectedType);
+        } catch (MimeTypeParseException e) {
+            return false;
+        }
+    }
+
     public static boolean isOfMediaType(String expectedType, String actualType) {
         try {
             return new ContentType(actualType).match(expectedType);

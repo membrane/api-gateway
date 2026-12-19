@@ -247,6 +247,16 @@ class XPathExchangeExpressionTest extends AbstractExchangeExpressionTest {
             assertTrue(e.isBodyError());
         }
 
+        /**
+         * Only the parameters do not parse: the type still decides.
+         */
+        @Test
+        void textPlainWithBrokenParametersThatIsNotXmlIsABodyError() throws URISyntaxException {
+            final var e = assertThrows(ExchangeExpressionException.class,
+                    () -> eval("/a", post("/foo").contentType("text/plain;;foo=bar").body("hello").buildExchange(), Boolean.class));
+            assertTrue(e.isBodyError());
+        }
+
         @Test
         void bodyErrorIs400InRequestAnd500InResponse() throws URISyntaxException {
             var e = assertThrows(ExchangeExpressionException.class,

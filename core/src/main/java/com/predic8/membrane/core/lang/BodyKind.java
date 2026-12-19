@@ -101,12 +101,15 @@ public enum BodyKind {
         return isXML(contentType) || isOfMediaType(MULTIPART_RELATED, contentType);
     }
 
+    /**
+     * Parameters that do not parse don't change the type, as for <code>text/plain;;foo=bar</code>.
+     */
     private static BodyKind byContentType(String contentType, Predicate<String> isOwnType) {
-        if (contentType == null || isOfMediaType(TEXT_PLAIN, contentType))
+        if (contentType == null || hasMediaType(TEXT_PLAIN, contentType))
             return UNKNOWN;
         if (isOwnType.test(contentType))
             return MATCHING;
-        if (isWWWFormUrlEncoded(contentType))
+        if (hasMediaType(APPLICATION_X_WWW_FORM_URLENCODED, contentType))
             return FORM;
         return FOREIGN;
     }

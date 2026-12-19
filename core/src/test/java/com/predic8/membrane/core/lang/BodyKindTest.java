@@ -30,8 +30,10 @@ import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_OCTET_STREAM;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.lang.BodyKind.FOREIGN;
+import static com.predic8.membrane.core.lang.BodyKind.FORM;
 import static com.predic8.membrane.core.lang.BodyKind.MATCHING;
 import static com.predic8.membrane.core.lang.BodyKind.MISLABELLED;
+import static com.predic8.membrane.core.lang.BodyKind.UNKNOWN;
 import static com.predic8.membrane.core.lang.BodyKind.startsLikeDocument;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
@@ -91,6 +93,24 @@ class BodyKindTest {
     void ofXmlSniffsForAnAngleBracket() throws URISyntaxException {
         assertEquals(FOREIGN, BodyKind.ofXml(post("/foo").contentType(APPLICATION_JSON).body("{}").build()));
         assertEquals(MISLABELLED, BodyKind.ofXml(post("/foo").contentType(APPLICATION_JSON).body("<a/>").build()));
+    }
+
+    /**
+     * Only the parameters do not parse, here an unquoted value with a '/': the type still decides.
+     */
+    @Test
+    void typeWithBrokenParametersDecides() throws URISyntaxException {
+        assertEquals(UNKNOWN, kind("text/plain;;foo=bar", "hello".getBytes(UTF_8)));
+        assertEquals(UNKNOWN, kind("text/plain; a=b/c", "hello".getBytes(UTF_8)));
+        assertEquals(FORM, kind("application/x-www-form-urlencoded; a=b/c", "a=1".getBytes(UTF_8)));
+    }
+
+    /**
+     * Conflicting parameters leave the type of a body that is not multipart unambiguous.
+     */
+    @Test
+    void typeWithConflictingParametersDecides() throws URISyntaxException {
+        assertEquals(UNKNOWN, kind("text/plain; charset=utf-8; charset=iso-8859-1", "hello".getBytes(UTF_8)));
     }
 
     private static BodyKind kind(String contentType, byte[] body) throws URISyntaxException {
