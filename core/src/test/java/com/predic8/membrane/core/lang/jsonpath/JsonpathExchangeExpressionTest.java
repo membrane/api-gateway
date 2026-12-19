@@ -346,6 +346,16 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
         }
 
         /**
+         * Only the parameters do not parse: the type still decides.
+         */
+        @Test
+        void textPlainWithBrokenParametersThatIsNotJsonIsABodyError() throws URISyntaxException {
+            final var e = assertThrows(ExchangeExpressionException.class,
+                    () -> eval("$.a", post("/foo").contentType("text/plain;;foo=bar").body("hello").buildExchange()));
+            assertTrue(e.isBodyError());
+        }
+
+        /**
          * Unlike an XPath comparison, a JSONPath filter with != matches an object that lacks the field.
          */
         @Test

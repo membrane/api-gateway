@@ -25,7 +25,6 @@ import com.predic8.membrane.core.interceptor.protection.AbstractBodyProtectionIn
 import com.predic8.membrane.core.interceptor.protection.Origin;
 import com.predic8.membrane.core.interceptor.xmlprotection.XMLProtectionResult.Rejected;
 import com.predic8.membrane.core.interceptor.xmlprotection.XMLProtectionResult.Rewritten;
-import jakarta.mail.internet.ParseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -112,10 +111,6 @@ public class XMLProtectionInterceptor extends AbstractBodyProtectionInterceptor 
             // would blame the document for a transport or Content-Encoding failure. Let the flow
             // controller describe it, which also tells a client body from a backend body.
             throw e;
-        } catch (ParseException e) {
-            // protect() parses the Content-Type to tell whether the body is multipart. A Content-Type
-            // that does not parse is the sender's fault: 400, as jsonProtection answers.
-            return rejectUnprocessableBody(exc, Origin.body(exc.getRequest().getHeader()), "Invalid Content-Type: " + e.getMessage());
         } catch (Exception e) {
             log.info("Could not inspect the XML body: {}", e.getMessage());
             log.debug("", e);
