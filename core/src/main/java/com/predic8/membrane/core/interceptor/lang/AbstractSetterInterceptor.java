@@ -64,7 +64,7 @@ public abstract class AbstractSetterInterceptor extends AbstractExchangeExpressi
                 if (bodyFailure != null)
                     throw bodyFailure;
                 if (e instanceof ExchangeExpressionException eee) {
-                    var pd = prepareProblemDetails(eee.emptyProblemDetails(isProduction(), getDisplayName(), flow), msg);
+                    var pd = prepareProblemDetails(eee.emptyProblemDetails(isProduction(), getDisplayName(), exchange), msg);
                     eee.provideDetails(pd);
                     pd.buildAndSetResponse(exchange);
                     return ABORT;

@@ -16,6 +16,7 @@ package com.predic8.membrane.core.lang.xpath;
 
 import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.lang.AbstractExchangeExpressionTest;
 import com.predic8.membrane.core.lang.ExchangeExpression.InterceptorAdapter;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
@@ -35,6 +36,7 @@ import java.net.URISyntaxException;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.Builder;
+import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
@@ -249,18 +251,23 @@ class XPathExchangeExpressionTest extends AbstractExchangeExpressionTest {
 
         @Test
         void bodyErrorIs400InRequestAnd500InResponse() throws URISyntaxException {
-            var e = assertThrows(ExchangeExpressionException.class,
-                    () -> eval("/a", post("/foo").contentType(APPLICATION_XML).body("<a><b></a>").buildExchange(), Boolean.class));
-            assertEquals(400, e.problemDetails(false, "test", REQUEST).getStatus());
-            assertEquals(500, e.problemDetails(false, "test", RESPONSE).getStatus());
+            final var request = post("/foo").contentType(APPLICATION_XML).body("<a><b></a>").buildExchange();
+            final var e = assertThrows(ExchangeExpressionException.class, () -> eval("/a", request, Boolean.class));
+            assertEquals(400, e.problemDetails(false, "test", request).getStatus());
+
+            final var response = get("/foo").buildExchange();
+            response.setResponse(Response.ok().contentType(APPLICATION_XML).body("<a><b></a>").build());
+            final var r = assertThrows(ExchangeExpressionException.class,
+                    () -> expression(new InterceptorAdapter(router), XPATH, "/a").evaluate(response, RESPONSE, Boolean.class));
+            assertEquals(500, r.problemDetails(false, "test", response).getStatus());
         }
 
         @Test
         void expressionErrorIsNoBodyError() throws URISyntaxException {
-            var e = assertThrows(ExchangeExpressionException.class,
-                    () -> eval("foobar][", post("/foo").contentType(APPLICATION_XML).body("<a/>").buildExchange(), Boolean.class));
+            final var request = post("/foo").contentType(APPLICATION_XML).body("<a/>").buildExchange();
+            var e = assertThrows(ExchangeExpressionException.class, () -> eval("foobar][", request, Boolean.class));
             assertFalse(e.isBodyError());
-            assertEquals(500, e.problemDetails(false, "test", REQUEST).getStatus());
+            assertEquals(500, e.problemDetails(false, "test", request).getStatus());
         }
 
         private <T> T eval(String xpath, Exchange exc, Class<T> type) {
