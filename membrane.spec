@@ -60,7 +60,7 @@ After=network.target remote-fs.target nss-lookup.target syslog.target
 Type=simple
 User=%{name}
 Group=%{name}
-ExecStart=%{_datadir}/%{name}/membrane.sh -c /%{confdir}/proxies.xml
+ExecStart=%{_datadir}/%{name}/membrane.sh -c %{confdir}/proxies.xml
 Restart=always
 RestartSec=10
 
