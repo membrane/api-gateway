@@ -37,6 +37,9 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 import java.util.Optional;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
@@ -193,14 +196,26 @@ public class JsonUtil {
      * <code>charset</code> parameter is ignored: JSON defines none (RFC 8259, section 11), and JSON
      * parsers, e.g. Jackson, read the bytes the same way.
      *
+     * Malformed byte sequences are rejected rather than replaced with U+FFFD, so the text is exactly what
+     * the bytes say.
+     *
+     * @throws InvalidJsonException if the body is not text in the detected encoding
      * @throws ReadingBodyException if the body cannot be read or decoded
      */
-    public static String getJsonText(Message msg) {
+    public static String getJsonText(Message msg) throws InvalidJsonException {
+        final Charset charset;
+        final byte[] bytes;
         try (var in = new BufferedInputStream(MessageUtil.getContentAsStream(msg))) {
-            final var charset = TextUtil.detectEncoding(in);
-            return new String(in.readAllBytes(), charset);
+            charset = TextUtil.detectEncoding(in);
+            bytes = in.readAllBytes();
         } catch (IOException e) {
             throw new ReadingBodyException(e, msg);
+        }
+        try {
+            // A new decoder reports malformed input instead of replacing it
+            return charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (CharacterCodingException e) {
+            throw new InvalidJsonException("Invalid JSON: malformed %s".formatted(charset.name()), e);
         }
     }
 

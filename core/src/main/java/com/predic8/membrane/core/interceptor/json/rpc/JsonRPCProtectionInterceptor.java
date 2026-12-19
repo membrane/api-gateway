@@ -21,11 +21,13 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.PayloadType;
 import com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.RequestValidationResult;
 import com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.ResponseValidationContext;
 import com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.ValidationError;
 import com.predic8.membrane.core.jsonrpc.JSONRPCResponse;
 import com.predic8.membrane.core.util.config.allowdeny.Rule;
+import com.predic8.membrane.core.util.json.InvalidJsonException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +42,7 @@ import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.PayloadType.BATCH;
+import static com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.PayloadType.SINGLE;
 import static com.predic8.membrane.core.interceptor.json.rpc.JsonRPCValidator.getPayloadType;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.ERR_INVALID_REQUEST;
 import static java.util.EnumSet.of;
@@ -128,7 +131,13 @@ public class JsonRPCProtectionInterceptor extends AbstractInterceptor {
 
         exc.setProperty(JSON_RPC_ELIGIBLE, Boolean.TRUE);
 
-        RequestValidationResult validation = validator.validateRequest(getJsonText(exc.getRequest()));
+        RequestValidationResult validation;
+        try {
+            validation = validator.validateRequest(getJsonText(exc.getRequest()));
+        } catch (InvalidJsonException e) {
+            log.debug("Invalid JSON-RPC request payload.", e);
+            validation = validator.invalidRequestEncoding();
+        }
         if (validation.responseValidationContext() != null) {
             exc.setProperty(RESPONSE_VALIDATION_CONTEXT, validation.responseValidationContext());
         }
@@ -145,13 +154,25 @@ public class JsonRPCProtectionInterceptor extends AbstractInterceptor {
             return CONTINUE;
         }
 
-        final var body = getJsonText(exc.getResponse());
-        ResponseValidationContext context = exc.getProperty(RESPONSE_VALIDATION_CONTEXT, ResponseValidationContext.class);
-        if (context == null && schemaValidation.hasErrorValidation()) {
-            context = new ResponseValidationContext(getPayloadType(body), java.util.Map.of());
+        final String body;
+        try {
+            body = getJsonText(exc.getResponse());
+        } catch (InvalidJsonException e) {
+            log.debug("Invalid JSON-RPC response payload.", e);
+            return rejectResponse(exc, validator.invalidResponseEncoding(getResponseValidationContext(exc, SINGLE)));
         }
+        return rejectResponse(exc, validator.validateResponse(body, getResponseValidationContext(exc, getPayloadType(body))));
+    }
 
-        return rejectResponse(exc, validator.validateResponse(body, context));
+    /**
+     * @param payloadType of the response, used when the request left no context
+     */
+    private ResponseValidationContext getResponseValidationContext(Exchange exc, PayloadType payloadType) {
+        final var context = exc.getProperty(RESPONSE_VALIDATION_CONTEXT, ResponseValidationContext.class);
+        if (context == null && schemaValidation.hasErrorValidation()) {
+            return new ResponseValidationContext(payloadType, java.util.Map.of());
+        }
+        return context;
     }
 
     private Outcome rejectRequest(Exchange exc, ValidationError error) {

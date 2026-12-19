@@ -45,6 +45,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.*;
 import static com.predic8.membrane.test.TestAppender.captureLog;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_16BE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -626,6 +627,40 @@ class MCPProtectionInterceptorTest {
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals(List.of("read"), toolNames(exc));
+    }
+
+    /**
+     * 0xFF never occurs in UTF-8: the request is not JSON text.
+     */
+    @Test
+    void malformedUtf8RequestIsRejected() throws Exception {
+        var interceptor = interceptor("");
+        var exc = new Request.Builder().method(METHOD_POST).uri("/").contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"get\u00FFStatistics","arguments":{}}}
+                        """.getBytes(ISO_8859_1))
+                .buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertError(exc, 400, ERR_PARSE_ERROR, "Invalid JSON payload.", null);
+    }
+
+    /**
+     * 0xFF never occurs in UTF-8. Read as U+FFFD, the name would not match the deny rule, and the
+     * catalog would be forwarded unfiltered.
+     */
+    @Test
+    void malformedUtf8ToolsListResponseIsRejected() throws Exception {
+        var interceptor = interceptor("tools:\n  - deny: '^admin.*$'");
+        var exc = toolsListExchange(34);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("""
+                {"jsonrpc":"2.0","id":34,"result":{"tools":[{"name":"\u00FFadmin"}]}}
+                """.getBytes(ISO_8859_1)).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 34);
     }
 
     private Exchange toolsListExchange(int id) {

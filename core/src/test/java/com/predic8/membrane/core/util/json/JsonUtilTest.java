@@ -25,6 +25,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
 import java.nio.charset.Charset;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_16BE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -190,6 +191,24 @@ class JsonUtilTest {
             System.arraycopy(content, 0, body, bom.length, content.length);
             final var message = Request.post("/").contentType("application/json").body(body).build();
             assertEquals(JSON, JsonUtil.getJsonText(message));
+        }
+
+        /**
+         * 0xFF never occurs in UTF-8. Replacing it with U+FFFD would validate other text than the bytes
+         * that are forwarded.
+         */
+        @Test
+        void malformedUtf8IsRejected() throws Exception {
+            final var message = Request.post("/").contentType("application/json")
+                    .body("{\"name\":\"l\u00FFsche\"}".getBytes(ISO_8859_1)).build();
+            assertThrows(InvalidJsonException.class, () -> JsonUtil.getJsonText(message));
+        }
+
+        @Test
+        void unpairedSurrogateIsRejected() throws Exception {
+            final var message = Request.post("/").contentType("application/json")
+                    .body(new byte[]{0, '"', (byte) 0xD8, 0, 0, '"'}).build();
+            assertThrows(InvalidJsonException.class, () -> JsonUtil.getJsonText(message));
         }
     }
 }
