@@ -554,9 +554,12 @@ public class Http2Logic {
             // streams with even ids, beyond the concurrent stream limit counted for the odd ones.
             if (streamId1 % 2 == 0)
                 throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
-            // Like HEADERS on a stream in the CLOSED state, which receivedHeaders() rejects.
-            if (isClosed(streamId1))
-                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+            if (isClosed(streamId1)) {
+                // Still in flight when we reset the stream, e.g. request trailers after an early response, or a
+                // response to a call we cancelled. Ignored (RFC 9113 §5.1).
+                ignoreHeaderBlock(headers, streamId1);
+                return;
+            }
             refused = exceedsConcurrentStreamLimit(streamId1);
             streamInfo = new StreamInfo(streamId1, sender, peerSettings, ourSettings);
             streams.put(streamId1, streamInfo);
@@ -565,42 +568,18 @@ public class Http2Logic {
 
         boolean isTrailer = streamInfo.isTrailer();
 
-        streamInfo.receivedHeaders();
+        if (!streamInfo.receivedHeaders()) {
+            // Closed by our reset after this frame's stream was looked up
+            ignoreHeaderBlock(headers, streamId1);
+            return;
+        }
 
         // Priority signaling is deprecated (RFC 9113 §5.3.2) and not used for sending, so only its validity is
         // checked: a stream cannot depend on itself (RFC 9113 §5.3.1).
         if (headers.isPriority() && headers.getStreamDependency() == streamId1)
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
 
-        List<HeaderBlockFragment> headerFrames = new ArrayList<>();
-        headerFrames.add(headers);
-
-        HeaderBlockFragment last = headers;
-        var headerBlockLength = headers.getHeaderBlockLength();
-
-        while (!last.isEndHeaders()) {
-            Frame frame = new Frame(ourSettings);
-            frame.read(srcIn);
-
-            if (frame.getType() != TYPE_CONTINUATION)
-                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
-
-            last = frame.asContinuation();
-
-            int streamId = frame.getStreamId();
-            if (streamId != streamId1)
-                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
-
-            headerFrames.add(last);
-            headerBlockLength += last.getHeaderBlockLength();
-            // The fragments are buffered until the block ends, so one that does not end would use up the memory
-            // (CONTINUATION flood). It cannot be skipped either: the HPACK table must be updated by every block.
-            if (headerBlockLength > MAX_HEADER_BLOCK_SIZE || headerFrames.size() > MAX_HEADER_BLOCK_FRAMES) {
-                log.info("Closing HTTP/2 connection from {}: the header block on stream {} exceeds {} bytes or {} frames.",
-                        remoteAddr, streamId1, MAX_HEADER_BLOCK_SIZE, MAX_HEADER_BLOCK_FRAMES);
-                throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
-            }
-        }
+        final var headerFrames = readHeaderBlock(headers, streamId1);
 
         if (refused || streamInfo.isRefused() || streamInfo.isResetForStreamError()) {
             // Decoded all the same, so the HPACK dynamic table stays in sync.
@@ -620,6 +599,13 @@ public class Http2Logic {
         Header header;
         if (isTrailer) {
             request = streamInfo.getMessage();
+            if (request == null) {
+                // The stream was closed meanwhile, by our reset after our END_STREAM. The block is read already.
+                log.debug("Ignoring trailer for stream {}, closed meanwhile.", streamId1);
+                decoder.decode(getPackedHeaderStream(headerFrames), (name, value, sensitive) -> {});
+                decoder.endHeaderBlock();
+                return;
+            }
             header = new Header();
         } else {
             request = messageHandler.createMessage();
@@ -785,6 +771,51 @@ public class Http2Logic {
 
         if (headers.isEndStream())
             streamInfo.receivedEndStream(false);
+    }
+
+    /** Reads and decodes a header block for a closed stream, to keep the HPACK dynamic table in sync, and drops it. */
+    private void ignoreHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
+        log.debug("Ignoring HEADERS for closed stream {}.", streamId1);
+        decoder.decode(getPackedHeaderStream(readHeaderBlock(headers, streamId1)), (name, value, sensitive) -> {});
+        decoder.endHeaderBlock();
+    }
+
+    /**
+     * Reads the CONTINUATION frames that complete the header block started by {@code headers}.
+     *
+     * @return the fragments of the block, HEADERS first
+     */
+    private List<HeaderBlockFragment> readHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
+        List<HeaderBlockFragment> headerFrames = new ArrayList<>();
+        headerFrames.add(headers);
+
+        HeaderBlockFragment last = headers;
+        var headerBlockLength = headers.getHeaderBlockLength();
+
+        while (!last.isEndHeaders()) {
+            Frame frame = new Frame(ourSettings);
+            frame.read(srcIn);
+
+            if (frame.getType() != TYPE_CONTINUATION)
+                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+
+            last = frame.asContinuation();
+
+            int streamId = frame.getStreamId();
+            if (streamId != streamId1)
+                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+
+            headerFrames.add(last);
+            headerBlockLength += last.getHeaderBlockLength();
+            // The fragments are buffered until the block ends, so one that does not end would use up the memory
+            // (CONTINUATION flood). It cannot be skipped either: the HPACK table must be updated by every block.
+            if (headerBlockLength > MAX_HEADER_BLOCK_SIZE || headerFrames.size() > MAX_HEADER_BLOCK_FRAMES) {
+                log.info("Closing HTTP/2 connection from {}: the header block on stream {} exceeds {} bytes or {} frames.",
+                        remoteAddr, streamId1, MAX_HEADER_BLOCK_SIZE, MAX_HEADER_BLOCK_FRAMES);
+                throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
+            }
+        }
+        return headerFrames;
     }
 
     /**
