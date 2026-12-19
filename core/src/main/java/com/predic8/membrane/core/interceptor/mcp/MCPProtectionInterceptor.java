@@ -14,6 +14,9 @@
 
 package com.predic8.membrane.core.interceptor.mcp;
 
+import static com.predic8.membrane.core.util.json.JsonUtil.getJsonText;
+import static com.predic8.membrane.core.interceptor.mcp.MCPProtectionValidator.parseError;
+import com.predic8.membrane.core.util.json.InvalidJsonException;
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -138,7 +141,13 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             ), false);
         }
 
-        String body = exc.getRequest().getBodyAsStringDecoded();
+        final String body;
+        try {
+            body = getJsonText(exc.getRequest());
+        } catch (InvalidJsonException e) {
+            log.debug("Invalid MCP JSON payload.", e);
+            return reject(exc, parseError(), false);
+        }
         ValidationError error = getValidator().validate(body);
         if (error == null) {
             final var toolsList = toolsListRequest(body);
@@ -160,7 +169,7 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
         }
 
         try {
-            JsonNode response = OM.get().readTree(exc.getResponse().getBodyAsStringDecoded());
+            JsonNode response = OM.get().readTree(getJsonText(exc.getResponse()));
             JsonNode resultNode = response == null ? null : response.get("result");
             if (!(resultNode instanceof ObjectNode result)) {
                 return CONTINUE;

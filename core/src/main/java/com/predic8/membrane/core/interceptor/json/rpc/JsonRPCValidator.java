@@ -72,11 +72,15 @@ public class JsonRPCValidator {
         }
     }
 
+    /**
+     * @return the error for a request body that is not text in a JSON encoding
+     */
+    RequestValidationResult invalidRequestEncoding() {
+        return invalidRequestResult(SINGLE, "Invalid JSON-RPC payload");
+    }
+
     public ValidationError validateResponse(String body, ResponseValidationContext context) {
-        if (context == null || !schemaValidation.hasResponseValidation()) {
-            return null;
-        }
-        if (!context.expectsResponses() && !schemaValidation.hasErrorValidation()) {
+        if (!validatesResponse(context)) {
             return null;
         }
         if (body == null || body.isBlank()) {
@@ -90,6 +94,23 @@ public class JsonRPCValidator {
             log.debug("Invalid JSON-RPC response payload.", e);
             return invalidResponse(context.payloadType(), null, "Invalid JSON-RPC response payload");
         }
+    }
+
+    /**
+     * @return the error for a response body that is not text in a JSON encoding, or null if the response is not validated
+     */
+    ValidationError invalidResponseEncoding(ResponseValidationContext context) {
+        if (!validatesResponse(context)) {
+            return null;
+        }
+        return invalidResponse(context.payloadType(), null, "Invalid JSON-RPC response payload");
+    }
+
+    private boolean validatesResponse(ResponseValidationContext context) {
+        if (context == null || !schemaValidation.hasResponseValidation()) {
+            return false;
+        }
+        return context.expectsResponses() || schemaValidation.hasErrorValidation();
     }
 
     private RequestValidationResult validateRequest(JsonNode root, PayloadType payloadType) {

@@ -41,6 +41,8 @@ import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.*;
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
+import static java.nio.charset.StandardCharsets.UTF_16BE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JsonRPCProtectionInterceptorTest {
@@ -834,6 +836,71 @@ class JsonRPCProtectionInterceptorTest {
 
     private static InvalidConfigCase invalidConfig(String name, String config, String expectedMessageSnippet) {
         return new InvalidConfigCase(name, config, expectedMessageSnippet);
+    }
+
+    /**
+     * JSON defines no charset parameter (RFC 8259, section 11): JSON parsers read the bytes, as UTF-8 here.
+     */
+    @Test
+    void methodIsReadFromTheBytesWhateverCharsetIsDeclared() throws Exception {
+        var interceptor = interceptor("methods:\n  - deny: '^lösche$'");
+        var exc = exchange(METHOD_POST, APPLICATION_JSON + "; charset=ISO-8859-1", """
+                {"jsonrpc":"2.0","id":1,"method":"lösche"}
+                """);
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(403, exc.getResponse().getStatusCode());
+    }
+
+    /**
+     * The encoding of JSON is detected from its first bytes.
+     */
+    @Test
+    void utf16RequestIsRead() throws Exception {
+        var interceptor = interceptor("");
+        var exc = new Request.Builder().method(METHOD_POST).uri("/").contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":1,"method":"rpc.health"}
+                        """.getBytes(UTF_16BE))
+                .buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
+    /**
+     * 0xFF never occurs in UTF-8: the request is not JSON text.
+     */
+    @Test
+    void malformedUtf8RequestIsRejected() throws Exception {
+        var interceptor = interceptor("");
+        var exc = new Request.Builder().method(METHOD_POST).uri("/").contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":1,"method":"rpc.h\u00FFealth"}
+                        """.getBytes(ISO_8859_1))
+                .buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertValidationError(exc.getResponse(), 400, ERR_INVALID_REQUEST, "Invalid JSON-RPC payload", null, false);
+    }
+
+    /**
+     * 0xFF never occurs in UTF-8. Read as U+FFFD, the result would be valid while other bytes are forwarded.
+     */
+    @Test
+    void malformedUtf8ResponseIsRejected() throws Exception {
+        var interceptor = interceptor(RESPONSE_LOCATION_CONFIG);
+        var exc = exchange(METHOD_POST, APPLICATION_JSON, """
+                {"jsonrpc":"2.0","id":1,"method":"rpc.echo"}
+                """);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("""
+                {"jsonrpc":"2.0","id":1,"result":{"message":"h\u00FFi"}}
+                """.getBytes(ISO_8859_1)).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertValidationError(exc.getResponse(), 500, ERR_INTERNAL_ERROR, "Invalid JSON-RPC response payload", null, false);
     }
 
     private JsonRPCProtectionInterceptor interceptor(String config) throws Exception {
