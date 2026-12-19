@@ -1,3 +1,6 @@
+// Set by the page on this script's tag: the Content-Security-Policy of the admin console blocks inline scripts.
+var relativeRootPath = document.currentScript.dataset.relativeRootPath;
+
 var membrane = function() {
 
 	runningDataLoadCall = null;
@@ -221,7 +224,7 @@ $(function() {
 	  'sPaginationType': 'full_numbers'
 	});
 	
-	$('.balancersTable, .clustersTable, .sessionsTable').dataTable({'bJQueryUI': true, 'bPaginate': false});
+	$('.balancersTable, .clustersTable, .sessionsTable, .nodesTable').dataTable({'bJQueryUI': true, 'bPaginate': false});
 	
 	$('#clients-table').dataTable({		
 		  'bJQueryUI': true,
@@ -566,6 +569,42 @@ $(function() {
 		if ($('#reload-data-checkbox').prop('checked')) {
 			updateCallsTable();
 		}
+	}
+
+	$('#subtab, #exchangeTab, #requestContentTab, #responseContentTab').tabs();
+	if ($('#exchangeTab').length) {
+		membrane.loadExchange($('#exchangeTab').data('exchangeId'));
+	}
+
+	// Calls filter
+	$('form.mb-filters').on('submit', function() {
+		membrane.onFilterUpdate();
+		return false;
+	});
+	$('#message-filter-search').on('input', membrane.onFilterUpdate);
+	$('form.mb-filters select').on('change', membrane.onFilterUpdate);
+
+	// Interceptor boxes of the service proxy page: icons on hover, the long description on expand
+	$('.mb-interceptor-icons').hide();
+	$('.mb-interceptor').on('mouseenter', function() {
+		$(this).children('.mb-interceptor-icons').show();
+	}).on('mouseleave', function() {
+		$(this).children('.mb-interceptor-icons').hide();
+	});
+	$('.mb-interceptor-expand, .mb-interceptor-collapse').css('cursor', 'pointer');
+	$('.mb-interceptor-long, .mb-interceptor-collapse').hide();
+	$('.mb-interceptor-expand, .mb-interceptor-more').on('click', function() {
+		toggleInterceptorDescription($(this).closest('.mb-interceptor'), true);
+	});
+	$('.mb-interceptor-collapse').on('click', function() {
+		toggleInterceptorDescription($(this).closest('.mb-interceptor'), false);
+	});
+
+	function toggleInterceptorDescription(box, expand) {
+		box.find('.mb-interceptor-short').toggle(!expand);
+		box.find('.mb-interceptor-long').slideToggle(500);
+		box.find('.mb-interceptor-expand').toggle(!expand);
+		box.find('.mb-interceptor-collapse').toggle(expand);
 	}
 
     $('form').validationEngine('attach', {promptPosition : 'bottomRight', scroll: false});

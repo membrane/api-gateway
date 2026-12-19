@@ -42,6 +42,7 @@ import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.http.Header.ALLOW;
+import static com.predic8.membrane.core.http.Header.CONTENT_SECURITY_POLICY;
 import static com.predic8.membrane.core.http.MimeType.TEXT_HTML_UTF8;
 import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.http.Response.*;
@@ -58,6 +59,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	private static final Logger log = LoggerFactory.getLogger(DynamicAdminPageInterceptor.class.getName());
+
+	/**
+	 * Blocks inline scripts and event handlers, so a value that is not escaped cannot run script in the console.
+	 * The pages load all their JavaScript from /admin/. 'self' is the whole origin, not that path: when the console
+	 * shares its port with other APIs, scripts served by those APIs are allowed too.
+	 * Inline styles stay allowed: they cannot run script.
+	 * jQuery UI's stylesheet uses data: images.
+	 */
+	static final String POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+								 "img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 	private boolean readOnly;
 	private boolean useXForwardedForAsClientAddr;
 
@@ -123,11 +134,6 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 			@Override
 			protected void createTabContent() {
 				h1().text(rule.toString()+" ServiceProxy").end();
-				script().raw("""
-						$(function() {
-							$( "#subtab" ).tabs();
-						});""").end();
-
 				div().id("subtab");
 				ul();
 				li().a().href("#tab1").text("Visualization").end(2);
@@ -692,10 +698,10 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 
 				router.getExchangeStore().collect(propertyValues);
 				h3().text("Filter").end();
-				form().classAttr("mb-filters").onsubmit("membrane.onFilterUpdate(); return false;");
+				form().classAttr("mb-filters");
 				div().classAttr("mb-filter mb-filter-wide");
 				label().forAttr("message-filter-search").text("Text Search").end();
-				input().type("search").id("message-filter-search").name("message-filter-search").attr("placeholder", "Headers and bodies").attr("oninput", "membrane.onFilterUpdate();").end(2);
+				input().type("search").id("message-filter-search").name("message-filter-search").attr("placeholder", "Headers and bodies").end(2);
 				filterSelect("Method", "method");
 				option("*", "*", true);
 				for (String s : sort(propertyValues.getMethods())) {
@@ -764,7 +770,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 			private void filterSelect(String label, String name, String cellClass) {
 				div().classAttr(cellClass);
 				label().forAttr("message-filter-" + name).text(label).end();
-				select().id("message-filter-" + name).onchange("membrane.onFilterUpdate();");
+				select().id("message-filter-" + name);
 			}
 
 			private void addMessageText() {
@@ -817,14 +823,7 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 
 			@Override
 			protected void createTabContent() {
-				script().raw("$(function() {\r\n" +
-						"					$( \"#exchangeTab\" ).tabs();\r\n" +
-						"					$( \"#requestContentTab\" ).tabs();\r\n" +
-						"					$( \"#responseContentTab\" ).tabs();\r\n" +
-						"                   membrane.loadExchange("+id+");\r\n"+
-						"				});").end();
-
-				div().id("exchangeTab");
+				div().id("exchangeTab").attr("data-exchange-id", Long.toString(id));
 				ul();
 				li().a().href("#tab1").text("Request").end(2);
 				li().a().href("#tab2").text("Response").end(2);
@@ -929,7 +928,9 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 					exc.setResponse(forbidden("Cross-origin requests may not change the router's state.").build());
 					return RETURN;
 				}
-				exc.setResponse((Response)m.invoke(this, new Object[] { getParams(exc), getRelativeRootPath(pathQuery) }));
+				final var response = (Response) m.invoke(this, new Object[] { getParams(exc), getRelativeRootPath(pathQuery) });
+				response.getHeader().setValue(CONTENT_SECURITY_POLICY, POLICY);
+				exc.setResponse(response);
 				return RETURN;
 			}
 		}
