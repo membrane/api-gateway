@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_FLOW_CONTROL_ERROR;
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_FRAME_SIZE_ERROR;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -84,6 +85,21 @@ class Http2LogicTest {
         );
     }
 
+    /** Frames too short for the fields their type and flags require, on stream 1 or, for PING, the connection. */
+    static Stream<Arguments> shortFrames() {
+        return Stream.of(
+                arguments("RST_STREAM with 3 bytes", new byte[]{0, 0, 3, 0x3, 0, 0, 0, 0, 1, 0, 0, 0}),
+                arguments("PRIORITY with 4 bytes", new byte[]{0, 0, 4, 0x2, 0, 0, 0, 0, 1, 0, 0, 0, 3}),
+                arguments("WINDOW_UPDATE with 3 bytes", new byte[]{0, 0, 3, 0x8, 0, 0, 0, 0, 0, 0, 0, 1}),
+                arguments("WINDOW_UPDATE with 5 bytes", new byte[]{0, 0, 5, 0x8, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0}),
+                arguments("PING ACK with 7 bytes", new byte[]{0, 0, 7, 0x6, 0x1, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7}),
+                arguments("padded DATA without Pad Length", new byte[]{0, 0, 0, 0x0, 0x8, 0, 0, 0, 1}),
+                arguments("padded HEADERS without Pad Length", new byte[]{0, 0, 0, 0x1, 0x4 | 0x8, 0, 0, 0, 1}),
+                arguments("HEADERS with PRIORITY and 4 bytes", new byte[]{0, 0, 4, 0x1, 0x4 | 0x20, 0, 0, 0, 1, 0, 0, 0, 3}),
+                arguments("PUSH_PROMISE with 3 bytes", new byte[]{0, 0, 3, 0x5, 0x4, 0, 0, 0, 1, 0, 0, 2})
+        );
+    }
+
     static Stream<Arguments> windowOverflows() {
         return Stream.of(
                 // The connection window starts at 65535, so it would exceed 2^31-1 (RFC 9113 §6.9.1).
@@ -109,6 +125,14 @@ class Http2LogicTest {
     @MethodSource("invalidFrames")
     void invalidFrameIsConnectionError(String description, byte[] frame) {
         assertThrows(FatalConnectionException.class, () -> createLogic(frame).handle());
+    }
+
+    /** Checked before the payload is parsed: reading its fields would run past the payload (RFC 9113 §4.2). */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("shortFrames")
+    void shortFrameIsFrameSizeError(String description, byte[] frame) {
+        final var e = assertThrows(FatalConnectionException.class, () -> createLogic(frame).handle());
+        assertEquals(ERROR_FRAME_SIZE_ERROR, e.getErrorCode());
     }
 
     /**

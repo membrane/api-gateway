@@ -181,7 +181,7 @@ public class XPathExchangeExpression extends AbstractExchangeExpression {
                     .detail("There are extra characters before the XML declaration <?xml ... ?>")
                     .body(truncateAfter(msg.getBodyAsStringDecoded(), 50))
                     .excludeException()
-                    .bodyError();
+                    .bodyError(msg);
         }
 
         // Matches: "Content is" and "Content ist" (German). The prolog message starts the same way but is
@@ -191,12 +191,12 @@ public class XPathExchangeExpression extends AbstractExchangeExpression {
                     .detail("There are extra characters after the XML root element (after the final closing tag like </root>).")
                     .body(tail(msg.getBodyAsStringDecoded(), 50))
                     .excludeException()
-                    .bodyError();
+                    .bodyError(msg);
         }
         return new ExchangeExpressionException(expression, e, e.getMessage())
                 .body(truncateAfter(msg.getBodyAsStringDecoded(), 50))
                 .excludeException()
-                .bodyError();
+                .bodyError(msg);
     }
 
     private static DOMImplementation newDomImplementation() {
