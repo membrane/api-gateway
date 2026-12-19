@@ -29,10 +29,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.predic8.membrane.annot.Constants.NOT_APPLICABLE;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.gateway;
@@ -321,17 +321,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
 
         if (ct.con().getProxyConfiguration() != null) {
             exchange.getRequest().write(ct.con().out, retainBodyForRetry());
-            int previousTimeout = ct.con().socket.getSoTimeout();
-            var input = connectResponseStream(ct.con());
-            Response response = fromStream(input, false);
-            while (isInterim(response.getStatusCode())) {
-                try {
-                    response = fromStream(input, false);
-                } catch (NoResponseException e) {
-                    // The proxy closed before the final response. Reject the tunnel below.
-                    break;
-                }
-            }
+            Response response = readConnectResponse(ct.con());
             // Only a 2xx sets up a tunnel (RFC 9110, section 9.3.6).
             if (!response.isOk()) {
                 log.info("Proxy did not accept CONNECT request, status code {}.", response.getStatusCode());
@@ -347,7 +337,6 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
                 detachAndClose(exchange, ct.con());
                 return true;
             }
-            ct.con().socket.setSoTimeout(previousTimeout);
         }
         exchange.getRequest().setUri(NOT_APPLICABLE); // TODO Why?
         exchange.setResponse(ok().build());
@@ -355,28 +344,60 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         return true;
     }
 
-    // One deadline for all CONNECT response headers, including partial lines and repeated 1xx responses.
-    // Read through the existing buffer so the tunnel keeps any bytes following the final header.
-    private InputStream connectResponseStream(Connection connection) {
+    // A TLS record can take multiple socket reads. Enforce one deadline independently of read progress.
+    private Response readConnectResponse(Connection connection) throws IOException, EndOfStreamException {
         var settings = configuration.getConnection();
         int timeout = settings.getSoTimeout() > 0 ? settings.getSoTimeout() : settings.getTimeout();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout > 0 ? timeout : 10_000);
-        return new InputStream() {
-            private int appliedTimeout;
-
-            @Override
-            public int read() throws IOException {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0)
-                    throw new SocketTimeoutException("Timed out waiting for the proxy CONNECT response");
-                int millis = (int) (TimeUnit.NANOSECONDS.toMillis(remaining - 1) + 1);
-                if (millis != appliedTimeout) {
-                    connection.socket.setSoTimeout(millis);
-                    appliedTimeout = millis;
-                }
-                return connection.in.read();
+        var socket = connection.socket;
+        var pending = new AtomicBoolean(true);
+        var timer = Thread.startVirtualThread(() -> {
+            try {
+                TimeUnit.NANOSECONDS.sleep(deadline - System.nanoTime());
+                if (pending.getAndSet(false))
+                    socket.close();
+            } catch (InterruptedException ignored) {
+                // Response processing finished.
+            } catch (IOException e) {
+                log.debug("Could not close timed out proxy socket", e);
             }
-        };
+        });
+        Response response;
+        try {
+            response = readProxyHeaders(connection);
+        } catch (IOException | EndOfStreamException | RuntimeException e) {
+            if (pending.getAndSet(false)) {
+                timer.interrupt();
+                throw e;
+            }
+            throw connectTimeout(e);
+        }
+        // Only the winner may use the socket. Interrupting the timer alone would race with close().
+        if (!pending.getAndSet(false))
+            throw connectTimeout(null);
+        timer.interrupt();
+        if (deadline - System.nanoTime() <= 0)
+            throw connectTimeout(null);
+        return response;
+    }
+
+    private static SocketTimeoutException connectTimeout(Exception cause) {
+        var failure = new SocketTimeoutException("Timed out waiting for the proxy CONNECT response");
+        failure.initCause(cause);
+        return failure;
+    }
+
+    private static Response readProxyHeaders(Connection connection) throws IOException, EndOfStreamException {
+        var response = fromStream(connection.in, false);
+        while (isInterim(response.getStatusCode())) {
+            try {
+                response = fromStream(connection.in, false);
+            } catch (NoResponseException e) {
+                // The proxy closed before the final response. Reject the tunnel below.
+                break;
+            }
+        }
+        return response;
     }
 
     /**

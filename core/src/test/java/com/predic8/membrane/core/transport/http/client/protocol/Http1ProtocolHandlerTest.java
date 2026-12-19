@@ -31,7 +31,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.net.ssl.*;
 import java.io.*;
+import java.security.KeyStore;
+import java.util.concurrent.FutureTask;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -285,6 +288,87 @@ class Http1ProtocolHandlerTest {
                     sender.join();
                 }
             }
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {false, true})
+        void tlsConnectDeadline(boolean successful) throws Exception {
+            var factory = testTlsContext().getSocketFactory();
+            try (var listener = new ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+                 var client = (SSLSocket) factory.createSocket(listener.getInetAddress(), listener.getLocalPort());
+                 var wire = listener.accept();
+                 var proxy = (SSLSocket) factory.createSocket(wire, "localhost", wire.getPort(), false)) {
+                client.setSoTimeout(3000);
+                proxy.setSoTimeout(3000);
+                proxy.setUseClientMode(false);
+                var handshake = new FutureTask<Void>(() -> {
+                    proxy.startHandshake();
+                    return null;
+                });
+                Thread.startVirtualThread(handshake);
+                client.startHandshake();
+                handshake.get();
+
+                var ct = getConnectionType(client.getInputStream(), new CollectingOutputStream());
+                ct.con().socket = client;
+                ct.con().out = client.getOutputStream();
+                when(ct.con().getProxyConfiguration()).thenReturn(new ProxyConfiguration());
+                var config = new HttpClientConfiguration();
+                config.getConnection().setSoTimeout(200);
+                var handler = new Http1ProtocolHandler(config, null);
+                var exc = connect("/foo").buildExchange();
+                var target = new HostColonPort("localhost", 8080);
+                proxy.getOutputStream().write("HTTP/1.1 103 Early Hints\r\n\r\n".getBytes(ISO_8859_1));
+                if (successful) {
+                    proxy.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".getBytes(ISO_8859_1));
+                    handler.handle(exc, ct, target);
+                    assertEquals(METHOD_CONNECT, exc.getProperty(UPGRADED_PROTOCOL));
+                    Thread.sleep(400);
+                    proxy.getOutputStream().write('X');
+                    assertEquals('X', client.getInputStream().read());
+                    assertEquals(3000, client.getSoTimeout());
+                    return;
+                }
+
+                // Send only part of a 1024-byte TLS application record, with no long idle gap.
+                var raw = wire.getOutputStream();
+                raw.write(new byte[]{23, 3, 3, 4, 0});
+                var sender = Thread.startVirtualThread(() -> {
+                    try {
+                        for (int i = 0; i < 60; i++) {
+                            raw.write(0);
+                            Thread.sleep(20);
+                        }
+                    } catch (IOException | InterruptedException ignored) {
+                        // The deadline or test cleanup stopped the sender.
+                    }
+                });
+                try {
+                    assertTimeout(java.time.Duration.ofMillis(900), () ->
+                            assertThrows(SocketTimeoutException.class, () -> handler.handle(exc, ct, target)));
+                    verify(ct.con()).close();
+                    assertTrue(client.isClosed());
+                    assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+                } finally {
+                    sender.interrupt();
+                    sender.join();
+                }
+            }
+        }
+
+        private static SSLContext testTlsContext() throws Exception {
+            var store = KeyStore.getInstance("JKS");
+            var password = "secret".toCharArray();
+            try (var in = Http1ProtocolHandlerTest.class.getResourceAsStream("/ssl-rsa.keystore")) {
+                store.load(in, password);
+            }
+            var keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            keys.init(store, password);
+            var trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            trust.init(store);
+            var context = SSLContext.getInstance("TLS");
+            context.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
+            return context;
         }
 
         private static Exchange sendConnectThroughProxy(OutgoingConnectionType ct) throws Exception {
