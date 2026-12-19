@@ -102,7 +102,8 @@ public class MimeType {
      * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not if the value
      * declares a charset or several media types: other parsers may read those in spite of the broken
      * parameters. Nor for multipart, whose body cannot be split without its parameters: a multipart media
-     * type must parse with Jakarta Mail as well, which splits the body.
+     * type must parse with Jakarta Mail as well, which splits the body. So must one that declares a charset:
+     * {@link Header#getCharset()} reads it with Jakarta Mail.
      * <p>
      * A parameter repeated with another value, as in <code>charset=utf-8; charset=iso-8859-1</code>, makes
      * the media type unparsable: Jakarta Activation keeps the last value, other parsers keep the first and
@@ -126,24 +127,28 @@ public class MimeType {
             return null;
         try {
             final var type = new jakarta.activation.MimeType(mediaType);
-            return isMultipartJakartaMailRejects(type, mediaType) ? null : type;
+            return needsJakartaMail(type, mediaType) && !parsesWithJakartaMail(mediaType) ? null : type;
         } catch (MimeTypeParseException e) {
             return typeAndSubtype(mediaType);
         }
     }
 
     /**
-     * Whether Jakarta Activation accepted a multipart media type that Jakarta Mail, which splits the body,
-     * does not, as <code>multipart/related; boundary=x; =b</code> with an empty parameter name.
+     * Whether Jakarta Mail must read the media type as well: for multipart, whose body it splits, and for
+     * a declared charset, which {@link Header#getCharset()} reads with it. Jakarta Activation accepts values
+     * that Jakarta Mail does not, as <code>application/xml; charset=ISO-8859-1; =b</code> with an empty
+     * parameter name. The charset would then be lost, while other parsers decode the content with it.
      */
-    private static boolean isMultipartJakartaMailRejects(jakarta.activation.MimeType type, String mediaType) {
-        if (!"multipart".equalsIgnoreCase(type.getPrimaryType()))
-            return false;
+    private static boolean needsJakartaMail(jakarta.activation.MimeType type, String mediaType) {
+        return "multipart".equalsIgnoreCase(type.getPrimaryType()) || declaresCharset(mediaType);
+    }
+
+    private static boolean parsesWithJakartaMail(String mediaType) {
         try {
             new ContentType(mediaType);
-            return false;
-        } catch (ParseException e) {
             return true;
+        } catch (ParseException e) {
+            return false;
         }
     }
 

@@ -167,10 +167,20 @@ public class MimeTypeTest {
      */
     @ParameterizedTest
     @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y",
-            "application/xml; utf-8; CHARSET = ISO-8859-1"})
+            "application/xml; utf-8; CHARSET = ISO-8859-1", "application/xml; charset=ISO-8859-1; =b"})
     void charsetAmongBrokenParametersIsNotParsable(String mediaType) {
         assertFalse(MimeType.isParsable(mediaType));
         assertFalse(MimeType.isXML(mediaType) || MimeType.isJson(mediaType));
+    }
+
+    /**
+     * Jakarta Activation accepts an empty parameter name, Jakarta Mail does not and so reads no charset.
+     * Without a charset, the type alone decides.
+     */
+    @Test
+    void emptyParameterNameWithoutCharsetIsParsable() {
+        assertTrue(MimeType.isParsable("application/xml; =b"));
+        assertTrue(MimeType.isXML("application/xml; =b"));
     }
 
     /**

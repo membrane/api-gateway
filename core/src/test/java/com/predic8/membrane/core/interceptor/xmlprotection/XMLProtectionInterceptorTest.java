@@ -491,6 +491,19 @@ class XMLProtectionInterceptorTest {
     }
 
     /**
+     * Jakarta Activation accepts the empty parameter name, Jakarta Mail does not and so reads no charset,
+     * while other parsers may decode the body with the declared one.
+     */
+    @Test
+    void xmlBodyWithCharsetAndBrokenParametersIsRejected() throws Exception {
+        final var exc = post("/").contentType("application/xml; charset=ISO-8859-1; =b").body(DTD_DOCUMENT).buildExchange();
+
+        assertEquals(ABORT, interceptor().handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(bodyOf(exc).contains("Ambiguous Content-Type"), bodyOf(exc));
+    }
+
+    /**
      * SOAP 1.2 with an unquoted action: the parameters don't parse, but the type is XML.
      */
     @Test
