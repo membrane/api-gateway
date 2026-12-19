@@ -113,6 +113,14 @@ class BodyKindTest {
         assertEquals(UNKNOWN, kind("text/plain; charset=utf-8; charset=iso-8859-1", "hello".getBytes(UTF_8)));
     }
 
+    /**
+     * Jakarta Mail accepts a MIME comment, Jakarta Activation does not.
+     */
+    @Test
+    void typeWithCommentDecides() throws URISyntaxException {
+        assertEquals(UNKNOWN, kind("text/plain (note)", "hello".getBytes(UTF_8)));
+    }
+
     private static BodyKind kind(String contentType, byte[] body) throws URISyntaxException {
         return BodyKind.of(post("/foo").contentType(contentType).body(body).build(), MimeType::isXML, "<");
     }

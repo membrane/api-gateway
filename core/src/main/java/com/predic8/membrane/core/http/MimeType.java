@@ -450,12 +450,18 @@ public class MimeType {
     /**
      * Like {@link #isOfMediaType(String, String)}, but reads the media type as the checks of this class do:
      * if only its parameters do not parse, its type and subtype still decide, e.g. <code>text/plain</code>
-     * for <code>text/plain; a=b/c</code>. Conflicting parameters don't change the type, either.
+     * for <code>text/plain; a=b/c</code>. Conflicting parameters don't change the type, either. What
+     * {@link #isOfMediaType(String, String)} matches still matches, as <code>text/plain (note)</code> with a
+     * comment, which Jakarta Mail accepts and Jakarta Activation does not.
      *
      * @param expectedType a media type without parameters, e.g. <code>text/plain</code>
      * @return false as well if the type cannot be told (see {@link #parse(String)})
      */
     public static boolean hasMediaType(String expectedType, String mediaType) {
+        if (mediaType == null)
+            return false;
+        if (isOfMediaType(expectedType, mediaType))
+            return true;
         final var type = parseIgnoringConflictingParameters(mediaType);
         if (type == null)
             return false;

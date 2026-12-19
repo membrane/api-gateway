@@ -182,6 +182,7 @@ public class MimeTypeTest {
         assertTrue(MimeType.hasMediaType("text/plain", "text/plain;;foo=bar"));
         assertTrue(MimeType.hasMediaType("text/plain", "text/plain; a=b/c"));
         assertTrue(MimeType.hasMediaType("text/plain", "text/plain; charset=utf-8; charset=iso-8859-1"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain (note)"));
         assertFalse(MimeType.hasMediaType("text/plain", "text/html"));
         assertFalse(MimeType.hasMediaType("text/plain", "text/plain;;charset=utf-8"));
         assertFalse(MimeType.hasMediaType("text/plain", "text/plain,application/json"));
