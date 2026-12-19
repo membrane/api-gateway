@@ -303,8 +303,10 @@ public class Http2ExchangeHandler implements Runnable {
                         sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(null, header, streamId, encoder, peerSettings, true));
                         return;
                     } catch (HeaderListTooLargeException e) {
-                        // The stream still has to end.
-                        log.warn("Dropping the trailer on HTTP/2 stream {}: {}", streamId, e.getMessage());
+                        // Ending the stream without the trailer would pass the message off as complete. Not a
+                        // HeaderListTooLargeException anymore: the body was sent, so retrying is not safe.
+                        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_INTERNAL_ERROR)));
+                        throw new IOException("HTTP/2 stream %d was reset, as its trailer could not be sent: %s".formatted(streamId, e.getMessage()), e);
                     }
                 }
                 Frame frame = new Frame();
