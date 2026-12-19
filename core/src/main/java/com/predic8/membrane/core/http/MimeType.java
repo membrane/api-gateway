@@ -309,12 +309,12 @@ public class MimeType {
 
     /**
      * Skips more than the optional whitespace of HTTP, which is only SP and HTAB: Jakarta Activation also
-     * skips the other whitespace of {@link Character#isWhitespace(char)}, such as FF, and other parsers
-     * trim every character up to SP, as {@link String#trim()} does.
+     * skips the other whitespace of {@link Character#isWhitespace(char)}, such as FF or U+2003 in a value
+     * set by a configuration, and other parsers trim every character up to SP, as {@link String#trim()} does.
      */
     private static int skipWhitespaceAndControlCharacters(String value, int index) {
         var i = index;
-        while (i < value.length() && value.charAt(i) <= ' ')
+        while (i < value.length() && (value.charAt(i) <= ' ' || Character.isWhitespace(value.charAt(i))))
             i++;
         return i;
     }
