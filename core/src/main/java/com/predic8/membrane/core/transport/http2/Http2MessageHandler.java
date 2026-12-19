@@ -42,7 +42,7 @@ public interface Http2MessageHandler {
      * @param showSSLExceptions whether TLS errors should be logged with details
      * @param remoteAddr the peer's address
      */
-    void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr);
+    void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) throws IOException;
 
     /**
      * Called when the peer resets a stream with RST_STREAM, after the stream has been closed. This can happen
