@@ -188,16 +188,22 @@ class Http1ProtocolHandlerTest {
             assertEquals(METHOD_CONNECT, exc.getProperty(UPGRADED_PROTOCOL, String.class));
         }
 
-        @Test
-        void connectThroughProxyAccepted() throws Exception {
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "",
+                "HTTP/1.1 103 Early Hints\r\n\r\n",
+                "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n"
+        })
+        void connectThroughProxyAccepted(String interim) throws Exception {
             OutgoingConnectionType ct = getConnectionType(
-                    getInputStreamFor("HTTP/1.1 200 Connection established\r\n\r\n"), new CollectingOutputStream());
+                    getInputStreamFor(interim + "HTTP/1.1 200 Connection established\r\n\r\nX"), new CollectingOutputStream());
             Exchange exc = sendConnectThroughProxy(ct);
 
             assertEquals(200, exc.getResponse().getStatusCode());
             assertEquals(METHOD_CONNECT, exc.getProperty(UPGRADED_PROTOCOL, String.class));
             // The connection is handed over to the stream pump, so it must stay open.
             verify(ct.con(), never()).close();
+            assertEquals('X', ct.con().in.read());
         }
 
         /**
@@ -208,6 +214,7 @@ class Http1ProtocolHandlerTest {
         @ParameterizedTest
         @ValueSource(strings = {
                 "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 403 Forbidden\r\n\r\n",
                 "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
                 "HTTP/1.1 100 Continue\r\n\r\n",
         })

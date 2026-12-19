@@ -19,11 +19,8 @@ import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.interceptor.tunnel.TCPInterceptor;
 import com.predic8.membrane.core.interceptor.tunnel.WebSocketInterceptor;
 import com.predic8.membrane.core.proxies.Proxy;
-import com.predic8.membrane.core.transport.http.Connection;
-import com.predic8.membrane.core.transport.http.ConnectionFactory;
+import com.predic8.membrane.core.transport.http.*;
 import com.predic8.membrane.core.transport.http.ConnectionFactory.OutgoingConnectionType;
-import com.predic8.membrane.core.transport.http.FakeHttpHandler;
-import com.predic8.membrane.core.transport.http.HostColonPort;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.EndOfStreamException;
 import com.predic8.membrane.core.util.Util;
@@ -255,7 +252,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
     private boolean readFinalResponse(Exchange exchange, Connection c) throws IOException, EndOfStreamException {
         Response response = exchange.getResponse();
         boolean bodyPending = exchange.getRequest().getHeader().is100ContinueExpected();
-        while (response.getStatusCode() < 200 && response.getStatusCode() >= 100 && response.getStatusCode() != 101) {
+        while (isInterim(response.getStatusCode())) {
             if (response.getStatusCode() == 100 && bodyPending) {
                 exchange.getRequest().getBody().write(getBodyTransferer(exchange, c), retainBodyForRetry());
                 c.out.flush();
@@ -266,6 +263,10 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
             response.read(c.in, !exchange.getRequest().isHEADRequest());
         }
         return bodyPending;
+    }
+
+    private static boolean isInterim(int status) {
+        return status >= 100 && status < 200 && status != 101;
     }
 
     /**
@@ -318,7 +319,15 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
         if (ct.con().getProxyConfiguration() != null) {
             exchange.getRequest().write(ct.con().out, retainBodyForRetry());
             Response response = fromStream(ct.con().in, false);
-            // Only a 2xx sets up a tunnel (RFC 9110, section 9.3.6). What follows a 1xx, e.g. a 101, is not the tunnel.
+            while (isInterim(response.getStatusCode())) {
+                try {
+                    response = fromStream(ct.con().in, false);
+                } catch (NoResponseException e) {
+                    // The proxy closed before the final response. Reject the tunnel below.
+                    break;
+                }
+            }
+            // Only a 2xx sets up a tunnel (RFC 9110, section 9.3.6).
             if (!response.isOk()) {
                 log.info("Proxy did not accept CONNECT request, status code {}.", response.getStatusCode());
                 gateway(isProduction(exchange), "proxy")
