@@ -20,6 +20,7 @@ import com.predic8.membrane.core.proxies.SSLableProxy;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.transport.Transport;
 import com.predic8.membrane.core.transport.ssl.SSLProvider;
+import com.predic8.membrane.core.util.Util;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -74,6 +75,13 @@ public class HttpTransport extends Transport {
 			MAX_VALUE, 60L, SECONDS,
 			new SynchronousQueue<>(), new HttpServerThreadFactory());
 
+	/**
+	 * Runs the exchanges of HTTP/2 connections, on virtual threads where available. Not limited by maxThreadPoolSize,
+	 * which limits the connections: each one occupies a thread of {@link #executorService}. closeAll(true) waits for
+	 * these exchanges as well.
+	 */
+	private final ExecutorService http2ExchangeExecutor = Util.createNewThreadPool();
+
 	@Override
 	public void init(Router router) {
 		super.init(router);
@@ -127,6 +135,7 @@ public class HttpTransport extends Transport {
 			long now = System.currentTimeMillis();
 			log.debug("Waiting for running exchanges to finish.");
 			executorService.shutdown();
+			http2ExchangeExecutor.shutdown();
 			try {
 				long lastWarning = now;
 				var handlersInterrupted = false;
@@ -136,9 +145,10 @@ public class HttpTransport extends Transport {
 					if (!onlyIdle && !handlersInterrupted) {
 						// A handler that waits for something other than its connection does not notice the close
 						executorService.shutdownNow();
+						http2ExchangeExecutor.shutdownNow();
 						handlersInterrupted = true;
 					}
-					if (executorService.awaitTermination(1, SECONDS))
+					if (executorService.awaitTermination(1, SECONDS) && http2ExchangeExecutor.awaitTermination(1, SECONDS))
 						break;
 					if (System.currentTimeMillis() - lastWarning < 5000)
 						continue;
@@ -259,6 +269,11 @@ public class HttpTransport extends Transport {
 
 	public ExecutorService getExecutorService() {
 		return executorService;
+	}
+
+	/** Runs the exchanges of HTTP/2 connections, see {@link #http2ExchangeExecutor}. */
+	public ExecutorService getHttp2ExchangeExecutor() {
+		return http2ExchangeExecutor;
 	}
 
 	public int getSocketTimeout() {
