@@ -17,6 +17,7 @@ package com.predic8.membrane.core.transport.http2;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.predic8.membrane.core.transport.http2.frame.GoawayFrame;
 import com.predic8.membrane.core.transport.http2.frame.RstStreamFrame;
+import com.predic8.membrane.core.transport.http2.frame.WindowUpdateFrame;
 import com.twitter.hpack.Decoder;
 import com.twitter.hpack.Encoder;
 import org.junit.jupiter.api.Test;
@@ -226,6 +227,106 @@ class FrameSenderTest {
 
         assertEquals(List.of(TYPE_HEADERS, TYPE_DATA), frameTypes(out.toByteArray()));
         assertEquals(StreamState.HALF_CLOSED_LOCAL, streamInfo.getState());
+    }
+
+    /**
+     * The CONTINUATION frames of a header block follow its HEADERS directly (RFC 9113 §6.10). A frame queued by
+     * another thread, e.g. a WINDOW_UPDATE by a body reader, waits until the whole block is queued.
+     */
+    @Test
+    void frameQueuedConcurrentlyDoesNotGetIntoAHeaderBlock() throws Exception {
+        final var out = new ByteArrayOutputStream();
+        final var sender = new FrameSender(out, new Encoder(4096), new Settings(), new ConcurrentHashMap<>(), "test");
+        final var headersQueued = new CountDownLatch(1);
+        final var continueQueueing = new CountDownLatch(1);
+        // Hands out the HEADERS frame, then waits before the CONTINUATION frame, as if the producer were preempted.
+        final var block = new AbstractList<Frame>() {
+            @Override
+            public Frame get(int index) {
+                if (index == 0) {
+                    headersQueued.countDown();
+                    return headerFrame(TYPE_HEADERS, 0, 1, new byte[]{(byte) 0x82});
+                }
+                awaitUninterruptibly(continueQueueing);
+                return headerFrame(TYPE_CONTINUATION, FLAG_END_HEADERS, 1, new byte[]{(byte) 0x84});
+            }
+
+            @Override
+            public int size() {
+                return 2;
+            }
+        };
+        final var producer = new Thread(() -> {
+            try {
+                sender.send(1, (encoder, peerSettings) -> block);
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        producer.start();
+        assertTrue(headersQueued.await(2, TimeUnit.SECONDS));
+        final var windowUpdater = new Thread(() -> sender.send(WindowUpdateFrame.inc(0, 1)));
+        windowUpdater.start();
+        // Blocked until the block is queued, or done if it got in between.
+        while (windowUpdater.getState() != Thread.State.BLOCKED && windowUpdater.getState() != Thread.State.TERMINATED)
+            Thread.sleep(1);
+        continueQueueing.countDown();
+        producer.join(2000);
+        windowUpdater.join(2000);
+
+        final var thread = new Thread(sender);
+        thread.start();
+        sender.stop();
+        thread.join(2000);
+
+        assertEquals(List.of(TYPE_HEADERS, TYPE_CONTINUATION, TYPE_WINDOW_UPDATE), frameTypes(out.toByteArray()));
+    }
+
+    /** DATA buffered for another stream is not written between a HEADERS frame and its CONTINUATION frames. */
+    @Test
+    void dataDoesNotGetIntoAHeaderBlock() throws Exception {
+        final var settings = new Settings();
+        final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
+        // The sender flushes when it finds no frame to send: by then it has written everything it may.
+        final var idle = new CountDownLatch(1);
+        final var out = new ByteArrayOutputStream() {
+            @Override
+            public void flush() {
+                idle.countDown();
+            }
+        };
+        final var sender = new FrameSender(out, new Encoder(4096), settings, streams, "test");
+        final var streamInfo = new StreamInfo(1, sender, settings, settings);
+        streams.put(1, streamInfo);
+        streamInfo.sendHeaders();
+        streams.put(3, new StreamInfo(3, sender, settings, settings));
+
+        sender.sendData(dataFrame());
+        sender.send(headerFrame(TYPE_HEADERS, 0, 3, new byte[]{(byte) 0x82}));
+        final var thread = new Thread(sender);
+        thread.start();
+        try {
+            // Without the rest of the block, the sender would take the DATA meanwhile.
+            assertTrue(idle.await(2, TimeUnit.SECONDS));
+            sender.send(headerFrame(TYPE_CONTINUATION, FLAG_END_HEADERS, 3, new byte[]{(byte) 0x84}));
+            final var deadline = nanoTime() + MILLISECONDS.toNanos(2000);
+            while (!streamInfo.getDataFramesToBeSent().isEmpty() && nanoTime() < deadline)
+                Thread.sleep(10);
+        } finally {
+            sender.stop();
+            thread.join(2000);
+        }
+
+        assertEquals(List.of(TYPE_HEADERS, TYPE_CONTINUATION, TYPE_DATA), frameTypes(out.toByteArray()));
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(2, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(e);
+        }
     }
 
     /**

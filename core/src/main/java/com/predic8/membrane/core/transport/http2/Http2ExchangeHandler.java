@@ -213,20 +213,27 @@ public class Http2ExchangeHandler implements Runnable {
 
     protected void writeResponse(Response response) throws Exception {
         var res = response;
+        var replaced = false;
         try {
-            sendHeaders(res);
-        } catch (HeaderListTooLargeException e) {
-            // The client might drop such a response, or close the connection (RFC 9113 §6.5.2).
-            log.warn("Answering 502 on HTTP/2 stream {} instead of the response: {}", streamId, e.getMessage());
-            res.discardBody();
-            res = badGateway(transport.getRouter().getConfiguration().isProduction(), "http2-exchange-handler")
-                    .detail("The response header fields exceed the size the client accepts.")
-                    .build();
-            exchange.setResponse(res);
-            sendHeaders(res);
-        }
+            try {
+                sendHeaders(res);
+            } catch (HeaderListTooLargeException e) {
+                // The client might drop such a response, or close the connection (RFC 9113 §6.5.2).
+                log.warn("Answering 502 on HTTP/2 stream {} instead of the response: {}", streamId, e.getMessage());
+                res = badGateway(transport.getRouter().getConfiguration().isProduction(), "http2-exchange-handler")
+                        .detail("The response header fields exceed the size the client accepts.")
+                        .build();
+                replaced = true;
+                sendHeaders(res);
+            }
 
-        writeMessageBody(streamId, streamInfo, sender, peerSettings, peerFlowControl, res, false);
+            writeMessageBody(streamId, streamInfo, sender, peerSettings, peerFlowControl, res, false);
+        } finally {
+            // Only after the 502 is sent, or failed: this discards the rejected body, which lasts as long as the
+            // backend sends it.
+            if (replaced)
+                exchange.setResponse(res);
+        }
 
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
@@ -296,8 +303,10 @@ public class Http2ExchangeHandler implements Runnable {
                         sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(null, header, streamId, encoder, peerSettings, true));
                         return;
                     } catch (HeaderListTooLargeException e) {
-                        // The stream still has to end.
-                        log.warn("Dropping the trailer on HTTP/2 stream {}: {}", streamId, e.getMessage());
+                        // Ending the stream without the trailer would pass the message off as complete. Not a
+                        // HeaderListTooLargeException anymore: the body was sent, so retrying is not safe.
+                        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_INTERNAL_ERROR)));
+                        throw new IOException("HTTP/2 stream %d was reset, as its trailer could not be sent: %s".formatted(streamId, e.getMessage()), e);
                     }
                 }
                 Frame frame = new Frame();

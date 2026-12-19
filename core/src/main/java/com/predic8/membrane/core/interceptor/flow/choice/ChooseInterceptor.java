@@ -109,7 +109,7 @@ public class ChooseInterceptor extends AbstractFlowInterceptor {
         try {
             matchingCase = findTrueCase(exc, flow);
         } catch (ExchangeExpressionException e) {
-            handleExpressionProblemDetails(e, exc, flow);
+            handleExpressionProblemDetails(e, exc);
             return ABORT;
         }
 
@@ -147,8 +147,8 @@ public class ChooseInterceptor extends AbstractFlowInterceptor {
         }
     }
 
-    private void handleExpressionProblemDetails(ExchangeExpressionException e, Exchange exc, Flow flow) {
-        e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), flow)
+    private void handleExpressionProblemDetails(ExchangeExpressionException e, Exchange exc) {
+        e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc)
             .addSubSee("expression-evaluation")
             .title("Error evaluating expression on exchange in choose plugin.")
             .buildAndSetResponse(exc);
