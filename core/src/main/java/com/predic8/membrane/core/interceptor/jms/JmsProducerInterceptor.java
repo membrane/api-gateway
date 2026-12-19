@@ -260,7 +260,7 @@ public class JmsProducerInterceptor extends AbstractLanguageInterceptor {
             final var bodyFailure = throwableOfType(e, MessageException.class);
             if (bodyFailure != null)
                 throw bodyFailure;
-            final var pd = e.emptyProblemDetails(router.getConfiguration().isProduction(), getDisplayName(), flow);
+            final var pd = e.emptyProblemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc);
             e.provideDetails(pd);
             pd.title("Error evaluating an expression for the JMS message").buildAndSetResponse(exc);
             return ABORT;

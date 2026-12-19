@@ -14,12 +14,13 @@
 package com.predic8.membrane.core.lang;
 
 import com.predic8.membrane.core.exceptions.*;
-import com.predic8.membrane.core.interceptor.Interceptor.*;
+import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.http.*;
 
 import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
-import static com.predic8.membrane.core.interceptor.Interceptor.Flow.*;
+import static java.util.Objects.requireNonNull;
 
 /**
  * Gathers information about an error evaluating an exchange expression. It can fill a ProblemDetails object
@@ -50,9 +51,9 @@ public class ExchangeExpressionException extends RuntimeException {
     private String body;
 
     /**
-     * Whether the message body, not the expression, caused the error.
+     * The message whose body, not the expression, caused the error, or null if the expression did.
      */
-    private boolean bodyError;
+    private Message bodyErrorSource;
 
     public ExchangeExpressionException(String expression, String message) {
         super(message);
@@ -71,20 +72,23 @@ public class ExchangeExpressionException extends RuntimeException {
 
     /**
      * Creates ProblemDetails filled from this exception. A body that is not the document it should be
-     * was sent by the client in the request flow (400). In the response flow it was received intact from
-     * the backend, so it is not an invalid HTTP response but content the gateway cannot use (500), like a
-     * body that a plugin cannot parse. Any other error is one of the expression or the configuration (500).
+     * is decided by the message it belongs to, not by the flow the expression ran in: the request body was
+     * sent by the client (400). A response body was received intact from the backend, so it is not an
+     * invalid HTTP response but content the gateway cannot use (500), like a body that a plugin cannot
+     * parse. Any other error is one of the expression or the configuration (500).
+     *
+     * @param exchange the exchange the expression was evaluated on, to tell whose body it was
      */
-    public ProblemDetails problemDetails(boolean production, String component, Flow flow) {
-        return provideDetails(emptyProblemDetails(production, component, flow));
+    public ProblemDetails problemDetails(boolean production, String component, Exchange exchange) {
+        return provideDetails(emptyProblemDetails(production, component, exchange));
     }
 
     /**
-     * Like {@link #problemDetails(boolean, String, Flow)}, but not yet filled, for callers that add their own fields
+     * Like {@link #problemDetails(boolean, String, Exchange)}, but not yet filled, for callers that add their own fields
      * before {@link #provideDetails(ProblemDetails)}.
      */
-    public ProblemDetails emptyProblemDetails(boolean production, String component, Flow flow) {
-        if (bodyError && flow == REQUEST)
+    public ProblemDetails emptyProblemDetails(boolean production, String component, Exchange exchange) {
+        if (isBodyError() && bodyErrorSource == exchange.getRequest())
             return user(production, component);
         return internal(production, component);
     }
@@ -137,15 +141,17 @@ public class ExchangeExpressionException extends RuntimeException {
     }
 
     /**
-     * Marks the message body, not the expression, as the cause of the error.
+     * Marks the body of the given message, not the expression, as the cause of the error.
+     *
+     * @param source the message whose body the expression could not read as its document
      */
-    public ExchangeExpressionException bodyError() {
-        this.bodyError = true;
+    public ExchangeExpressionException bodyError(Message source) {
+        this.bodyErrorSource = requireNonNull(source);
         return this;
     }
 
     public boolean isBodyError() {
-        return bodyError;
+        return bodyErrorSource != null;
     }
 
     /**
