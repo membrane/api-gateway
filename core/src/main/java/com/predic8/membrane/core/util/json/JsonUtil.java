@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -203,17 +204,19 @@ public class JsonUtil {
      * @throws ReadingBodyException if the body cannot be read or decoded
      */
     public static String getJsonText(Message msg) throws InvalidJsonException {
+        // getContent() refuses a body too large for one array, and the bytes are decoded in place, without a second copy
+        final var bytes = MessageUtil.getContent(msg);
         final Charset charset;
-        final byte[] bytes;
-        try (var in = new BufferedInputStream(MessageUtil.getContentAsStream(msg))) {
+        final int start;
+        try (var in = new BufferedInputStream(new ByteArrayInputStream(bytes))) {
             charset = TextUtil.detectEncoding(in);
-            bytes = in.readAllBytes();
+            start = bytes.length - in.available(); // after a byte order mark
         } catch (IOException e) {
             throw new ReadingBodyException(e, msg);
         }
         try {
             // A new decoder reports malformed input instead of replacing it
-            return charset.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+            return charset.newDecoder().decode(ByteBuffer.wrap(bytes, start, bytes.length - start)).toString();
         } catch (CharacterCodingException e) {
             throw new InvalidJsonException("Invalid JSON: malformed %s".formatted(charset.name()), e);
         }
