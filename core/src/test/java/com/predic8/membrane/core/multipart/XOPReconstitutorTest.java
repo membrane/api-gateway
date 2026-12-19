@@ -161,6 +161,19 @@ class XOPReconstitutorTest {
         assertEquals("<Envelope/>", IOUtils.toString(response.getBodyAsStreamDecoded(), UTF_8));
     }
 
+    /**
+     * Only the type of the first field is read when its parameters do not parse, but a second field
+     * declares XOP, which a recipient that keeps the last field reassembles.
+     */
+    @Test
+    void brokenParametersWithSeveralContentTypesAreRejected() {
+        final var response = response("<Envelope/>", "application/soap+xml; action=http://x/y");
+        response.getHeader().add("Content-Type", "multipart/related; type=\"application/xop+xml\"; start=\"<a>\"; boundary=x");
+
+        assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
+                () -> reconstitutor.getReconstitutedMessage(response));
+    }
+
     @Test
     void unparsableContentTypeIsRejected() {
         final var response = response("{}", UNPARSABLE_CONTENT_TYPE);

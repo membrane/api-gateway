@@ -278,6 +278,19 @@ class ClamAvScannerTest {
         verifyNoInteractions(client);
     }
 
+    /**
+     * Only the type of the first field is read when its parameters don't parse, but a second field
+     * declares multipart, which a recipient that keeps the last field splits.
+     */
+    @Test
+    void brokenParametersWithSeveralContentTypesAreInvalidContent() throws Exception {
+        exchange.setResponse(Response.ok().contentType("application/soap+xml; action=http://x/y").body("<Envelope/>").build());
+        exchange.getResponse().getHeader().add("Content-Type", "multipart/mixed; boundary=b");
+
+        assertThrows(InvalidScanContentException.class, () -> scanner.scan(exchange.getResponse()));
+        verifyNoInteractions(client);
+    }
+
     @Test
     void malformedContentEncodingIsInvalidContent() throws Exception {
         exchange.setResponse(Response.ok().body("not gzip").build());
