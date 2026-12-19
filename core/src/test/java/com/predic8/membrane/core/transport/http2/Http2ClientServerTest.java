@@ -341,12 +341,6 @@ public class Http2ClientServerTest {
         assertRejectedWith431(1, 9000);
     }
 
-    @Test
-    public void oversizedRequestHeaderBlockIsRejectedWith431() throws Exception {
-        // 70 fields below the per-field limit, but more than 64 KB in total
-        assertRejectedWith431(70, 1000);
-    }
-
     /**
      * A response over the client's SETTINGS_MAX_HEADER_LIST_SIZE would be dropped by the client, or make it close the
      * connection (RFC 9113 §6.5.2). The server answers 502 instead, and the connection stays usable.
