@@ -330,7 +330,7 @@ public class Http1ProtocolHandler extends AbstractProtocolHandler {
                         .buildAndSetResponse(exchange);
                 // No tunnel was established: do not mark the exchange as upgraded and
                 // close the connection to the proxy, as nobody else will.
-                ct.con().close();
+                detachAndClose(exchange, ct.con());
                 return true;
             }
         }
