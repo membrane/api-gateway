@@ -17,6 +17,7 @@ import com.predic8.membrane.core.config.security.KeyStore;
 import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
@@ -355,6 +356,35 @@ public class Http2ClientServerTest {
         assertEquals(502, r.getStatusCode());
         assertNull(r.getHeader().getFirstValue("x-large-0"));
         test200("still usable");
+    }
+
+    /** The 502 does not wait for the rejected response's body, which the backend may be slow to finish. */
+    @Test
+    void responseOverClientMaxHeaderListSizeIsAnsweredBeforeItsBodyEnds() throws Exception {
+        final var bodyEnds = new CountDownLatch(1);
+        final var builder = Response.ok();
+        for (var i = 0; i < 70; i++)
+            builder.header("x-large-" + i, largeHeaderValue(i));
+        final var rejected = builder.build();
+        rejected.setBody(new Body(new InputStream() {
+            @Override
+            public int read() throws IOException {
+                try {
+                    bodyEnds.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                return -1;
+            }
+        }, 10));
+
+        try (final var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                assertEquals(502, executor.submit(() -> testGet(rejected)).get(10, SECONDS).getStatusCode());
+            } finally {
+                bodyEnds.countDown();
+            }
+        }
     }
 
     private void assertRejectedWith431(int fields, int valueLength) throws Exception {
