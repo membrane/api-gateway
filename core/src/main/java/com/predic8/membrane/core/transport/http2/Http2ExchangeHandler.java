@@ -102,6 +102,12 @@ public class Http2ExchangeHandler implements Runnable {
             log.debug("No response received. Maybe increase the keep-alive timeout on the server.");
         } catch (EOFWhileReadingFirstLineException e) {
             log.debug("Client connection terminated before line was read. Line so far: ({})",e.getLineSoFar());
+        } catch (WritingBodyException e) {
+            // Like a client closing an HTTP/1.1 connection, see AbstractHttpHandler.logWritingBodyException
+            if (isStreamClosed(e))
+                log.info("Client closed HTTP/2 stream {} while the response body was being written.", streamId);
+            else
+                log.error("", e);
         } catch (Exception e) {
             log.error("", e);
         } finally {
@@ -109,6 +115,14 @@ public class Http2ExchangeHandler implements Runnable {
             exchange.detach();
             updateThreadName(false);
         }
+    }
+
+    /** Whether the stream was closed, e.g. reset by the client, while the body waited for flow-control window. */
+    static boolean isStreamClosed(Throwable e) {
+        for (var cause = e; cause != null; cause = cause.getCause())
+            if (cause instanceof StreamClosedException)
+                return true;
+        return false;
     }
 
     private static void logSSLException(SSLException s) {
@@ -223,8 +237,8 @@ public class Http2ExchangeHandler implements Runnable {
 
                     // as we do not send padding, the frame is as long as the window both the stream and the
                     // connection grant. The stream comes first: the connection window is shared with other streams.
-                    final var streamLength = streamInfo.getPeerFlowControl().reserve(wantLength, streamId);
-                    final var mLength = peerFlowControl.reserve(streamLength, streamId);
+                    final var streamLength = streamInfo.getPeerFlowControl().reserve(wantLength, streamInfo);
+                    final var mLength = peerFlowControl.reserve(streamLength, streamInfo);
                     if (mLength < streamLength)
                         streamInfo.getPeerFlowControl().unreserve(streamLength - mLength);
 

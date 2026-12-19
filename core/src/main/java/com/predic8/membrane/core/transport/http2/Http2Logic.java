@@ -269,6 +269,28 @@ public class Http2Logic {
         }
     }
 
+    /**
+     * Refuses a stream the peer opened. REFUSED_STREAM tells the peer that the request was not processed, so it may
+     * retry it (RFC 9113 §8.7). Writing the reset closes the stream; DATA still in flight for it is not queued anymore.
+     * Called on the receiver thread. Counts as a reset, see {@link #countReset()}.
+     *
+     * @param logRefusal logs why the stream is refused, unless the connection is closed instead
+     * @throws FatalConnectionException with ENHANCE_YOUR_CALM if too many refused streams still wait for their reset,
+     *         or too many streams were reset recently
+     */
+    void refuseStream(StreamInfo streamInfo, Runnable logRefusal) throws IOException {
+        if (countPendingRefusedStreams() >= MAX_PENDING_REFUSED_STREAMS) {
+            log.info("Closing HTTP/2 connection from {}: {} refused streams are still waiting for their reset to be written.",
+                    remoteAddr, MAX_PENDING_REFUSED_STREAMS);
+            throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
+        }
+        logRefusal.run();
+        final var streamId = streamInfo.getStreamId();
+        streamInfo.refuse(new IOException("HTTP/2 stream %d was refused.".formatted(streamId)));
+        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_REFUSED_STREAM)));
+        countReset();
+    }
+
     /** Refused streams whose RST_STREAM has not been written yet, see {@link #MAX_PENDING_REFUSED_STREAMS}. */
     private long countPendingRefusedStreams() {
         return streams.values().stream().filter(StreamInfo::isRefused).count();
@@ -401,8 +423,9 @@ public class Http2Logic {
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR); // stream is in idle state
         }
 
-        streamInfo.receivedRstStream(rstStream.getErrorCode());
+        // Fails the call first: closing the stream wakes its body writer, which then reports how the call ended.
         messageHandler.handleStreamReset(streamId, rstStream.getErrorCode());
+        streamInfo.receivedRstStream(rstStream.getErrorCode());
         // A refused stream was counted when it was refused.
         if (!streamInfo.isRefused())
             countReset();
@@ -587,17 +610,8 @@ public class Http2Logic {
             // ignored. Their END_STREAM could close the stream first, and the reset would then never be sent.
             if (!refused)
                 return;
-            if (countPendingRefusedStreams() >= MAX_PENDING_REFUSED_STREAMS) {
-                log.info("Closing HTTP/2 connection from {}: {} refused streams are still waiting for their reset to be written.",
-                        remoteAddr, MAX_PENDING_REFUSED_STREAMS);
-                throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
-            }
-            log.info("Refusing stream {}: the peer exceeds the limit of {} concurrent streams.", streamId1, maxConcurrentStreams());
-            // REFUSED_STREAM tells the peer that the request was not processed, so it may retry it (RFC 9113 §8.7).
-            // Writing the reset closes the stream; DATA still in flight for it is not queued anymore.
-            streamInfo.refuse(new IOException("HTTP/2 stream %d was refused.".formatted(streamId1)));
-            sender.send(streamId1, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId1, ERROR_REFUSED_STREAM)));
-            countReset();
+            refuseStream(streamInfo, () -> log.info("Refusing stream {}: the peer exceeds the limit of {} concurrent streams.",
+                    streamId1, maxConcurrentStreams()));
             return;
         }
 

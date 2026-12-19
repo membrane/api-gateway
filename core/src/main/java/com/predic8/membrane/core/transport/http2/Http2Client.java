@@ -39,6 +39,7 @@ import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.wri
 import static com.predic8.membrane.core.transport.http2.Http2Logic.getRemoteAddr;
 import static com.predic8.membrane.core.transport.http2.Http2ServerHandler.PREFACE;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_CANCEL;
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_REFUSED_STREAM;
 
 public class Http2Client implements Runnable, AutoCloseable {
@@ -63,6 +64,8 @@ public class Http2Client implements Runnable, AutoCloseable {
         private final AtomicBoolean completed = new AtomicBoolean();
         private Response response;
         private IOException failure;
+        /** Set by the receiver thread when the peer resets the stream with NO_ERROR, before the stream is closed. */
+        private volatile boolean resetWithNoError;
 
         void complete(Response response) {
             if (!completed.compareAndSet(false, true))
@@ -89,6 +92,21 @@ public class Http2Client implements Runnable, AutoCloseable {
                 throw new IOException(failure.getMessage(), failure);
             return response;
         }
+
+        /** @return the failure that completed the call if the peer did not process it, else null. Waits for the completion. */
+        StreamNotProcessedException notProcessed() throws InterruptedException {
+            cdl.await();
+            return failure instanceof StreamNotProcessedException notProcessed ? notProcessed : null;
+        }
+
+        /**
+         * @return the response that completed the call if the peer then reset the stream with NO_ERROR, else null.
+         *         Waits for the completion. After another error code, the response body may be incomplete.
+         */
+        Response responseBeforeNoErrorReset() throws InterruptedException {
+            cdl.await();
+            return failure == null && resetWithNoError ? response : null;
+        }
     }
 
     public Http2Client(Connection con, boolean showSSLExceptions) {
@@ -113,6 +131,8 @@ public class Http2Client implements Runnable, AutoCloseable {
                 ResponseInfo ri = responses.get(streamId);
                 if (ri == null)
                     return;
+                if (errorCode == ERROR_NO_ERROR)
+                    ri.resetWithNoError = true;
                 final var message = "HTTP/2 stream %d was reset by the peer with error code %d.".formatted(streamId, errorCode);
                 // The peer did not process a refused stream (RFC 9113 §8.7)
                 ri.fail(errorCode == ERROR_REFUSED_STREAM ? new StreamNotProcessedException(message) : new IOException(message));
@@ -197,8 +217,22 @@ public class Http2Client implements Runnable, AutoCloseable {
             // stays open and the connection never gets idle. Even if the response already arrived, our side may still
             // be open. For a stream that is already closed, the frame sender drops the RST_STREAM.
             if (streamOpened) {
-                ri.fail(new IOException("HTTP/2 call aborted", e));
+                final var aborted = ri.fail(new IOException("HTTP/2 call aborted", e));
                 cancel(streamId);
+                // E.g. the peer refused the stream while its body was sent. Keeps the type, the RetryHandler decides by it.
+                if (!aborted) {
+                    final var notProcessed = ri.notProcessed();
+                    if (notProcessed != null)
+                        throw new StreamNotProcessedException(notProcessed.getMessage(), notProcessed);
+                    // The peer may answer completely and then reset the stream with NO_ERROR while the body still
+                    // waits for window. The client must not discard that response (RFC 9113 §8.1).
+                    // The body writer wraps the exception, see AbstractBody.write
+                    if (e instanceof StreamClosedException || e.getCause() instanceof StreamClosedException) {
+                        final var response = ri.responseBeforeNoErrorReset();
+                        if (response != null)
+                            return response;
+                    }
+                }
             }
             throw e;
         } finally {

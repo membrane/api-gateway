@@ -15,6 +15,7 @@ package com.predic8.membrane.core.lang.jsonpath;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.lang.AbstractExchangeExpressionTest;
 import com.predic8.membrane.core.lang.ExchangeExpression.InterceptorAdapter;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
@@ -324,11 +325,17 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
 
         @Test
         void malformedJsonIsABodyError() throws URISyntaxException {
-            var e = assertThrows(ExchangeExpressionException.class,
-                    () -> eval("$.a", post("/foo").contentType(APPLICATION_JSON).body("{\"a\":").buildExchange()));
+            final var request = post("/foo").contentType(APPLICATION_JSON).body("{\"a\":").buildExchange();
+            var e = assertThrows(ExchangeExpressionException.class, () -> eval("$.a", request));
             assertTrue(e.isBodyError());
-            assertEquals(400, e.problemDetails(false, "test", REQUEST).getStatus());
-            assertEquals(500, e.problemDetails(false, "test", RESPONSE).getStatus());
+            assertEquals(400, e.problemDetails(false, "test", request).getStatus());
+
+            final var response = get("/foo").buildExchange();
+            response.setResponse(Response.ok().contentType(APPLICATION_JSON).body("{\"a\":").build());
+            final var r = assertThrows(ExchangeExpressionException.class,
+                    () -> expression(new InterceptorAdapter(router), JSONPATH, "$.a").evaluate(response, RESPONSE, Boolean.class));
+            assertTrue(r.isBodyError());
+            assertEquals(500, r.problemDetails(false, "test", response).getStatus());
         }
 
         @Test
