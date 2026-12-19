@@ -49,6 +49,11 @@ public class FrameSender implements Runnable {
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition hasFrame = lock.newCondition();
     private volatile boolean stopped;
+    /**
+     * Whether the last frame written started or continued a header block without ending it. Its CONTINUATION frames
+     * have to follow directly (RFC 9113 §6.10), so no DATA is taken from the streams meanwhile. Sender thread only.
+     */
+    private boolean inHeaderBlock;
 
     public FrameSender(OutputStream out, Encoder encoder, Settings peerSettings, Map<Integer, StreamInfo> streams, String remoteAddr) {
         this.out = out;
@@ -69,9 +74,15 @@ public class FrameSender implements Runnable {
         return totalBufferedFrames.get();
     }
 
+    /**
+     * Queues a frame. Takes the monitor that {@link #send(int, FrameProducer)} holds while it queues the frames of a
+     * header block, so that no frame gets between them (RFC 9113 §6.10).
+     */
     public void send(Frame frame) {
-        queue.put(frame);
-        totalBufferedFrames.incrementAndGet();
+        synchronized (this) {
+            queue.put(frame);
+            totalBufferedFrames.incrementAndGet();
+        }
         fire();
     }
 
@@ -137,6 +148,9 @@ public class FrameSender implements Runnable {
             totalBufferedFrames.decrementAndGet();
             return frame;
         }
+        // The rest of the header block is still being queued: DATA has to wait until it is written.
+        if (inHeaderBlock)
+            return null;
         // TODO: implement prioritization logic
         for (StreamInfo streamInfo : streams.values()) {
             if (streamInfo.getState() == StreamState.IDLE)
@@ -242,6 +256,9 @@ public class FrameSender implements Runnable {
                     log.debug("sending: " + frame.getTypeString() + " length=" + frame.getLength());
 
                 frame.write(out);
+
+                if (frame.getType() == Frame.TYPE_HEADERS || frame.getType() == Frame.TYPE_CONTINUATION || frame.getType() == Frame.TYPE_PUSH_PROMISE)
+                    inHeaderBlock = (frame.getFlags() & HeadersFrame.FLAG_END_HEADERS) == 0;
             }
         } catch (IOException e) {
             // Usually the connection was closed, deliberately or by the peer.
