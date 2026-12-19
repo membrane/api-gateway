@@ -133,6 +133,19 @@ class APIProxyKeyComplexMatchTest {
     }
 
     @Test
+    @DisplayName("A server base path with duplicate slashes or path parameters is compared in routing form")
+    void complexMatchServerBasePathInRoutingForm() {
+        final var key = new APIProxyKey("", "", 80, null, "*", null, true) {{
+            addBasePaths(new ArrayList<>(List.of("/eu/ws//v1;x=1/")));
+        }};
+
+        assertTrue(key.complexMatch(new Builder().method("GET").uri("/eu/ws//v1;x=1/items").buildExchange()));
+        assertTrue(key.complexMatch(new Builder().method("GET").uri("/eu/ws//v1/items").buildExchange()));
+        assertTrue(key.complexMatch(new Builder().method("GET").uri("/eu/ws/v1/items").buildExchange()));
+        assertFalse(key.complexMatch(new Builder().method("GET").uri("/eu/ws/v2/items").buildExchange()));
+    }
+
+    @Test
     @DisplayName("matchesPath allows /api-docs even when a path is configured")
     void matchesPathAllowsApiDocsWhenPathIsConfigured() {
         var key = new APIProxyKey("", "", 80, "/cities", "*", null, true);
@@ -242,12 +255,31 @@ class APIProxyKeyComplexMatchTest {
     }
 
     @Test
+    @DisplayName("Keys whose base paths match the same requests are equal")
+    void keysWithBasePathsOfSameRoutingFormAreEqual() {
+        // Plain keys, since keys of different classes are never equal
+        final var withDuplicateSlashes = keyWithBasePath("/eu/ws//v1;x=1/");
+        final var plain = keyWithBasePath("/eu/ws/v1/");
+        final var other = keyWithBasePath("/eu/ws/v2/");
+
+        assertEquals(withDuplicateSlashes, plain);
+        assertEquals(withDuplicateSlashes.hashCode(), plain.hashCode());
+        assertNotEquals(withDuplicateSlashes, other);
+    }
+
+    @Test
     @DisplayName("hashCode agrees with equals and works without an expression")
     void hashCodeWithoutExchangeExpression() {
         var key = new APIProxyKey("", "", 80, "/cities", "*", null, true);
 
         assertEquals(key.hashCode(), new APIProxyKey("", "", 80, "/cities", "*", null, true).hashCode());
         assertNotEquals(key.hashCode(), new APIProxyKey("", "", 80, "/cities", "*", null, false).hashCode());
+    }
+
+    private static APIProxyKey keyWithBasePath(String basePath) {
+        final var key = new APIProxyKey("", "", 80, null, "*", null, true);
+        key.addBasePaths(new ArrayList<>(List.of(basePath)));
+        return key;
     }
 
     private static Stream<Arguments> urls() {
