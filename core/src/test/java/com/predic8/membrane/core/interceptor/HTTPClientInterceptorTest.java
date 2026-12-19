@@ -28,6 +28,7 @@ import com.predic8.membrane.core.transport.http.ConnectTimeoutException;
 import com.predic8.membrane.core.transport.http.EOFWhileReadingLineException;
 import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http2.HeaderListTooLargeException;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.URIFactory;
 import com.predic8.membrane.core.util.text.SerializationUtil.Serialization;
@@ -316,6 +317,17 @@ class HTTPClientInterceptorTest {
             final var body = exc.getResponse().getBodyAsStringDecoded();
             assertTrue(body.contains("https://membrane-api.io/problems/gateway"), body);
             assertTrue(body.contains("socket-closed"), body);
+        }
+
+        /** The request exceeds the backend's HTTP/2 SETTINGS_MAX_HEADER_LIST_SIZE and was not sent: like a refused connection. */
+        @Test
+        void requestOverTheBackendHeaderListLimitYields502() throws Exception {
+            final var exc = callFailingClient(new HeaderListTooLargeException("The header fields on HTTP/2 stream 1 take 70000 bytes, more than the SETTINGS_MAX_HEADER_LIST_SIZE of 65536 bytes the peer announced."));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("https://membrane-api.io/problems/gateway"), body);
+            assertTrue(body.contains("header-fields-too-large"), body);
         }
 
         private Exchange callFailingClient(Exception failure) throws Exception {
