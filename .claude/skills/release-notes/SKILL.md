@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Write release notes for the Membrane api-gateway repo. Two jobs. (1) Add a release-note fragment for the current branch or PR to `distribution/release-notes/next/`. (2) Assemble the notes for the next release from those fragments plus the commits since the last release, grouped into Security / New Features / Improvements / Fixes / Breaking Changes / Dependencies with PR links, written to `distribution/release-notes/<version>.md`. Use whenever the user wants to add a release note for a change, draft, collect, or write release notes / a changelog, prepare notes for the next GitHub release, or asks "what's unreleased on master". The user may name a base release (e.g. "since 7.2.3") or let the skill detect the latest one.
+description: Write release notes for the Membrane api-gateway repo. Two jobs. (1) Add a release-note fragment for the current branch or PR to `distribution/release-notes/next/`. (2) Assemble the notes for the next release from those fragments plus the commits since the last release, grouped into Security / New Features / Improvements / Fixes / Breaking Changes / Dependencies with PR links, written to `distribution/release-notes/<version>.md`, plus the matching `docs/MIGRATION-GUIDE.md` section and a short version for the GitHub release body. Use whenever the user wants to add a release note for a change, draft, collect, or write release notes / a changelog, prepare notes for the next GitHub release, or asks "what's unreleased on master". The user may name a base release (e.g. "since 7.2.3") or let the skill detect the latest one.
 ---
 
 # Release notes
@@ -50,9 +50,10 @@ area: Plugins
 
 ## B. Assemble the notes for a release
 
-### 1. Determine the range: `<base>..master`
+### 1. Determine the range: `<base>..<end>`
 
-The base is the **last released version**. Releases are marked by a commit whose subject is
+The end is `master`, unless the release commit of the new version already exists (see below). The
+base is the **last released version**. Releases are marked by a commit whose subject is
 `Release X.Y.Z (#PR)` (immediately followed by a `Snapshot version` commit). The local tags
 lag behind, so detect the base from these commits, not from `git tag`.
 
@@ -71,7 +72,16 @@ The **new version** is decided when the release is cut, not by the pom. Ask the 
 they named it. The pom version minus `-SNAPSHOT` (`grep -m1 '<version>' pom.xml`) is only a
 suggestion.
 
-If the range is empty (master == last release) and there are no fragments, say so and stop.
+**If the release commit `Release <version>` of the new version already exists**, the notes are
+written after the release. End the range at that commit and take the release before it as the base,
+even if the user named no base (auto-detect would find the new version itself):
+```bash
+END=$(git log -E --grep="^Release 7\.10\.1 " --format=%H master | head -1)
+BASE=$(git log -E --grep="^Release [0-9]+\.[0-9]+\.[0-9]+ " --format=%H "$END^" | head -1)
+```
+Otherwise `END=master`.
+
+If the range is empty (`END` == `BASE`) and there are no fragments, say so and stop.
 
 ### 2. Collect
 
@@ -80,9 +90,11 @@ Two sources, used together:
 **Fragments** are the primary source. Their text was written by the author of the change, so keep
 it; only fix obvious mistakes and adapt it to the style below.
 ```bash
-ls distribution/release-notes/next/*.md
+git ls-tree --name-only $END -- distribution/release-notes/next/
 ```
-For a fragment without a PR link, find the PR from the commit that added it:
+Read them with `git show $END:<path>`, not from the working tree: after the release commit, `next/`
+also holds fragments of the following release, and those must neither go into these notes nor be
+deleted. For a fragment without a PR link, find the PR from the commit that added it:
 ```bash
 git log --diff-filter=A --format=%s -- distribution/release-notes/next/<file>.md
 ```
@@ -91,9 +103,9 @@ The `(#NNNN)` at the end of that subject is the PR.
 An existing `distribution/release-notes/<version>.md` that holds unreleased notes (written before
 fragments were introduced) is a source as well: keep its entries.
 
-**Commits** in `$BASE..master` fill the gaps:
+**Commits** in `$BASE..$END` fill the gaps:
 ```bash
-git log --pretty="%s" $BASE..master
+git log --pretty="%s" $BASE..$END
 ```
 Most subjects end in `(#NNNN)` — that's the PR. Turn it into a link
 `[#NNNN](https://github.com/membrane/api-gateway/pull/NNNN)`. If a subject has **two** trailing
@@ -145,11 +157,67 @@ Group entries in this order (skip any empty section). A fragment's `type` decide
 Within a section, group by `area` under `###` headings when the section has entries from more than
 one area. Order the areas as the previous release notes do; put new areas after them.
 
-### 5. Deliver
+Within an area, when two or more bullets are about the same plugin or element, merge them into one
+bullet with the name and nest the changes under it:
+
+```markdown
+- `webServer`:
+  - With an `http:` `docBase`, the backend decodes the request path only once
+  - A file whose name contains a character that a URI may not contain, like `[` or `é`, is served
+```
+
+Security fixes from a private advisory fork arrive as a `Merge commit from fork` with no PR number and
+usually no fragment. Write their entries from the commit message and the diff, without a link, in
+neutral wording: say what the gateway does now and what it did before, without naming the attack.
+
+### 5. Update the migration guide
+
+`docs/MIGRATION-GUIDE.md` has one `# Migrate to Membrane <version>` section per release that needs
+one, newest first, each starting with
+``See `distribution/release-notes/<version>.md` for the complete list of changes.``
+
+Add a section for the new version at the top when the release changes anything a user may have to
+act on: every Breaking Changes entry, and also entries from other sections that can break an
+existing setup, such as a security fix that changes behavior a backend or client relied on, a new
+minimum version of an external server, or a changed status code that monitoring counts. Give each
+topic a `##` heading and say what changed and what to do, with a before/now example where it helps.
+Read the surrounding sections for tone and length. Leave out changes that need no action.
+
+Then end each Breaking Changes bullet in `<version>.md` that has a guide section with
+`See the migration guide` before the PR link.
+
+If an open PR adds the guide section of an earlier version, both insert at the top of the file;
+tell the user that the newer version's section stays above when the conflict is resolved.
+
+### 6. Write the short version
+
+Write `distribution/release-notes/<version>.short.md` for the body of the GitHub release:
+
+- `# <version>`, then one or two sentences on what kind of release it is, e.g. a maintenance
+  release with security fixes, and who should upgrade.
+- Links to the full notes and the migration guide on `master`, not on the release tag: the
+  release commit is cut before the notes are merged, so the tag does not contain them.
+  `https://github.com/membrane/api-gateway/blob/master/distribution/release-notes/<version>.md` and
+  `https://github.com/membrane/api-gateway/blob/master/docs/MIGRATION-GUIDE.md`.
+- The same `##` sections, without `###` areas, one short line per entry. Merge related entries into
+  one line and leave out minor ones (warnings, small log or CLI changes, details of a fix).
+- Security: no concrete details. At most one line that names the affected plugins or components,
+  without saying what was wrong. The advisories may not be public yet.
+- Keep the PR links.
+
+The short version is not committed: the user pastes it into the GitHub release and deletes the file.
+
+### 7. Deliver
 
 Write `distribution/release-notes/<version>.md` (merge into it if it already exists), delete the
-fragments it now contains, and show the result to the user. Don't commit. The user reviews and
-commits it before running **Pull Request for Release** (`docs/RELEASE.md`).
+fragments it now contains, update the migration guide, write the short version, and show the
+results to the user. Don't commit. The user reviews and commits the notes and the guide before
+running **Pull Request for Release** (`docs/RELEASE.md`).
+
+If the release commit `Release <version>` already exists, the notes come after the release (range
+and fragments as in steps 1 and 2): delete only the fragments read from that commit, and put the
+notes and guide on a branch of their own for a later PR.
+Ask before committing or pushing; the user decides when the full notes go public.
 
 If the user only asked what is unreleased, print the notes in the conversation instead and leave
 the files alone.
