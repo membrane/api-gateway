@@ -97,6 +97,16 @@ public class TextUtil {
     }
 
     /**
+     * Removes one leading byte order mark (U+FEFF), as left by decoding a UTF-8 body that starts with one.
+     *
+     * @param s the string, must not be null
+     * @return s without its leading byte order mark, or s itself if it does not start with one
+     */
+    public static String withoutByteOrderMark(String s) {
+        return s.startsWith("\uFEFF") ? s.substring(1) : s;
+    }
+
+    /**
      * Tells the encoding of a text from its first bytes: from a byte order mark, which it skips, or from
      * where the zero bytes of an ASCII character fall (XML 1.0, Appendix F; RFC 4627, section 3). Anything
      * else is reported as UTF-8, which is enough to recognise ASCII characters such as the

@@ -24,10 +24,20 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 
 import static com.predic8.membrane.core.util.text.TextUtil.detectEncoding;
+import static com.predic8.membrane.core.util.text.TextUtil.withoutByteOrderMark;
 import static java.nio.charset.StandardCharsets.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TextUtilTest {
+
+    @Test
+    void withoutByteOrderMarkRemovesOneLeadingMark() {
+        assertEquals("data: x", withoutByteOrderMark("\uFEFFdata: x"));
+        assertEquals("\uFEFFdata: x", withoutByteOrderMark("\uFEFF\uFEFFdata: x"));
+        assertEquals("data: \uFEFF", withoutByteOrderMark("data: \uFEFF"));
+        assertEquals("", withoutByteOrderMark("\uFEFF"));
+        assertEquals("", withoutByteOrderMark(""));
+    }
 
     @Nested
     class DetectEncoding {
