@@ -359,6 +359,33 @@ public class StreamInfo {
             out.finish(trailer);
         }
 
+        /**
+         * @return <code>true</code>: a discarded body is not retained, as it can be of any size
+         */
+        @Override
+        protected boolean dropsContentOnDiscard() {
+            return true;
+        }
+
+        /**
+         * Reads the rest of the body, so that the stream completes, passing it to the observers without keeping it.
+         */
+        @Override
+        protected DropOutcome dropContent() throws IOException {
+            chunks.clear();
+            while (true) {
+                final var df = removeDataFrame();
+                if (df == null)
+                    continue;
+                final var len = df.getDataLength();
+                if (len > 0)
+                    for (MessageObserver observer : observers)
+                        observer.bodyChunk(df.getContent(), df.getDataStartIndex(), len);
+                if (df.isEndStream())
+                    return DropOutcome.DRAINED;
+            }
+        }
+
         @Override
         protected void writeStreamed(AbstractBodyTransferer out) {
             chunks.clear();

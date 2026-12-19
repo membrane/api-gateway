@@ -316,6 +316,34 @@ class Http2LogicTest {
         assertEquals(0, handler.oversizedStreamId);
     }
 
+    /**
+     * A header list over our SETTINGS_MAX_HEADER_LIST_SIZE is answered with 431 instead of being handed over. Tested
+     * with raw frames: Membrane's own client does not send such a request once it knows the limit.
+     */
+    @Test
+    void headerListOverOurLimitIsRejectedAsOversized() throws Exception {
+        final var block = new ByteArrayOutputStream();
+        final var encoder = new Encoder(4096);
+        final var fields = withGet();
+        for (int i = 0; i < fields.length; i += 2)
+            encoder.encodeHeader(block, bytes(fields[i]), bytes(fields[i + 1]), false);
+        // 70 fields below the per-field limit, but more than 64 KB in total
+        for (int i = 0; i < 70; i++)
+            encoder.encodeHeader(block, bytes("x-large-" + i), bytes("a".repeat(1000)), false);
+        final var bytes = block.toByteArray();
+        final var fragment = 16000;
+        final var in = new ByteArrayOutputStream();
+        in.write(frame(0x1, 0x1, Arrays.copyOfRange(bytes, 0, fragment)));
+        for (int offset = fragment; offset < bytes.length; offset += fragment)
+            in.write(frame(0x9, offset + fragment >= bytes.length ? 0x4 : 0, Arrays.copyOfRange(bytes, offset, Math.min(offset + fragment, bytes.length))));
+        final var handler = new RecordingHandler();
+
+        assertThrows(EndOfStreamException.class, () -> createLogic(in.toByteArray(), handler).handle());
+
+        assertNull(handler.message, "The request must not be handed over.");
+        assertEquals(1, handler.oversizedStreamId);
+    }
+
     @Test
     void lowerCaseTokenFieldIsAccepted() throws Exception {
         final var handler = new RecordingHandler();
