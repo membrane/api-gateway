@@ -62,7 +62,7 @@ public class StreamInfo {
     /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
     private volatile boolean resetPeerAfterEndStream;
     @GuardedBy("this")
-    private boolean closedByResetAfterEndStream;
+    private boolean closedByOurReset;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -242,11 +242,12 @@ public class StreamInfo {
     }
 
     /**
-     * @return false if the block is to be ignored: we closed the stream with RST_STREAM after our END_STREAM, possibly
-     *         after the receiver looked it up, and frames still in flight are ignored then (RFC 9113 §5.1).
+     * @return false if the block is to be ignored: we closed the stream with RST_STREAM, e.g. after our END_STREAM or
+     *         to cancel a call, possibly after the receiver looked it up, and frames still in flight are ignored then
+     *         (RFC 9113 §5.1).
      */
     public synchronized boolean receivedHeaders() throws IOException {
-        if (state == StreamState.CLOSED && closedByResetAfterEndStream)
+        if (state == StreamState.CLOSED && closedByOurReset)
             return false;
         if (state != StreamState.IDLE && state != StreamState.RESERVED_REMOTE && state != StreamState.RESERVED_LOCAL && state != StreamState.OPEN && state != StreamState.HALF_CLOSED_LOCAL)
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
@@ -294,6 +295,8 @@ public class StreamInfo {
         if (state == StreamState.IDLE)
             return;
 
+        if (state != StreamState.CLOSED)
+            closedByOurReset = true;
         setState(StreamState.CLOSED);
     }
 
@@ -323,7 +326,7 @@ public class StreamInfo {
     synchronized boolean closeForResetAfterEndStream() {
         if (!resetPeerAfterEndStream || state != StreamState.HALF_CLOSED_LOCAL)
             return false;
-        closedByResetAfterEndStream = true;
+        closedByOurReset = true;
         setState(StreamState.CLOSED);
         return true;
     }

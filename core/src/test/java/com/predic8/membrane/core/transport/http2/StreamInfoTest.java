@@ -197,6 +197,19 @@ class StreamInfoTest {
         assertNull(stream.getMessage());
     }
 
+    /**
+     * The receiver may have looked the stream up just before the frame sender closed it with RST_STREAM(CANCEL), e.g.
+     * because the response body failed. HEADERS still in flight, e.g. response trailers, are ignored then (RFC 9113
+     * §5.1), not a connection error that ends the other calls on the connection.
+     */
+    @Test
+    void headersAfterOurResetAreIgnored() throws Exception {
+        final var stream = openStreamWithSender();
+        stream.sendRstStream();
+
+        assertFalse(stream.receivedHeaders());
+    }
+
     /** On a stream closed by both END_STREAMs, HEADERS stay a connection error. */
     @Test
     void headersOnStreamClosedNormallyAreAConnectionError() throws Exception {
