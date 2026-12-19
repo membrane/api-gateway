@@ -46,6 +46,7 @@ import static com.predic8.membrane.core.openapi.validators.OperationValidator.ge
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.METHOD;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.PATH;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.fromRequest;
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static java.lang.String.format;
 import static java.util.Comparator.comparing;
 
@@ -99,11 +100,14 @@ public class OpenAPIValidator {
 
     /**
      * OpenAPI: concrete paths are matched before their templated counterparts. Otherwise the order of the OpenAPI is kept.
+     * The base path is taken in routing form, see {@link com.predic8.membrane.core.util.URIUtil#toRoutingPath(String)},
+     * like the request path that is validated.
      */
     private List<PathTemplate> compilePathTemplates() {
+        final var basePathInRoutingForm = toRoutingPath(basePath);
         return rec.getApi().getPaths().entrySet().stream()
                 .sorted(comparing(e -> isTemplated(e.getKey())))
-                .map(e -> new PathTemplate(e.getKey(), compile(normalizeUri(basePath + e.getKey())), e.getValue()))
+                .map(e -> new PathTemplate(e.getKey(), compile(normalizeUri(basePathInRoutingForm + e.getKey())), e.getValue()))
                 .toList();
     }
 

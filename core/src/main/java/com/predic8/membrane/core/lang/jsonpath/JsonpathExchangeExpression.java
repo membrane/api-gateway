@@ -138,20 +138,20 @@ public class JsonpathExchangeExpression extends AbstractExchangeExpression {
                     .extension("token", e.getCurrentToken())
                     .extension("targetType", e.getTargetType())
                     .excludeException()
-                    .bodyError();
+                    .bodyError(msg);
         } catch (JsonProcessingException e) {
             log.info("Body is not valid JSON. JSONPath: {}", expression);
             throw new ExchangeExpressionException(expression, e, "Body is not valid JSON: " + e.getOriginalMessage())
                     .body(msg.getBodyAsStringDecoded())
                     .excludeException()
-                    .bodyError();
+                    .bodyError(msg);
         } catch (CharConversionException e) {
             // Jackson's encoding detection found no text it can decode, e.g. invalid UTF-32
             log.info("Body is not valid JSON. JSONPath: {}", expression);
             throw new ExchangeExpressionException(expression, e, "Body is not valid JSON: " + e.getMessage())
                     .body(msg.getBodyAsStringDecoded())
                     .excludeException()
-                    .bodyError();
+                    .bodyError(msg);
         } catch (IOException e) {
             throw new ExchangeExpressionException(expression, e, "Error reading body for JSONPath")
                     .excludeException();

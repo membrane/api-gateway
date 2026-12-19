@@ -147,6 +147,45 @@ class OpenAPIInterceptorTest {
     }
 
     /**
+     * A base path with duplicate slashes or path parameters is compared in routing form, like the request, so it
+     * matches both spellings. The configured base path is returned, since it is the key of the OpenAPI record.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/eu/ws//v1;x=1/", "/eu/ws/v1/"})
+    void basePathWithDuplicateSlashesAndPathParametersMatches(String basePath) {
+        final var rewrite = new Rewrite();
+        rewrite.setBasePath(basePath);
+        specInfoServers.setRewrite(rewrite);
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, specInfoServers));
+        interceptor.init(router);
+
+        for (final var uri : List.of("/eu/ws//v1;x=1/foo", "/eu/ws//v1/foo", "/eu/ws/v1/foo")) {
+            exc.getRequest().setUri(uri);
+            assertEquals(basePath, interceptor.getMatchingBasePath(exc), uri);
+        }
+        exc.getRequest().setUri("/eu/ws/v2/foo");
+        assertNull(interceptor.getMatchingBasePath(exc));
+    }
+
+    /**
+     * Validation compares the request in routing form, so the base path of the path templates must be in routing
+     * form too.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/eu/ws//v1;x=1/foo", "/eu/ws//v1/foo", "/eu/ws/v1/foo"})
+    void basePathWithDuplicateSlashesAndPathParametersIsValidated(String uri) {
+        final var rewrite = new Rewrite();
+        rewrite.setBasePath("/eu/ws//v1;x=1/");
+        specInfoServers.setRewrite(rewrite);
+        specInfoServers.validateRequests = YES;
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, specInfoServers));
+        interceptor.init(router);
+
+        exc.getRequest().setUri(uri);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+    }
+
+    /**
      * Of nested server paths the most specific one decides, regardless of the order of the OpenAPI documents.
      */
     @Test
