@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -74,7 +75,10 @@ class CacheInterceptorTest {
      * {@code combine()} returns for the base location.
      */
     @Test
-    void fileStoreDirIsResolvedAgainstEveryBaseLocationForm(@TempDir Path dir) {
+    void fileStoreDirIsResolvedAgainstEveryBaseLocationForm(@TempDir Path tempDir) throws IOException {
+        // A file path location resolves to its canonical form, which on Windows expands 8.3 short names
+        // such as RUNNER~1 that the temp directory may contain.
+        final var dir = tempDir.toRealPath();
         final var config = dir.resolve("apis.yaml");
         for (final var base : List.of(config.toString(), config.toUri().toString())) {
             assertEquals(dir.resolve("cache"), initFileStore("cache", base), base);
@@ -89,7 +93,8 @@ class CacheInterceptorTest {
      * resolves its configured {@code dir} a second time.
      */
     @Test
-    void fileStoreDirIsResolvedAlikeOnRepeatedInit(@TempDir Path dir) {
+    void fileStoreDirIsResolvedAlikeOnRepeatedInit(@TempDir Path tempDir) throws IOException {
+        final var dir = tempDir.toRealPath();
         final var store = new FileStore();
         store.setDir("cache%25v1");
         final var base = dir.resolve("apis.yaml").toString();
