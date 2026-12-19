@@ -215,22 +215,25 @@ public class Http2ExchangeHandler implements Runnable {
         var res = response;
         var replaced = false;
         try {
-            sendHeaders(res);
-        } catch (HeaderListTooLargeException e) {
-            // The client might drop such a response, or close the connection (RFC 9113 §6.5.2).
-            log.warn("Answering 502 on HTTP/2 stream {} instead of the response: {}", streamId, e.getMessage());
-            res = badGateway(transport.getRouter().getConfiguration().isProduction(), "http2-exchange-handler")
-                    .detail("The response header fields exceed the size the client accepts.")
-                    .build();
-            replaced = true;
-            sendHeaders(res);
+            try {
+                sendHeaders(res);
+            } catch (HeaderListTooLargeException e) {
+                // The client might drop such a response, or close the connection (RFC 9113 §6.5.2).
+                log.warn("Answering 502 on HTTP/2 stream {} instead of the response: {}", streamId, e.getMessage());
+                res = badGateway(transport.getRouter().getConfiguration().isProduction(), "http2-exchange-handler")
+                        .detail("The response header fields exceed the size the client accepts.")
+                        .build();
+                replaced = true;
+                sendHeaders(res);
+            }
+
+            writeMessageBody(streamId, streamInfo, sender, peerSettings, peerFlowControl, res, false);
+        } finally {
+            // Only after the 502 is sent, or failed: this discards the rejected body, which lasts as long as the
+            // backend sends it.
+            if (replaced)
+                exchange.setResponse(res);
         }
-
-        writeMessageBody(streamId, streamInfo, sender, peerSettings, peerFlowControl, res, false);
-
-        // Only after the 502 is sent: this discards the rejected body, which lasts as long as the backend sends it.
-        if (replaced)
-            exchange.setResponse(res);
 
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
