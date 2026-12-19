@@ -167,7 +167,9 @@ public class MimeTypeTest {
      */
     @ParameterizedTest
     @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y",
-            "application/xml; utf-8; CHARSET = ISO-8859-1", "application/xml; charset=ISO-8859-1; =b"})
+            "application/xml; utf-8; CHARSET = ISO-8859-1", "application/xml; charset=ISO-8859-1; =b",
+            "application/xml; \fcharset=ISO-8859-1; =b", "application/xml;;\u000Bcharset=ISO-8859-1",
+            "application/xml;;charset\u001F=ISO-8859-1"})
     void charsetAmongBrokenParametersIsNotParsable(String mediaType) {
         assertFalse(MimeType.isParsable(mediaType));
         assertFalse(MimeType.isXML(mediaType) || MimeType.isJson(mediaType));

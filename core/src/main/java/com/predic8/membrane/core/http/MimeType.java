@@ -26,7 +26,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.IntPredicate;
 
-import static com.predic8.membrane.core.util.HttpUtil.isOptionalWhitespace;
 import static java.util.Comparator.comparingDouble;
 import static org.apache.commons.lang3.StringUtils.containsIgnoreCase;
 import static org.springframework.http.MediaType.parseMediaTypes;
@@ -297,20 +296,25 @@ public class MimeType {
     }
 
     /**
-     * Whether the parameter that starts at {@code index} is named charset and has a '=', with optional
-     * whitespace around the name.
+     * Whether the parameter that starts at {@code index} is named charset and has a '=', with whitespace
+     * or control characters around the name.
      */
     private static boolean isCharsetParameterAt(String value, int index) {
-        var i = skipOptionalWhitespace(value, index);
+        var i = skipWhitespaceAndControlCharacters(value, index);
         if (!value.regionMatches(true, i, "charset", 0, "charset".length()))
             return false;
-        i = skipOptionalWhitespace(value, i + "charset".length());
+        i = skipWhitespaceAndControlCharacters(value, i + "charset".length());
         return i < value.length() && value.charAt(i) == '=';
     }
 
-    private static int skipOptionalWhitespace(String value, int index) {
+    /**
+     * Skips more than the optional whitespace of HTTP, which is only SP and HTAB: Jakarta Activation also
+     * skips the other whitespace of {@link Character#isWhitespace(char)}, such as FF, and other parsers
+     * trim every character up to SP, as {@link String#trim()} does.
+     */
+    private static int skipWhitespaceAndControlCharacters(String value, int index) {
         var i = index;
-        while (i < value.length() && isOptionalWhitespace(value.charAt(i)))
+        while (i < value.length() && value.charAt(i) <= ' ')
             i++;
         return i;
     }
