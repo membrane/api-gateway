@@ -35,6 +35,7 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.predic8.membrane.core.exceptions.ProblemDetails.badGateway;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exchange.ExchangeState.COMPLETED;
 import static com.predic8.membrane.core.http.Response.notImplemented;
@@ -210,15 +211,38 @@ public class Http2ExchangeHandler implements Runnable {
         }
     }
 
-    protected void writeResponse(Response res) throws Exception {
+    protected void writeResponse(Response response) throws Exception {
+        var res = response;
+        var replaced = false;
         // E.g. a plugin answered without reading the request body: the client may still be sending it.
         streamInfo.resetPeerAfterEndStream();
-        sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(res, res.getHeader(), streamId, encoder, peerSettings, false));
+        try {
+            try {
+                sendHeaders(res);
+            } catch (HeaderListTooLargeException e) {
+                // The client might drop such a response, or close the connection (RFC 9113 §6.5.2).
+                log.warn("Answering 502 on HTTP/2 stream {} instead of the response: {}", streamId, e.getMessage());
+                res = badGateway(transport.getRouter().getConfiguration().isProduction(), "http2-exchange-handler")
+                        .detail("The response header fields exceed the size the client accepts.")
+                        .build();
+                replaced = true;
+                sendHeaders(res);
+            }
 
-        writeMessageBody(streamId, streamInfo, sender, peerSettings, peerFlowControl, res, false);
+            writeMessageBody(streamId, streamInfo, sender, peerSettings, peerFlowControl, res, false);
+        } finally {
+            // Only after the 502 is sent, or failed: this discards the rejected body, which lasts as long as the
+            // backend sends it.
+            if (replaced)
+                exchange.setResponse(res);
+        }
 
         exchange.setTimeResSent(System.currentTimeMillis());
         exchange.collectStatistics();
+    }
+
+    private void sendHeaders(Response res) throws IOException {
+        sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(res, res.getHeader(), streamId, encoder, peerSettings, false));
     }
 
     /**
@@ -277,24 +301,63 @@ public class Http2ExchangeHandler implements Runnable {
                             throw new RuntimeException(e);
                         }
                     }
-                    sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(null, header, streamId, encoder, peerSettings, true));
-                } else {
-                    Frame frame = new Frame();
-                    frame.fill(TYPE_DATA,
-                            FLAG_END_STREAM,
-                            streamId,
-                            null,
-                            0,
-                            0);
-
-                    sender.sendData(frame);
+                    try {
+                        sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(null, header, streamId, encoder, peerSettings, true));
+                        return;
+                    } catch (HeaderListTooLargeException e) {
+                        // Ending the stream without the trailer would pass the message off as complete. Not a
+                        // HeaderListTooLargeException anymore: the body was sent, so retrying is not safe.
+                        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_INTERNAL_ERROR)));
+                        throw new IOException("HTTP/2 stream %d was reset, as its trailer could not be sent: %s".formatted(streamId, e.getMessage()), e);
+                    }
                 }
+                Frame frame = new Frame();
+                frame.fill(TYPE_DATA,
+                        FLAG_END_STREAM,
+                        streamId,
+                        null,
+                        0,
+                        0);
+
+                sender.sendData(frame);
             }
         }, retainCopy);
 
     }
 
+    /**
+     * @throws HeaderListTooLargeException if the fields exceed the peer's SETTINGS_MAX_HEADER_LIST_SIZE. Checked before
+     *         anything is encoded, so the HPACK state stays in sync with the peer's.
+     */
     public static List<Frame> createHeadersFrames(Message res, Header header, int streamId, Encoder encoder, Settings peerSettings, boolean isAtEof) throws IOException {
+        final var fields = new ArrayList<String[]>();
+        if (res instanceof Request req) {
+            fields.add(new String[]{":method", req.getMethod()});
+            fields.add(new String[]{":scheme", "https"});
+            fields.add(new String[]{":path", req.getUri()});
+            // RFC 9113, section 8.3.1: omit :authority when there is no authority to send.
+            final var host = req.getHeader().getHost();
+            if (host != null)
+                fields.add(new String[]{":authority", host});
+        }
+        if (res instanceof Response response) {
+            fields.add(new String[]{":status", "" + response.getStatusCode()});
+        }
+
+        for (HeaderField hf : header.getAllHeaderFields()) {
+            String key = hf.getHeaderName().toString().toLowerCase(ROOT);
+            if ("keep-alive".equals(key) || "proxy-connection".equals(key) || "transfer-encoding".equals(key) || "upgrade".equals(key) || "connection".equals(key) || "host".equals(key))
+                continue;
+
+            fields.add(new String[]{key, hf.getValue()});
+        }
+
+        final var maxHeaderListSize = peerSettings.getMaxHeaderListSize();
+        final var headerListSize = headerListSize(fields);
+        if (maxHeaderListSize >= 0 && headerListSize > maxHeaderListSize)
+            throw new HeaderListTooLargeException("The header fields on HTTP/2 stream %d take %d bytes, more than the SETTINGS_MAX_HEADER_LIST_SIZE of %d bytes the peer announced."
+                    .formatted(streamId, headerListSize, maxHeaderListSize));
+
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
 
         encoder.setMaxHeaderTableSize(baos, peerSettings.getHeaderTableSize());
@@ -307,31 +370,22 @@ public class Http2ExchangeHandler implements Runnable {
             sb.append(":\n");
         }
 
-        if (res instanceof Request req) {
-            encodeHeader(encoder, baos, sb, ":method", req.getMethod());
-            encodeHeader(encoder, baos, sb, ":scheme", "https");
-            encodeHeader(encoder, baos, sb, ":path", req.getUri());
-            // RFC 9113, section 8.3.1: omit :authority when there is no authority to send.
-            final var host = req.getHeader().getHost();
-            if (host != null)
-                encodeHeader(encoder, baos, sb, ":authority", host);
-        }
-        if (res instanceof Response response) {
-            encodeHeader(encoder, baos, sb, ":status", "" + response.getStatusCode());
-        }
-
-        for (HeaderField hf : header.getAllHeaderFields()) {
-            String key = hf.getHeaderName().toString().toLowerCase(ROOT);
-            if ("keep-alive".equals(key) || "proxy-connection".equals(key) || "transfer-encoding".equals(key) || "upgrade".equals(key) || "connection".equals(key) || "host".equals(key))
-                continue;
-
-            encodeHeader(encoder, baos, sb, key, hf.getValue());
-        }
+        for (String[] field : fields)
+            encodeHeader(encoder, baos, sb, field[0], field[1]);
 
         if (sb != null)
             log.debug(sb.toString());
 
         return constructFrames(streamId, peerSettings, isAtEof, baos.toByteArray());
+    }
+
+    /** The size of a header list as SETTINGS_MAX_HEADER_LIST_SIZE counts it: name, value and 32 bytes per field (RFC 9113 §6.5.2). */
+    static long headerListSize(List<String[]> fields) {
+        long size = 0;
+        for (String[] field : fields)
+            // Encoded byte for byte, see encodeHeader
+            size += field[0].length() + field[1].length() + 32L;
+        return size;
     }
 
     private static void encodeHeader(Encoder encoder, ByteArrayOutputStream baos, StringBuilder sb, String key, String val) throws IOException {

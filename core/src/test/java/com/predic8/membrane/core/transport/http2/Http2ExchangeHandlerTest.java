@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.transport.http2;
 
+import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.WritingBodyException;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
@@ -25,7 +26,9 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -37,6 +40,7 @@ import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.createHeadersFrames;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.writeMessageBody;
 import static com.predic8.membrane.core.transport.http2.frame.DataFrame.FLAG_END_STREAM;
+import static com.predic8.membrane.core.transport.http2.frame.Frame.TYPE_RST_STREAM;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -195,6 +199,94 @@ class Http2ExchangeHandlerTest {
         } finally {
             Locale.setDefault(defaultLocale);
         }
+    }
+
+    /**
+     * A header list over the peer's SETTINGS_MAX_HEADER_LIST_SIZE is refused before anything is encoded: the encoder's
+     * dynamic table stays as the peer's decoder knows it.
+     */
+    @Test
+    void headerListOverPeerLimitIsRefusedBeforeEncoding() throws Exception {
+        final var peerSettings = new Settings();
+        peerSettings.setMaxHeaderListSize(200);
+        final var encoder = new Encoder(4096);
+        final var request = get("/foo").header("Host", "example.com").header("X-Big", "x".repeat(200)).build();
+
+        assertThrows(HeaderListTooLargeException.class,
+                () -> createHeadersFrames(request, request.getHeader(), 1, encoder, peerSettings, false));
+
+        // A decoder that never saw the refused block decodes the next one: no table entry was added.
+        final var next = get("/bar").header("Host", "example.com").build();
+        final var headersFrame = createHeadersFrames(next, next.getHeader(), 3, encoder, peerSettings, false).getFirst().asHeaders();
+        final var headers = new LinkedHashMap<String, String>();
+        final var decoder = new Decoder(8192, 4096);
+        decoder.decode(new ByteArrayInputStream(headersFrame.getContent(), headersFrame.getHeaderBlockStartIndex(),
+                        headersFrame.getHeaderBlockLength()),
+                (name, value, sensitive) -> headers.put(new String(name, ISO_8859_1), new String(value, ISO_8859_1)));
+        decoder.endHeaderBlock();
+        assertEquals("/bar", headers.get(":path"));
+        assertEquals("example.com", headers.get(":authority"));
+    }
+
+    @Test
+    void headerListAtPeerLimitIsSent() throws Exception {
+        final var request = get("/foo").build();
+        // :method GET, :scheme https, :path /foo: 7 + 3 + 7 + 5 + 5 + 4 + 3 * 32 = 127 bytes (RFC 9113 §6.5.2)
+        final var peerSettings = new Settings();
+        peerSettings.setMaxHeaderListSize(127);
+        assertEquals(1, createHeadersFrames(request, request.getHeader(), 1, new Encoder(4096), peerSettings, false).size());
+
+        peerSettings.setMaxHeaderListSize(126);
+        assertThrows(HeaderListTooLargeException.class,
+                () -> createHeadersFrames(request, request.getHeader(), 1, new Encoder(4096), peerSettings, false));
+    }
+
+    /**
+     * A trailer over the peer's SETTINGS_MAX_HEADER_LIST_SIZE resets the stream instead of ending it as if the message
+     * were complete, and the write fails.
+     */
+    @Test
+    void trailerOverPeerLimitResetsTheStream() throws Exception {
+        final var settings = new Settings();
+        settings.setMaxHeaderListSize(100);
+        final var out = new ByteArrayOutputStream();
+        final var streams = new ConcurrentHashMap<Integer, StreamInfo>();
+        final var sender = new FrameSender(out, new Encoder(4096), settings, streams, "test");
+        final var streamInfo = new StreamInfo(1, sender, settings, settings);
+        streams.put(1, streamInfo);
+        streamInfo.sendHeaders();
+        final var body = new ChunkedBody(new ByteArrayInputStream("0\r\nX-Checksum: %s\r\n\r\n".formatted("x".repeat(200)).getBytes(US_ASCII)));
+        final var response = ok().build();
+        response.setBody(body);
+
+        final var e = assertThrows(RuntimeException.class,
+                () -> writeMessageBody(1, streamInfo, sender, settings, sender.getConnectionFlowControl(), response, false));
+        Throwable cause = e;
+        while (cause != null && !(cause instanceof HeaderListTooLargeException))
+            cause = cause.getCause();
+        assertNotNull(cause, e.toString());
+
+        final var thread = new Thread(sender);
+        thread.start();
+        try {
+            final var deadline = System.nanoTime() + SECONDS.toNanos(2);
+            while (streams.containsKey(1) && System.nanoTime() < deadline)
+                Thread.sleep(10);
+        } finally {
+            sender.stop();
+            thread.join(2000);
+        }
+        assertEquals(List.of((int) TYPE_RST_STREAM), frameTypes(out.toByteArray()));
+    }
+
+    private static List<Integer> frameTypes(byte[] bytes) {
+        final var types = new ArrayList<Integer>();
+        var offset = 0;
+        while (offset < bytes.length) {
+            types.add((int) bytes[offset + 3]);
+            offset += 9 + (((bytes[offset] & 0xff) << 16) | ((bytes[offset + 1] & 0xff) << 8) | (bytes[offset + 2] & 0xff));
+        }
+        return types;
     }
 
     private static Map<String, String> encodeRequestHeaders(Request request) throws IOException {

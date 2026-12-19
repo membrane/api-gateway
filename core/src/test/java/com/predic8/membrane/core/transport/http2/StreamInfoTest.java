@@ -70,6 +70,25 @@ class StreamInfoTest {
     }
 
     /**
+     * A discarded body is read to its end, so the stream completes, but not into memory: it can be of any size. The
+     * observers still get its chunks.
+     */
+    @Test
+    void discardedBodyIsDrainedWithoutBeingRetained() throws Exception {
+        final var body = streamInfo.createBody();
+        final var observer = new CollectingObserver();
+        body.addObserver(observer);
+        receiveData("Ice ", false);
+        receiveData("cream", true);
+
+        body.discard();
+
+        assertTrue(body.isRead());
+        assertEquals("Ice cream", observer.collected);
+        assertThrows(IllegalStateException.class, body::getContent);
+    }
+
+    /**
      * Observers get the chunks of a body that is read, too, as from {@code Body} and {@code ChunkedBody}.
      */
     @Test
