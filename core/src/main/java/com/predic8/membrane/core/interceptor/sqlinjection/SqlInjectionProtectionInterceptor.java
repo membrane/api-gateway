@@ -273,9 +273,12 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
      * @description What to do on detection: <code>block</code> rejects a detected request with HTTP 400 and a
      * detected response with HTTP 502; <code>warn</code> only logs, allowing the message through (useful while tuning).
      * The same applies to a body with several Content-Type header fields, or with one whose type does not parse
-     * or that declares a charset among parameters that do not parse, to a body with a Content-Encoding other than
-     * a single <code>gzip</code>, <code>deflate</code> or <code>br</code>, and to a JSON body that exceeds the JSON
-     * read limits (<code>configuration: jsonLimits</code>), which cannot be inspected.
+     * or that declares a charset among parameters that do not parse, and to a JSON body that exceeds the JSON
+     * read limits (<code>configuration: jsonLimits</code>).
+     * For scanned JSON, form and text bodies, this setting also applies to unsupported Content-Encoding values.
+     * Membrane supports a single <code>gzip</code> (including its alias <code>x-gzip</code>), <code>deflate</code>
+     * or <code>br</code> coding. A header containing only <code>identity</code> values means no encoding.
+     * The Content-Encoding check skips binary bodies and images.
      * @default block
      */
     @MCAttribute
