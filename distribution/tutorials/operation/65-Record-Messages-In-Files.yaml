@@ -54,4 +54,5 @@ api:
 #   Reference: https://www.membrane-api.io/docs/current/fileExchangeStore.html
 #
 # See also:
+#   - 66-Record-Messages-In-MongoDB.yaml to browse exchanges in the admin console
 #   - 70-Record-Messages-In-Loki.yaml to search exchanges in Grafana Loki

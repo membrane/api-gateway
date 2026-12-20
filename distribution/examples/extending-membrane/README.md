@@ -7,11 +7,6 @@ These examples show how to adapt, customize, and embed Membrane for real-world s
 * [Error handling](error-handling)
   Transform backend error messages into a unified format.
 
-## Saving API messages
-
-* [MongoDB ExchangeStore](mongo-exchange-store)
-  Store API messages in MongoDB for later inspection or analysis.
-
 ## Extending Membrane with Java
 
 * [Custom plugins](custom-interceptor)

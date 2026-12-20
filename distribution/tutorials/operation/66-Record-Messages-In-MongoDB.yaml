@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Recording Exchanges in MongoDB
+#
+# Save the request and the response of every call passing through the gateway
+# in MongoDB, and browse them in the admin console, even after a restart.
+#
+# 1.) Install the MongoDB driver:
+#     Membrane does not bundle the MongoDB driver. Download the following JARs
+#     from https://repo1.maven.org/maven2/org/mongodb/ and place them in
+#     Membrane's lib/ directory. Use the same version for all three:
+#       mongodb-driver-sync-<version>.jar
+#       mongodb-driver-core-<version>.jar
+#       bson-<version>.jar
+#
+# 2.) Start MongoDB:
+#     docker run --rm --name mongodb -p 27017:27017 mongo
+#
+# 3.) Start Membrane:
+#       Linux/Mac:
+#         ./membrane.sh -c 66-Record-Messages-In-MongoDB.yaml
+#       Windows:
+#         membrane.cmd -c 66-Record-Messages-In-MongoDB.yaml
+#
+# 4.) Call the API:
+#       curl localhost:2000
+#
+# 5.) Look at the stored exchange:
+#       docker exec mongodb mongosh --quiet --eval "use('membrane'); db.exchanges.findOne({}, {_id: 0, 'request.method': 1, 'request.uri': 1, 'response.statusCode': 1})"
+#
+#     Output:
+#       { request: { method: 'GET', uri: '/' }, response: { statusCode: 200 } }
+#
+# 6.) Open the admin console at http://localhost:9000 and go to Calls. Restart
+#     Membrane: the call is still listed, because it is read from MongoDB.
+
+components:
+  # A single exchangeStore declared here is picked up automatically: every
+  # exchange passing through the gateway is handed to it.
+  exchangeStore:
+    mongoDBExchangeStore:
+      connection: mongodb://localhost:27017/
+      database: membrane
+      collection: exchanges
+
+---
+api:
+  port: 2000
+  target:
+    url: https://apibin.io
+
+---
+api:
+  port: 9000
+  flow:
+    - adminConsole: {}
+
+# Troubleshooting:
+#   "Missing class: org.bson.conversions.Bson" at startup means the driver JARs
+#   from step 1 are missing in lib/.
+#
+# NOTE:
+#   Each exchange is one document with headers, status and timings. Bodies are
+#   stored Base64-encoded.
+#
+#   Reference: https://www.membrane-api.io/docs/current/mongoDBExchangeStore.html
+#
+# See also:
+#   - 65-Record-Messages-In-Files.yaml to save exchanges as files
+#   - 70-Record-Messages-In-Loki.yaml to search exchanges in Grafana Loki
