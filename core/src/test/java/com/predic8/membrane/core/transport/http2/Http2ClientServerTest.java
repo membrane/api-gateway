@@ -17,6 +17,7 @@ import com.predic8.membrane.core.config.security.KeyStore;
 import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
@@ -344,10 +345,49 @@ public class Http2ClientServerTest {
         assertRejectedWith431(1, 9000);
     }
 
+    /**
+     * A response over the client's SETTINGS_MAX_HEADER_LIST_SIZE would be dropped by the client, or make it close the
+     * connection (RFC 9113 §6.5.2). The server answers 502 instead, and the connection stays usable.
+     */
     @Test
-    public void oversizedRequestHeaderBlockIsRejectedWith431() throws Exception {
-        // 70 fields below the per-field limit, but more than 64 KB in total
-        assertRejectedWith431(70, 1000);
+    void responseOverClientMaxHeaderListSizeIsAnsweredWith502() throws Exception {
+        final var builder = Response.ok("too large");
+        for (var i = 0; i < 70; i++)
+            builder.header("x-large-" + i, largeHeaderValue(i));
+        final var r = testGet(builder.build());
+
+        assertEquals(502, r.getStatusCode());
+        assertNull(r.getHeader().getFirstValue("x-large-0"));
+        test200("still usable");
+    }
+
+    /** The 502 does not wait for the rejected response's body, which the backend may be slow to finish. */
+    @Test
+    void responseOverClientMaxHeaderListSizeIsAnsweredBeforeItsBodyEnds() throws Exception {
+        final var bodyEnds = new CountDownLatch(1);
+        final var builder = Response.ok();
+        for (var i = 0; i < 70; i++)
+            builder.header("x-large-" + i, largeHeaderValue(i));
+        final var rejected = builder.build();
+        rejected.setBody(new Body(new InputStream() {
+            @Override
+            public int read() throws IOException {
+                try {
+                    bodyEnds.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                return -1;
+            }
+        }, 10));
+
+        try (final var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                assertEquals(502, executor.submit(() -> testGet(rejected)).get(10, SECONDS).getStatusCode());
+            } finally {
+                bodyEnds.countDown();
+            }
+        }
     }
 
     private void assertRejectedWith431(int fields, int valueLength) throws Exception {

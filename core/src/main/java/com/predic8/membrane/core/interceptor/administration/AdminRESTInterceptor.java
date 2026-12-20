@@ -179,7 +179,9 @@ public class AdminRESTInterceptor extends RESTInterceptor {
 			return noContent().build();
 		}
 		try (final var body = msg.getBodyAsStreamDecoded()) {
+			// HTML from recorded traffic: the policy also applies when the fragment is opened on its own
 			return ok().contentType(TEXT_HTML_UTF8)
+				.header(CONTENT_SECURITY_POLICY, DynamicAdminPageInterceptor.POLICY)
 				.body(formatXML(body, true))
 				.build();
 		}

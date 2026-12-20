@@ -15,6 +15,7 @@ package com.predic8.membrane.core.interceptor.antivirus;
 
 import com.predic8.membrane.core.http.DecodingException;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MimeType;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.multipart.MultipartUtil;
 import com.predic8.membrane.core.util.MessageUtil;
@@ -124,21 +125,38 @@ public final class ClamAvScanner implements ContentScanner {
     }
 
     /**
+     * Whether only the type of the first Content-Type field is read, as its parameters do not parse, while
+     * another field may declare multipart, which a recipient that keeps the last field splits.
+     */
+    private static boolean readsTypeOfOneOfSeveralFields(Message message) {
+        try {
+            message.getHeader().getContentTypeObject();
+            return false;
+        } catch (ParseException e) {
+            return message.getHeader().isContentTypeAmbiguous();
+        }
+    }
+
+    /**
      * Fully decodes every multipart part without scanning it.
      *
      * @return whether the body is multipart
      * @throws InvalidScanContentException if the content cannot be parsed or decoded
      */
     private boolean validateContent(Message message) throws InvalidScanContentException {
+        // The type decides, so parameters that do not parse, e.g. an unquoted SOAP 1.2 action, don't
+        // fail the scan. A multipart body needs its parameters: if they don't parse, it is not parsable.
+        final var contentType = message.getHeader().getContentType();
+        if (contentType != null && (!MimeType.isParsable(contentType) || readsTypeOfOneOfSeveralFields(message)))
+            throw new InvalidScanContentException("Invalid content for virus scan", null);
+        if (!MimeType.isMultipart(contentType))
+            return false;
         try {
-            boolean multipart = MultipartUtil.isMultipart(message);
-            if (multipart) {
-                // Validate every part before contacting ClamAV: an unavailable scanner must not
-                // allow malformed content through when onScanFailure is pass.
-                log.debug("Validating multipart structure and transfer encodings before scanning");
-                MultipartUtil.allDecodedPartsMatch(message, MAX_PART_SIZE, part -> true);
-            }
-            return multipart;
+            // Validate every part before contacting ClamAV: an unavailable scanner must not
+            // allow malformed content through when onScanFailure is pass.
+            log.debug("Validating multipart structure and transfer encodings before scanning");
+            MultipartUtil.allDecodedPartsMatch(message, MAX_PART_SIZE, part -> true);
+            return true;
         } catch (IOException | ParseException | RuntimeException e) {
             throw new InvalidScanContentException("Invalid content for virus scan", e);
         }

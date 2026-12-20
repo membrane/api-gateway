@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Header Hardening
+#
+# Removes request headers that some backends interpret in surprising ways:
+# header names with underscores and headers that override the method or path.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 70-Header-Hardening.yaml
+#       Windows:
+#         run-docker.cmd -c 70-Header-Hardening.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 70-Header-Hardening.yaml
+#       Windows:
+#         membrane.cmd -c 70-Header-Hardening.yaml
+#
+# 2.) Send the headers. The backend answers with the headers it received:
+#     curl -H "X-User: alice" -H "X_User: admin" -H "X-HTTP-Method-Override: DELETE" -H "X-Original-URL: /admin" localhost:2000
+#
+#     Host: localhost:3000
+#     User-Agent: curl/8.7.1
+#     Accept: */*
+#     X-User: alice
+#     ...
+#
+#     X_User, X-HTTP-Method-Override and X-Original-URL are gone.
+
+api:
+  port: 2000
+  flow:
+    # Only requests: in the response flow, .*_.* would also remove the backend's header fields with underscores.
+    - request:
+        - headerFilter:
+            # CGI-style backends (PHP, WSGI, Rack) read X_User and X-User as the same HTTP_X_USER variable.
+            - exclude: .*_.*
+            # Some frameworks route by these headers instead of the request line.
+            - exclude: X-Original-URL|X-Rewrite-URL
+            - exclude: X-HTTP-Method-Override|X-HTTP-Method|X-Method-Override
+  target:
+    url: http://localhost:3000
+
+---
+
+api:
+  port: 3000
+  name: Backend
+  flow:
+    - request:
+        - setBody:
+            contentType: text/plain
+            value: ${headers}
+    - return:
+        status: 200
+
+# NOTE: NGINX drops header names with underscores by default
+#       (underscores_in_headers off).
+#       Membrane forwards them unless you filter them as shown here.
+#
+# See also:
+#  - ../advanced/90-Removing-HTTP-Headers.yaml for the include and exclude rules
+#  - ../routing/50-Outgoing-API-Gateway.yaml for an allow list of headers

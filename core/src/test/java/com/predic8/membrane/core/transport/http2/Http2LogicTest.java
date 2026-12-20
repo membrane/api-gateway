@@ -32,6 +32,8 @@ import java.io.IOException;
 import java.net.Socket;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -314,6 +316,34 @@ class Http2LogicTest {
         assertNull(handler.message, "The request must not be handed over.");
         assertEquals(1, handler.malformedStreamId);
         assertEquals(0, handler.oversizedStreamId);
+    }
+
+    /**
+     * A header list over our SETTINGS_MAX_HEADER_LIST_SIZE is answered with 431 instead of being handed over. Tested
+     * with raw frames: Membrane's own client does not send such a request once it knows the limit.
+     */
+    @Test
+    void headerListOverOurLimitIsRejectedAsOversized() throws Exception {
+        final var block = new ByteArrayOutputStream();
+        final var encoder = new Encoder(4096);
+        final var fields = withGet();
+        for (int i = 0; i < fields.length; i += 2)
+            encoder.encodeHeader(block, bytes(fields[i]), bytes(fields[i + 1]), false);
+        // 70 fields below the per-field limit, but more than 64 KB in total
+        for (int i = 0; i < 70; i++)
+            encoder.encodeHeader(block, bytes("x-large-" + i), bytes("a".repeat(1000)), false);
+        final var bytes = block.toByteArray();
+        final var fragment = 16000;
+        final var in = new ByteArrayOutputStream();
+        in.write(frame(0x1, 0x1, Arrays.copyOfRange(bytes, 0, fragment)));
+        for (int offset = fragment; offset < bytes.length; offset += fragment)
+            in.write(frame(0x9, offset + fragment >= bytes.length ? 0x4 : 0, Arrays.copyOfRange(bytes, offset, Math.min(offset + fragment, bytes.length))));
+        final var handler = new RecordingHandler();
+
+        assertThrows(EndOfStreamException.class, () -> createLogic(in.toByteArray(), handler).handle());
+
+        assertNull(handler.message, "The request must not be handed over.");
+        assertEquals(1, handler.oversizedStreamId);
     }
 
     @Test
@@ -933,6 +963,36 @@ class Http2LogicTest {
         frame.write(new byte[]{(byte) (block.size() >>> 16), (byte) (block.size() >>> 8), (byte) block.size(), 0x1, 0x5, 0, 0, 0, 1});
         block.writeTo(frame);
         return frame.toByteArray();
+    }
+
+    /**
+     * On the client, a caller thread opens a stream while the receiver thread may apply SETTINGS_INITIAL_WINDOW_SIZE.
+     * The stream has to get the change exactly once: in its initial window or as a delta. The race is short, so it is
+     * repeated; with the lock, every round passes.
+     */
+    @Test
+    void streamOpenedWhileInitialWindowSizeChangesGetsTheChangeOnce() throws Exception {
+        // SETTINGS with INITIAL_WINDOW_SIZE = 1000
+        final var settings = new byte[]{0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 0x4, 0, 0, 0x03, (byte) 0xe8};
+        for (var round = 0; round < 5000; round++) {
+            final var logic = createLogic(settings);
+            final var start = new CyclicBarrier(2);
+            final var receiver = CompletableFuture.runAsync(() -> {
+                try {
+                    start.await();
+                    logic.handle();
+                } catch (EndOfStreamException expected) {
+                    // the input ends after the SETTINGS frame
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            start.await();
+            final var streamInfo = logic.openStream(1);
+            receiver.get(2, SECONDS);
+
+            assertEquals(1000, streamInfo.getPeerFlowControl().peerWindowSize, "round " + round);
+        }
     }
 
     private static Http2Logic createLogic(byte[] input) {

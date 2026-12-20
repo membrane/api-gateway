@@ -61,7 +61,11 @@ class FlowControllerTest {
      */
     private final CountDownLatch gatewayReadsBody = new CountDownLatch(1);
 
-    private static final String UNPARSABLE_CONTENT_TYPE = "application/json; charset";
+    /**
+     * Unquoted '/' in a parameter value does not parse, and the fallback to the type alone is refused
+     * because a charset is declared among the broken parameters (see MimeType.isParsable).
+     */
+    private static final String UNPARSABLE_CONTENT_TYPE = "application/json; charset=utf-8; a=b/c";
 
     private Exchange exchange;
 

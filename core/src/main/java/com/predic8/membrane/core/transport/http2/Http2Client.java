@@ -203,11 +203,17 @@ public class Http2Client implements Runnable, AutoCloseable {
             if (goawayReceived)
                 throw new StreamNotProcessedException("The HTTP/2 peer sent GOAWAY and takes no new streams.");
 
-            StreamInfo streamInfo = new StreamInfo(streamId, logic.sender, logic.peerSettings, logic.ourSettings);
-            logic.streams.put(streamId, streamInfo);
+            final var streamInfo = logic.openStream(streamId);
             streamOpened = true;
 
-            logic.sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(exc.getRequest(), exc.getRequest().getHeader(), streamId, encoder, peerSettings, false));
+            try {
+                logic.sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(exc.getRequest(), exc.getRequest().getHeader(), streamId, encoder, peerSettings, false));
+            } catch (HeaderListTooLargeException e) {
+                // Nothing was sent, so the stream is still idle: it must not be reset, only forgotten.
+                logic.streams.remove(streamId);
+                streamOpened = false;
+                throw e;
+            }
 
             writeMessageBody(streamId, streamInfo, logic.sender, logic.peerSettings, logic.peerFlowControl, exc.getRequest(), retainBody);
 
