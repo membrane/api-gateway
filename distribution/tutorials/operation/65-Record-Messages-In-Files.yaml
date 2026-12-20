@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Recording Exchanges in Files
+#
+# Save the request and the response of every call passing through the gateway
+# as files.
+#
+# 1.) Start Membrane:
+#       Linux/Mac:
+#         ./membrane.sh -c 65-Record-Messages-In-Files.yaml
+#       Windows:
+#         membrane.cmd -c 65-Record-Messages-In-Files.yaml
+#
+# 2.) Call the API:
+#       curl localhost:2000
+#
+# 3.) Look into the exchanges directory. There is one folder per day and two
+#     files per call, named after the time of the call and a counter:
+#
+#       exchanges/2026/11/15/h14m03s12ms345-1-Request.msg
+#       exchanges/2026/11/15/h14m03s12ms345-2-Response.msg
+#
+#     Each file holds the start line, the headers and the body:
+#
+#       HTTP/1.1 200 OK
+#       Content-Type: application/json
+#       ...
+#
+#       {
+#         "api": "apibin",
+#       ...
+
+components:
+  # A single exchangeStore declared here is picked up automatically: every
+  # exchange passing through the gateway is handed to it.
+  exchangeStore:
+    fileExchangeStore:
+      dir: exchanges
+
+---
+api:
+  port: 2000
+  target:
+    url: https://apibin.io
+
+# NOTE:
+#   The directory is relative to the directory Membrane was started in. Set
+#   saveBodyOnly: true to write bodies without start line and headers, or
+#   raw: true to write XML bodies exactly as received instead of pretty-printed.
+#
+#   The store is write-only: the admin console cannot browse exchanges kept in
+#   files.
+#
+#   Reference: https://www.membrane-api.io/docs/current/fileExchangeStore.html
+#
+# See also:
+#   - 70-Record-Messages-In-Loki.yaml to search exchanges in Grafana Loki

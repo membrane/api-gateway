@@ -9,8 +9,6 @@ These examples show how to adapt, customize, and embed Membrane for real-world s
 
 ## Saving API messages
 
-* [File ExchangeStore](file-exchangestore)
-  Persist messages to local disk.
 * [MongoDB ExchangeStore](mongo-exchange-store)
   Store API messages in MongoDB for later inspection or analysis.
 
