@@ -28,6 +28,9 @@
 # 5.) Look at the stored exchange:
 #       docker exec mongodb mongosh --quiet --eval "use('membrane'); db.exchanges.findOne({}, {_id: 0, 'request.method': 1, 'request.uri': 1, 'response.statusCode': 1})"
 #
+#     Exchanges are stored asynchronously. If the command returns null,
+#     wait a second and try again.
+#
 #     Output:
 #       { request: { method: 'GET', uri: '/' }, response: { statusCode: 200 } }
 #
