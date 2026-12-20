@@ -19,6 +19,7 @@ import jakarta.mail.internet.ParameterList;
 import jakarta.mail.internet.ParseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 
@@ -166,10 +167,36 @@ public class MimeTypeTest {
      */
     @ParameterizedTest
     @ValueSource(strings = {"application/json;;charset=utf-8", "application/xml; charset=ISO-8859-1; action=http://x/y",
-            "application/xml; utf-8; CHARSET = ISO-8859-1"})
+            "application/xml; utf-8; CHARSET = ISO-8859-1", "application/xml; charset=ISO-8859-1; =b",
+            "application/xml; \fcharset=ISO-8859-1; =b", "application/xml;;\u000Bcharset=ISO-8859-1",
+            "application/xml;;charset\u001F=ISO-8859-1", "application/xml; \u2003charset=ISO-8859-1; =b"})
     void charsetAmongBrokenParametersIsNotParsable(String mediaType) {
         assertFalse(MimeType.isParsable(mediaType));
         assertFalse(MimeType.isXML(mediaType) || MimeType.isJson(mediaType));
+    }
+
+    @Test
+    void hasMediaType() {
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain"));
+        assertTrue(MimeType.hasMediaType("text/plain", "TEXT/Plain; charset=utf-8"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain;;foo=bar"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain; a=b/c"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain; charset=utf-8; charset=iso-8859-1"));
+        assertTrue(MimeType.hasMediaType("text/plain", "text/plain (note)"));
+        assertFalse(MimeType.hasMediaType("text/plain", "text/html"));
+        assertFalse(MimeType.hasMediaType("text/plain", "text/plain;;charset=utf-8"));
+        assertFalse(MimeType.hasMediaType("text/plain", "text/plain,application/json"));
+        assertFalse(MimeType.hasMediaType("text/plain", null));
+    }
+
+    /**
+     * Jakarta Activation accepts an empty parameter name, Jakarta Mail does not and so reads no charset.
+     * Without a charset, the type alone decides.
+     */
+    @Test
+    void emptyParameterNameWithoutCharsetIsParsable() {
+        assertTrue(MimeType.isParsable("application/xml; =b"));
+        assertTrue(MimeType.isXML("application/xml; =b"));
     }
 
     /**
@@ -184,11 +211,33 @@ public class MimeTypeTest {
     }
 
     /**
-     * Without its parameters a multipart body cannot be split, so the type alone does not count.
+     * Without its parameters a multipart body cannot be split, so the type alone does not count. Neither
+     * does Jakarta Activation accepting an empty parameter name: Jakarta Mail, which splits the body, does not.
      */
-    @Test
-    void multipartWithBrokenParametersIsNotParsable() {
-        assertFalse(MimeType.isParsable("multipart/form-data;;boundary=abc"));
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data;;boundary=abc",
+            "multipart/related; type=\"application/xop+xml\"; start=\"<a>\"; boundary=x; =b"})
+    void multipartWithBrokenParametersIsNotParsable(String mediaType) {
+        assertFalse(MimeType.isParsable(mediaType));
+        assertFalse(MimeType.isMultipart(mediaType));
+    }
+
+    /**
+     * Whitespace around the '/' parses with Jakarta Mail and Activation alike, so such a body is split
+     * into its parts like any other multipart body.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"multipart/form-data; boundary=abc", "multipart /form-data; boundary=abc",
+            "multipart/ mixed; boundary=abc", "Multipart/Related; boundary=abc"})
+    void multipartIsMultipart(String mediaType) {
+        assertTrue(MimeType.isMultipart(mediaType));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"application/json", "application/soap+xml; action=http://x/y", "multipartx/mixed; boundary=abc"})
+    void otherTypesAreNotMultipart(String mediaType) {
+        assertFalse(MimeType.isMultipart(mediaType));
     }
 
     /**

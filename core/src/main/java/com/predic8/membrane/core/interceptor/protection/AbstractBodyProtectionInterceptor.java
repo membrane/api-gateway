@@ -18,6 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MimeType;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.*;
@@ -89,7 +90,7 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
      *
      * @return {@link Outcome#CONTINUE}, or whatever the subclass returned from the first violation
      */
-    protected final Outcome protect(Exchange exc, Message message) throws ParseException {
+    protected final Outcome protect(Exchange exc, Message message) {
         if (message.isBodyEmpty())
             return CONTINUE;
 
@@ -98,7 +99,10 @@ public abstract class AbstractBodyProtectionInterceptor extends AbstractIntercep
             return rejectUnprocessableBody(exc, Origin.body(message.getHeader()), AMBIGUOUS_CONTENT_TYPE);
 
         // A plain body is inspected straight off the body stream, without buffering it into a byte[].
-        if (!MultipartUtil.isMultipart(message))
+        // The type alone decides: a multipart Content-Type that does not parse is ambiguous and rejected above,
+        // and other ones with broken parameters fall back to their type in holdsInspectableContent(). It is
+        // read as the MIME parsers read it, so whitespace around the '/' does not hide a multipart body.
+        if (!MimeType.isMultipart(message.getHeader().getContentType()))
             return inspectBody(exc, message);
 
         return inspectParts(exc, message);

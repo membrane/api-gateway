@@ -26,7 +26,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.IntPredicate;
 
-import static com.predic8.membrane.core.util.HttpUtil.isOptionalWhitespace;
 import static java.util.Comparator.comparingDouble;
 import static org.apache.commons.lang3.StringUtils.containsIgnoreCase;
 import static org.springframework.http.MediaType.parseMediaTypes;
@@ -102,7 +101,9 @@ public class MimeType {
      * the first ';' decide alone, e.g. <code>application/soap+xml</code> for
      * <code>application/soap+xml; action=http://x/y</code> with an unquoted action. Not if the value
      * declares a charset or several media types: other parsers may read those in spite of the broken
-     * parameters. Nor for multipart, whose body cannot be split without its parameters.
+     * parameters. Nor for multipart, whose body cannot be split without its parameters: a multipart media
+     * type must parse with Jakarta Mail as well, which splits the body. So must one that declares a charset:
+     * {@link Header#getCharset()} reads it with Jakarta Mail.
      * <p>
      * A parameter repeated with another value, as in <code>charset=utf-8; charset=iso-8859-1</code>, makes
      * the media type unparsable: Jakarta Activation keeps the last value, other parsers keep the first and
@@ -125,9 +126,29 @@ public class MimeType {
         if (mediaType == null)
             return null;
         try {
-            return new jakarta.activation.MimeType(mediaType);
+            final var type = new jakarta.activation.MimeType(mediaType);
+            return needsJakartaMail(type, mediaType) && !parsesWithJakartaMail(mediaType) ? null : type;
         } catch (MimeTypeParseException e) {
             return typeAndSubtype(mediaType);
+        }
+    }
+
+    /**
+     * Whether Jakarta Mail must read the media type as well: for multipart, whose body it splits, and for
+     * a declared charset, which {@link Header#getCharset()} reads with it. Jakarta Activation accepts values
+     * that Jakarta Mail does not, as <code>application/xml; charset=ISO-8859-1; =b</code> with an empty
+     * parameter name. The charset would then be lost, while other parsers decode the content with it.
+     */
+    private static boolean needsJakartaMail(jakarta.activation.MimeType type, String mediaType) {
+        return "multipart".equalsIgnoreCase(type.getPrimaryType()) || declaresCharset(mediaType);
+    }
+
+    private static boolean parsesWithJakartaMail(String mediaType) {
+        try {
+            new ContentType(mediaType);
+            return true;
+        } catch (ParseException e) {
+            return false;
         }
     }
 
@@ -276,20 +297,25 @@ public class MimeType {
     }
 
     /**
-     * Whether the parameter that starts at {@code index} is named charset and has a '=', with optional
-     * whitespace around the name.
+     * Whether the parameter that starts at {@code index} is named charset and has a '=', with whitespace
+     * or control characters around the name.
      */
     private static boolean isCharsetParameterAt(String value, int index) {
-        var i = skipOptionalWhitespace(value, index);
+        var i = skipWhitespaceAndControlCharacters(value, index);
         if (!value.regionMatches(true, i, "charset", 0, "charset".length()))
             return false;
-        i = skipOptionalWhitespace(value, i + "charset".length());
+        i = skipWhitespaceAndControlCharacters(value, i + "charset".length());
         return i < value.length() && value.charAt(i) == '=';
     }
 
-    private static int skipOptionalWhitespace(String value, int index) {
+    /**
+     * Skips more than the optional whitespace of HTTP, which is only SP and HTAB: Jakarta Activation also
+     * skips the other whitespace of {@link Character#isWhitespace(char)}, such as FF or U+2003 in a value
+     * set by a configuration, and other parsers trim every character up to SP, as {@link String#trim()} does.
+     */
+    private static int skipWhitespaceAndControlCharacters(String value, int index) {
         var i = index;
-        while (i < value.length() && isOptionalWhitespace(value.charAt(i)))
+        while (i < value.length() && (value.charAt(i) <= ' ' || Character.isWhitespace(value.charAt(i))))
             i++;
         return i;
     }
@@ -407,8 +433,44 @@ public class MimeType {
         return isOfMediaType(APPLICATION_X_WWW_FORM_URLENCODED, mediaType);
     }
 
+    /**
+     * Whether the primary type is multipart, as the MIME parsers read it: also with whitespace around the
+     * '/', as in <code>multipart /form-data</code>, which a check of the raw text would miss.
+     *
+     * @return false as well if the media type is not parsable (see {@link #isParsable(String)})
+     */
+    public static boolean isMultipart(String mediaType) {
+        final var type = parse(mediaType);
+        return type != null && "multipart".equalsIgnoreCase(type.getPrimaryType());
+    }
+
     public static boolean isMultipartFormData(String mediaType) {
         return isOfMediaType(MULTIPART_FORM_DATA, mediaType);
+    }
+
+    /**
+     * Like {@link #isOfMediaType(String, String)}, but reads the media type as the checks of this class do:
+     * if only its parameters do not parse, its type and subtype still decide, e.g. <code>text/plain</code>
+     * for <code>text/plain; a=b/c</code>. Conflicting parameters don't change the type, either. What
+     * {@link #isOfMediaType(String, String)} matches still matches, as <code>text/plain (note)</code> with a
+     * comment, which Jakarta Mail accepts and Jakarta Activation does not.
+     *
+     * @param expectedType a media type without parameters, e.g. <code>text/plain</code>
+     * @return false as well if the type cannot be told (see {@link #parse(String)})
+     */
+    public static boolean hasMediaType(String expectedType, String mediaType) {
+        if (mediaType == null)
+            return false;
+        if (isOfMediaType(expectedType, mediaType))
+            return true;
+        final var type = parseIgnoringConflictingParameters(mediaType);
+        if (type == null)
+            return false;
+        try {
+            return type.match(expectedType);
+        } catch (MimeTypeParseException e) {
+            return false;
+        }
     }
 
     public static boolean isOfMediaType(String expectedType, String actualType) {
