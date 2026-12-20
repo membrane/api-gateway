@@ -323,6 +323,20 @@ public class JsonProtectionInterceptorTest {
         assertTrue(pd.getDetail().contains("data"), "should name the offending part: " + pd.getDetail());
     }
 
+    /**
+     * Whitespace around the '/' still makes it multipart to the MIME parsers, so the parts are inspected,
+     * not skipped as a body of another type.
+     */
+    @Test
+    void jsonPartOfMultipartWithSpacedTypeIsInspected() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        final var exc = multipartExchange(part("data", APPLICATION_JSON, deeplyNested()));
+        exc.getRequest().getHeader().setContentType("multipart /form-data; boundary=" + BOUNDARY);
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
+    }
+
     @Test
     void benignMultipartPasses() throws Exception {
         var exc = multipartExchange(part("data", APPLICATION_JSON, "{\"a\":\"b\"}"));
@@ -465,6 +479,31 @@ public class JsonProtectionInterceptorTest {
 
         assertEquals(CONTINUE, jpiDev.handleRequest(exc));
         assertNull(exc.getResponse());
+    }
+
+    /**
+     * The parameters don't parse, but the type is clear: not JSON, so SKIP applies.
+     */
+    @Test
+    void bodyOfOtherTypeWithBrokenParametersIsSkippedWhenConfigured() throws Exception {
+        jpiDev.setOtherContentTypes(SKIP);
+        final var exc = Request.post("/").contentType("application/soap+xml; action=http://x/y").body("<Envelope/>").buildExchange();
+
+        assertEquals(CONTINUE, jpiDev.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
+    /**
+     * The parameters don't parse, but the type is JSON, so the body is inspected: an unquoted value with
+     * '/' and ':', or an empty parameter, which HTTP allows (RFC 9110 §5.6.6) but MIME does not.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application/json; profile=http://x/y", "application/json;;foo=bar"})
+    void jsonBodyWithBrokenParametersIsInspected(String contentType) throws Exception {
+        final var exc = Request.post("/").contentType(contentType).body(deeplyNested()).buildExchange();
+
+        assertEquals(ABORT, jpiDev.handleRequest(exc));
+        assertTrue(parse(exc.getResponse()).getDetail().contains("Exceeded maxDepth."));
     }
 
     @Test

@@ -92,6 +92,35 @@ paths:
       responses:
         "200":
           description: Ok
+  /pattern-explode-false:
+    get:
+      parameters:
+        - name: typed
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: object
+            required: [p]
+            patternProperties:
+              "^p$":
+                type: string
+                maxLength: 3
+            additionalProperties:
+              type: integer
+        - name: closed
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: object
+            patternProperties:
+              "^x-":
+                type: string
+            additionalProperties: false
+      responses:
+        "200":
+          description: Ok
   /properties-nullable:
     get:
       parameters:

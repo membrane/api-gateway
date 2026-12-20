@@ -32,6 +32,8 @@ import java.io.IOException;
 import java.net.Socket;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -961,6 +963,36 @@ class Http2LogicTest {
         frame.write(new byte[]{(byte) (block.size() >>> 16), (byte) (block.size() >>> 8), (byte) block.size(), 0x1, 0x5, 0, 0, 0, 1});
         block.writeTo(frame);
         return frame.toByteArray();
+    }
+
+    /**
+     * On the client, a caller thread opens a stream while the receiver thread may apply SETTINGS_INITIAL_WINDOW_SIZE.
+     * The stream has to get the change exactly once: in its initial window or as a delta. The race is short, so it is
+     * repeated; with the lock, every round passes.
+     */
+    @Test
+    void streamOpenedWhileInitialWindowSizeChangesGetsTheChangeOnce() throws Exception {
+        // SETTINGS with INITIAL_WINDOW_SIZE = 1000
+        final var settings = new byte[]{0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 0x4, 0, 0, 0x03, (byte) 0xe8};
+        for (var round = 0; round < 5000; round++) {
+            final var logic = createLogic(settings);
+            final var start = new CyclicBarrier(2);
+            final var receiver = CompletableFuture.runAsync(() -> {
+                try {
+                    start.await();
+                    logic.handle();
+                } catch (EndOfStreamException expected) {
+                    // the input ends after the SETTINGS frame
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            start.await();
+            final var streamInfo = logic.openStream(1);
+            receiver.get(2, SECONDS);
+
+            assertEquals(1000, streamInfo.getPeerFlowControl().peerWindowSize, "round " + round);
+        }
     }
 
     private static Http2Logic createLogic(byte[] input) {

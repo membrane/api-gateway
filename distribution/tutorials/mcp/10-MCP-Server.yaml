@@ -58,3 +58,9 @@ api:
   name: ApiBin
   target:
     url: https://apibin.io/
+
+# NOTE:
+#   The MCP server is meant for trusted clients only. Its tools expose the
+#   gateway's configuration and the recorded exchanges, including their bodies.
+#   This demo listens on all interfaces. Outside a local demo, bind the MCP API
+#   to a local interface (ip: 127.0.0.1) or protect it with authentication.

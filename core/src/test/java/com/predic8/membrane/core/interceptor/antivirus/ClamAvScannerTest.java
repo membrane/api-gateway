@@ -237,6 +237,60 @@ class ClamAvScannerTest {
         verifyNoInteractions(client);
     }
 
+    /**
+     * Whitespace around the '/' still makes it multipart, so its parts are validated before ClamAV is
+     * contacted.
+     */
+    @Test
+    void malformedMultipartWithSpacedTypeIsBlocked() throws Exception {
+        exchange.setResponse(Response.ok().contentType("multipart /mixed; boundary=outer")
+                .body("--outer\r\nContent-Transfer-Encoding: unknown\r\n\r\ndata\r\n--outer--\r\n").build());
+
+        assertThrows(InvalidScanContentException.class, () -> scanner.scan(exchange.getResponse()));
+        verifyNoInteractions(client);
+    }
+
+    /**
+     * SOAP 1.2 with an unquoted action: the parameters don't parse, but the type tells the content.
+     */
+    @Test
+    void scansBodyWhoseContentTypeHasBrokenParameters() throws Exception {
+        exchange.setResponse(Response.ok().contentType("application/soap+xml; action=http://x/y").body("<Envelope/>").build());
+        final var scanned = new ArrayList<String>();
+        when(client.scan(any(InputStream.class))).thenAnswer(invocation -> {
+            InputStream input = invocation.getArgument(0);
+            scanned.add(new String(input.readAllBytes(), UTF_8));
+            return "stream: OK\0".getBytes(US_ASCII);
+        });
+
+        assertEquals(CLEAN, scanner.scan(exchange.getResponse()));
+        assertEquals("<Envelope/>", scanned.getLast());
+    }
+
+    /**
+     * The parameters that don't parse declare a charset, so the type alone does not tell the content.
+     */
+    @Test
+    void unparsableContentTypeIsInvalidContent() throws Exception {
+        exchange.setResponse(Response.ok().contentType("application/json; charset=utf-8; a=b/c").body("{}").build());
+
+        assertThrows(InvalidScanContentException.class, () -> scanner.scan(exchange.getResponse()));
+        verifyNoInteractions(client);
+    }
+
+    /**
+     * Only the type of the first field is read when its parameters don't parse, but a second field
+     * declares multipart, which a recipient that keeps the last field splits.
+     */
+    @Test
+    void brokenParametersWithSeveralContentTypesAreInvalidContent() throws Exception {
+        exchange.setResponse(Response.ok().contentType("application/soap+xml; action=http://x/y").body("<Envelope/>").build());
+        exchange.getResponse().getHeader().add("Content-Type", "multipart/mixed; boundary=b");
+
+        assertThrows(InvalidScanContentException.class, () -> scanner.scan(exchange.getResponse()));
+        verifyNoInteractions(client);
+    }
+
     @Test
     void malformedContentEncodingIsInvalidContent() throws Exception {
         exchange.setResponse(Response.ok().body("not gzip").build());

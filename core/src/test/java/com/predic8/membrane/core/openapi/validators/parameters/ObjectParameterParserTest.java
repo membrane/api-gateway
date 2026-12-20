@@ -21,6 +21,7 @@ import org.junit.jupiter.api.*;
 
 import java.util.*;
 
+import static com.predic8.membrane.core.openapi.model.Request.get;
 import static com.predic8.membrane.core.openapi.validators.JsonSchemaValidator.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -82,6 +83,19 @@ class ObjectParameterParserTest extends AbstractValidatorTest {
             assertNotNull(fields.get("NoValue"));
         }
 
+        /**
+         * A missing value is JSON null, not the string "null", even if the property is a string.
+         */
+        @Test
+        void missingValueOfStringPropertyIsNull() throws Exception {
+            for (final var value : List.of("code", "code,")) {
+                encodingParser.setValues(Map.of("explode-false", List.of(value)));
+                final var fields = encodingParser.getJson();
+                assertEquals(1, fields.size(), value);
+                assertTrue(fields.get("code").isNull(), value);
+            }
+        }
+
         @Test
         void empty() throws Exception {
             colorParser.setValues(Map.of("rgb", List.of("")));
@@ -112,6 +126,38 @@ class ObjectParameterParserTest extends AbstractValidatorTest {
                 encodingParser.setValues(Map.of("explode-false", List.of("code,%C3%A4%3D%23")));
                 JsonNode j = encodingParser.getJson();
                 assertEquals(1, j.size());
+            }
+        }
+
+        /**
+         * A field matched by patternProperties is validated by its pattern schema, never by additionalProperties.
+         */
+        @Nested
+        class PatternProperties {
+
+            @Test
+            void patternSchemaAppliesInsteadOfAdditionalProperties() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,001"));
+                assertEquals(0, err.size(), err.toString());
+            }
+
+            @Test
+            void patternFieldAllowedDespiteAdditionalPropertiesFalse() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,1&closed=x-trace,abc"));
+                assertEquals(0, err.size(), err.toString());
+            }
+
+            @Test
+            void otherFieldRejectedByAdditionalPropertiesFalse() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,1&closed=x-trace,abc,other,1"));
+                assertEquals(1, err.size(), err.toString());
+            }
+
+            @Test
+            void patternFieldStillValidatedByPatternSchema() {
+                final var err = validator.validate(get().path("/pattern-explode-false?typed=p,0001"));
+                assertEquals(1, err.size(), err.toString());
+                assertTrue(err.getFirst().getMessage().contains("axLength"), err.toString());
             }
         }
     }
