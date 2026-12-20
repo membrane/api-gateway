@@ -32,10 +32,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_PLAIN;
@@ -45,6 +49,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.jsonrpc.JSONRPCResponse.*;
 import static com.predic8.membrane.test.TestAppender.captureLog;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MCPProtectionInterceptorTest {
@@ -567,27 +572,328 @@ class MCPProtectionInterceptorTest {
     }
 
     @Test
-    void leavesNonJsonToolsListResponseUnchanged() throws Exception {
-        // Filtering event streams is #3881
-        var interceptor = interceptor("tools:\n  - deny: '.*'");
-        var exc = toolsListExchange(27);
+    void rejectsToolsListResponseWithInputAfterTheJsonValue() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(26);
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
 
-        final var body = "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":{\"tools\":[]}}\n\n";
+        exc.setResponse(Response.ok()
+                .contentType(APPLICATION_JSON)
+                .body("""
+                        {"jsonrpc":"2.0","id":26,"result":{"tools":[]}}
+                        {"jsonrpc":"2.0","id":26,"result":{"tools":[{"name":"admin.delete"}]}}
+                        """)
+                .build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 26);
+    }
+
+    @Test
+    void filtersDeniedToolsFromEventStreamToolsListResponse() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(27);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var notification = """
+                : keep-alive
+                event: message
+                id: 1
+                data: {"jsonrpc":"2.0","method":"notifications/message","params":{"data":"admin.delete"}}
+
+                """;
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(notification + """
+                event: message
+                id: 2
+                retry: 1000
+                data: {"jsonrpc":"2.0","id":27,"result":{"tools":[
+                data: {"name":"public.info"},{"name":"admin.delete"}],"nextCursor":"page-2"}}
+
+                """).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.startsWith(notification), body);
+        assertEquals("""
+                event: message
+                id: 2
+                retry: 1000
+                data: {"jsonrpc":"2.0","id":27,"result":{"tools":[{"name":"public.info"}],"nextCursor":"page-2"}}
+
+                """, body.substring(notification.length()));
+        assertEquals(body.length(), exc.getResponse().getHeader().getContentLength());
+    }
+
+    @Test
+    void filtersEventStreamToolsListResponseWithCrLfLineEnds() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange("list-1");
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream; charset=utf-8").body(
+                "data:{\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"result\":{\"tools\":[{\"name\":\"admin.delete\"},{\"name\":\"ünïcode\"}]}}\r\n\r\n"
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("data: {\"jsonrpc\":\"2.0\",\"id\":\"list-1\",\"result\":{\"tools\":[{\"name\":\"ünïcode\"}]}}\r\n\r\n",
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // A data line removed between a line ended by CR and the blank line ended by LF
+            "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":{\"tools\":[\rdata: {\"name\":\"admin.delete\"}]}}\n\n",
+            "data: {\"jsonrpc\":\"2.0\",\"id\":27,\"result\":\r:comment\rdata: {\"tools\":[{\"name\":\"admin.delete\"}]}}\n\n"
+    })
+    void keepsBlankLineAfterRemovedDataLineWithMixedLineEnds(String event) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(27);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(event).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertFalse(body.contains("admin.delete"));
+        // CR LF is one line end, so the event must end with a further one to be dispatched
+        assertTrue(body.endsWith("\r\n\n"), body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.0", "1e0", "1.00E+0"})
+    void filtersEventStreamToolsListResponseWithNumericallyEqualId(String id) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(1);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n".formatted(id)
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertFalse(body.contains("admin.delete"), body);
+        assertTrue(body.contains("public.info"), body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"9007199254740993.0", "9.007199254740993E15", "9007199254740992"})
+    void filtersEventStreamToolsListResponseWithIdBeyondDoublePrecision(String id) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        // 2^53 + 1: read as a double, as servers and clients in JavaScript do, it equals the response id
+        final var exc = toolsListExchange((Object) 9007199254740993L);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n".formatted(id)
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertFalse(body.contains("admin.delete"), body);
+        assertTrue(body.contains("public.info"), body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.5", "\"1\"", "18446744073709551617", "1e400", "-1e400"})
+    void leavesEventStreamResponseForNumericallyDifferentIdUnchanged(String id) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(1);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[{\"name\":\"hidden\"}]}}\n\n".formatted(id);
         exc.setResponse(Response.ok().contentType("text/event-stream").body(body).build());
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
     }
 
+    @Test
+    void filtersEventStreamToolsListResponseWithLeadingBom() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(28);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        // Event stream parsers ignore one leading byte order mark
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                "\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n"
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"}]}}\n\n",
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void keepsSecondByteOrderMarkFieldUnrecognizedWhenRewritingEventStream() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(28);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        // Clients ignore only the first byte order mark, so the first line is no data field for them
+        final var unrecognized = "\uFEFF\uFEFFdata: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"admin.delete\"}]}}\n\n";
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(
+                unrecognized + "data: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"},{\"name\":\"admin.delete\"}]}}\n\n"
+        ).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(unrecognized + "data: {\"jsonrpc\":\"2.0\",\"id\":28,\"result\":{\"tools\":[{\"name\":\"public.info\"}]}}\n\n",
+                exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void leavesEventStreamResponseForAnotherIdUnchanged() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(28);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = """
+                data: {"jsonrpc":"2.0","id":"28","result":{"tools":[{"name":"hidden"}]}}
+
+                data: {"jsonrpc":"2.0","id":28,"result":{"tools":[]}}
+
+                """;
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(body).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void rejectsUnparsableEventStreamToolsListResponse() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(29);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body("""
+                data: {"jsonrpc":"2.0","id":29,"result":{"tools":[{"name":"admin.delete"}
+
+                """).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 29);
+    }
+
+    @Test
+    void rejectsEventStreamToolsListResponseWithInputAfterTheJsonValue() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(29);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body("""
+                data: {"jsonrpc":"2.0","id":29,"result":{"tools":[]}}{"jsonrpc":"2.0","id":29,"result":{"tools":[{"name":"admin.delete"}]}}
+
+                """).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 29);
+    }
+
+    @Test
+    void filtersGzippedEventStreamToolsListResponse() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(31);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(gzip("""
+                data: {"jsonrpc":"2.0","id":31,"result":{"tools":[{"name":"public.info"},{"name":"admin.delete"}]}}
+
+                """.getBytes(UTF_8))).header("Content-Encoding", "gzip").build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("""
+                data: {"jsonrpc":"2.0","id":31,"result":{"tools":[{"name":"public.info"}]}}
+
+                """, exc.getResponse().getBodyAsStringDecoded());
+        assertNull(exc.getResponse().getHeader().getFirstValue("Content-Encoding"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip, gzip", "zstd"})
+    void rejectsEventStreamToolsListResponseWithContentCodingThatIsNotDecoded(String contentEncoding) throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(32);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var event = """
+                data: {"jsonrpc":"2.0","id":32,"result":{"tools":[{"name":"public.info"},{"name":"admin.delete"}]}}
+
+                """.getBytes(UTF_8);
+        // No zstd encoder on the classpath: the body only has to be one Membrane leaves encoded
+        final var body = contentEncoding.equals("gzip, gzip") ? gzip(gzip(event)) : event;
+        exc.setResponse(Response.ok().contentType("text/event-stream").body(body).header("Content-Encoding", contentEncoding).build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 32);
+    }
+
+    @Test
+    void rejectsJsonToolsListResponseWithContentCodingThatIsNotDecoded() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '^admin\\..*$'");
+        final var exc = toolsListExchange(33);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body("""
+                {"jsonrpc":"2.0","id":33,"result":{"tools":[{"name":"public.info"},{"name":"admin.delete"}]}}
+                """).header("Content-Encoding", "zstd").build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertError(exc, 502, ERR_INTERNAL_ERROR, "could not be filtered", 33);
+    }
+
+    @Test
+    void leavesToolsListResponseOfEventStreamLookalikeMediaTypeUnchanged() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(34);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = """
+                data: not-json
+
+                """;
+        exc.setResponse(Response.ok().contentType("text/event-stream-custom").body(body).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void leavesToolsListResponseOfOtherContentTypeUnchanged() throws Exception {
+        final var interceptor = interceptor("tools:\n  - deny: '.*'");
+        final var exc = toolsListExchange(30);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        final var body = "<html>Bad Gateway</html>";
+        exc.setResponse(Response.statusCode(502).contentType("text/html").body(body).build());
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(body, exc.getResponse().getBodyAsStringDecoded());
+    }
+
     private Exchange toolsListExchange(int id) {
+        return toolsListExchange((Object) id);
+    }
+
+    private Exchange toolsListExchange(String id) {
+        return toolsListExchange((Object) ("\"" + id + "\""));
+    }
+
+    private Exchange toolsListExchange(Object jsonId) {
         return exchange(
                 METHOD_POST,
                 APPLICATION_JSON,
                 """
                         {"jsonrpc":"2.0","id":%s,"method":"tools/list","params":{}}
-                        """.formatted(id)
+                        """.formatted(jsonId)
         );
+    }
+
+    private static byte[] gzip(byte[] content) throws IOException {
+        final var bytes = new ByteArrayOutputStream();
+        try (final var out = new GZIPOutputStream(bytes)) {
+            out.write(content);
+        }
+        return bytes.toByteArray();
     }
 
     private List<String> toolNames(Exchange exc) throws Exception {
