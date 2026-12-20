@@ -19,12 +19,15 @@ import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.transport.http.AbstractHttpHandler;
 import com.predic8.membrane.core.transport.http.HttpServerHandler;
+import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.predic8.membrane.core.transport.http2.frame.RstStreamFrame;
 import com.predic8.membrane.core.util.ByteUtil;
 import com.predic8.membrane.core.util.DNSCache;
 import com.predic8.membrane.core.util.EndOfStreamException;
 import com.predic8.membrane.core.util.Util;
 import org.apache.commons.lang3.NotImplementedException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,16 +35,21 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 
 import static com.predic8.membrane.core.http.Response.statusCode;
 import static com.predic8.membrane.core.transport.http2.Http2ExchangeHandler.createHeadersFrames;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_REFUSED_STREAM;
 
 public class Http2ServerHandler extends AbstractHttpHandler {
 
     public static final byte[] PREFACE = new byte[]{0x50, 0x52, 0x49, 0x20, 0x2a, 0x20, 0x48, 0x54, 0x54, 0x50, 0x2f, 0x32, 0x2e,
             0x30, 0x0d, 0x0a, 0x0d, 0x0a, 0x53, 0x4d, 0x0d, 0x0a, 0x0d, 0x0a};
+    private static final Logger log = LoggerFactory.getLogger(Http2ServerHandler.class);
+    /** Runs the frame senders. Exchanges run on the transport's HTTP/2 exchange executor. */
     private static final ExecutorService executor = Util.createNewThreadPool();
     public static final String HTTP2_SERVER = "h2_server";
 
@@ -59,7 +67,7 @@ public class Http2ServerHandler extends AbstractHttpHandler {
             }
 
             @Override
-            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) throws IOException {
                 Exchange exchange = new Exchange(httpServerHandler);
                 exchange.setProperty(HTTP2_SERVER, true);
                 exchange.setRequest((Request) message);
@@ -75,28 +83,50 @@ public class Http2ServerHandler extends AbstractHttpHandler {
 
                 final var exchangeHandler = new Http2ExchangeHandler(streamInfo, httpServerHandler.getTransport(), logic.sender, logic.peerSettings, logic.peerFlowControl, exchange, showSSLExceptions, remoteAddr);
                 logic.exchangeStarted();
-                executor.submit(() -> {
-                    try {
-                        exchangeHandler.run();
-                    } finally {
-                        logic.exchangeFinished();
-                    }
-                });
+                // On an executor of the transport: closeAll(true) waits for the exchange and, after
+                // forceSocketCloseOnHotDeployAfter, interrupts it, like an HTTP/1.1 connection.
+                try {
+                    httpServerHandler.getTransport().getHttp2ExchangeExecutor().execute(() -> {
+                        try {
+                            exchangeHandler.run();
+                        } finally {
+                            logic.exchangeFinished();
+                        }
+                    });
+                } catch (RejectedExecutionException e) {
+                    // The transport shuts down, e.g. during a hot deployment: the client may retry the request on a new
+                    // connection. Subject to the same limits as streams refused for the concurrent stream limit.
+                    logic.exchangeFinished();
+                    logic.refuseStream(streamInfo, () -> log.debug("Refusing stream {}: the transport is shutting down.", streamInfo.getStreamId()));
+                }
             }
 
-            /** Answers 431 (RFC 6585) and, if the request is still open, ends it with RST_STREAM(NO_ERROR) (RFC 9113 §8.1). */
             @Override
             public void handleOversizedHeaders(StreamInfo streamInfo, boolean endStream) throws IOException {
-                final var streamId = streamInfo.getStreamId();
-                final var response = statusCode(431).build();
-                logic.sender.send(streamId, (encoder, peerSettings) -> {
-                    final var frames = new ArrayList<>(createHeadersFrames(response, response.getHeader(), streamId, encoder, peerSettings, true));
-                    if (!endStream)
-                        frames.add(RstStreamFrame.construct(streamId, ERROR_NO_ERROR));
-                    return frames;
-                });
+                logic.sender.send(streamInfo.getStreamId(), answerOversizedHeaders(streamInfo.getStreamId(), endStream));
             }
         });
+    }
+
+    /**
+     * Answers 431 (RFC 6585) and, if the request is still open, ends it with RST_STREAM(NO_ERROR) (RFC 9113 §8.1). If
+     * even the 431 exceeds the client's SETTINGS_MAX_HEADER_LIST_SIZE, only this stream is reset, with REFUSED_STREAM as
+     * the request was not processed (RFC 9113 §8.7): the other streams on the connection go on.
+     */
+    static FrameProducer answerOversizedHeaders(int streamId, boolean endStream) {
+        final var response = statusCode(431).build();
+        return (encoder, peerSettings) -> {
+            final List<Frame> frames;
+            try {
+                frames = new ArrayList<>(createHeadersFrames(response, response.getHeader(), streamId, encoder, peerSettings, true));
+            } catch (HeaderListTooLargeException e) {
+                log.debug("Resetting HTTP/2 stream {} instead of answering 431: {}", streamId, e.getMessage());
+                return List.of(RstStreamFrame.construct(streamId, ERROR_REFUSED_STREAM));
+            }
+            if (!endStream)
+                frames.add(RstStreamFrame.construct(streamId, ERROR_NO_ERROR));
+            return frames;
+        };
     }
 
     public void handle() throws IOException, EndOfStreamException {

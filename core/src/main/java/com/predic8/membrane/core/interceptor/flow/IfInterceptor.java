@@ -96,7 +96,7 @@ public class IfInterceptor extends AbstractFlowWithChildrenInterceptor implement
         try {
             result = exchangeExpression.evaluate(exc, flow, Boolean.class);
         } catch (ExchangeExpressionException e) {
-            e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), flow)
+            e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc)
                     .title("Error evaluating expression on exchange.")
                     .buildAndSetResponse(exc);
             return ABORT;

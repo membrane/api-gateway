@@ -24,6 +24,7 @@ import com.predic8.membrane.core.http.UnsupportedTransferCodingException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import com.predic8.membrane.core.transport.http.*;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http2.HeaderListTooLargeException;
 import com.predic8.membrane.core.util.URLUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -106,7 +107,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
         } catch (SocketException e) {
             badGateway(router.getConfiguration().isProduction(), getDisplayName())
                     .addSubSee("socket-exception")
-                    .detail("Error communicating with target %s. Reason: %s".formatted(exc.getDestinations(), e.getMessage()))
+                    .detail("Error communicating with target %s. Reason: %s".formatted(uriForLog(getDestination(exc)), e.getMessage()))
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
@@ -218,6 +219,17 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
+        } catch (HeaderListTooLargeException e) {
+            // The backend's HTTP/2 SETTINGS_MAX_HEADER_LIST_SIZE refuses the request on every node tried, so nothing
+            // was sent. RetryHandler logs it with the node.
+            gateway(router.getConfiguration().isProduction(), getDisplayName())
+                    .title("Bad Gateway")
+                    .status(502)
+                    .addSubSee("header-fields-too-large")
+                    .detail("The request header fields exceed the size the backend accepts.")
+                    .stacktrace(false)
+                    .buildAndSetResponse(exc);
+            return ABORT;
         } catch (MessageException e) {
             // Not a problem with the backend: the request body could not be read, e.g. the client stopped
             // sending or it exceeded a limit. The flow controller describes it, see BodyFailureProblems.bodyFailure().
@@ -251,8 +263,14 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
         asp.getTarget().applyModifications(exc);
     }
 
+    /**
+     * The destination of the last attempt, which is the one that failed. With several destinations, e.g. for load
+     * balancing or failover, the RetryHandler may have tried other nodes before. Falls back to the first destination
+     * if no attempt was made.
+     */
     private String getDestination(Exchange exc) {
-        return exc.getDestinations().getFirst();
+        final var used = exc.getUsedDestination();
+        return used != null ? used : exc.getDestinations().getFirst();
     }
 
     public boolean isFailOverOn5XX() {

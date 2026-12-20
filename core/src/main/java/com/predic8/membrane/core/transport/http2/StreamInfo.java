@@ -46,6 +46,8 @@ public class StreamInfo {
     private final LinkedTransferQueue<Frame> dataFramesToBeSent = new LinkedTransferQueue<>();
     private final Semaphore bufferedDataFrames = new Semaphore(4);
     private StreamState state = StreamState.IDLE;
+    /** Mirrors reaching CLOSED, for writers waiting for window: they hold its monitor, so they must not lock this. */
+    private volatile boolean closed;
     private Message message;
     private boolean isTrailer;
     private volatile IOException abortCause;
@@ -202,6 +204,10 @@ public class StreamInfo {
         return streamId;
     }
 
+    boolean isClosed() {
+        return closed;
+    }
+
     public synchronized void receivedRstStream(int errorCode) {
         if (state == StreamState.IDLE)
             return;
@@ -254,8 +260,14 @@ public class StreamInfo {
         // detach message, since no trailers can follow, once the CLOSED state has been reached
         if (state == StreamState.CLOSED) {
             message = null;
+            // Before the buffered DATA is dropped: that gives window back and wakes writers, which must see the close.
+            closed = true;
             // Within the synchronized transition, so whoever sees CLOSED also sees the stream removed.
             sender.streamClosed(this);
+            // The peer grants no more window for a closed stream: writers waiting for it would wait forever.
+            if (peerFlowControl != null)
+                peerFlowControl.streamClosed();
+            sender.getConnectionFlowControl().streamClosed();
         }
 
         log.debug("streamId=" + streamId + " changed state to " + state);
@@ -345,6 +357,33 @@ public class StreamInfo {
                         out.write(chunk);
             }
             out.finish(trailer);
+        }
+
+        /**
+         * @return <code>true</code>: a discarded body is not retained, as it can be of any size
+         */
+        @Override
+        protected boolean dropsContentOnDiscard() {
+            return true;
+        }
+
+        /**
+         * Reads the rest of the body, so that the stream completes, passing it to the observers without keeping it.
+         */
+        @Override
+        protected DropOutcome dropContent() throws IOException {
+            chunks.clear();
+            while (true) {
+                final var df = removeDataFrame();
+                if (df == null)
+                    continue;
+                final var len = df.getDataLength();
+                if (len > 0)
+                    for (MessageObserver observer : observers)
+                        observer.bodyChunk(df.getContent(), df.getDataStartIndex(), len);
+                if (df.isEndStream())
+                    return DropOutcome.DRAINED;
+            }
         }
 
         @Override

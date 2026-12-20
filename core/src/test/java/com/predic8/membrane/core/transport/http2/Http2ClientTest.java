@@ -73,6 +73,9 @@ class Http2ClientTest {
     /** WINDOW_UPDATE frame on stream 1 with an increment of 1. */
     private static final byte[] WINDOW_UPDATE_1 = {0, 0, 4, 0x8, 0, 0, 0, 0, 1, 0, 0, 0, 1};
 
+    /** WINDOW_UPDATE frame on stream 1 with an increment of 65535, the initial window size. */
+    private static final byte[] WINDOW_UPDATE_1_INITIAL_WINDOW_SIZE = {0, 0, 4, 0x8, 0, 0, 0, 0, 1, 0, 0, (byte) 0xff, (byte) 0xff};
+
     /** HEADERS frame on stream 1 with END_HEADERS only, HPACK-encoded ":status: 200", so a body has to follow. */
     private static final byte[] RESPONSE_HEADERS_200 = {0, 0, 1, 0x1, 0x4, 0, 0, 0, 1, (byte) 0x88};
 
@@ -82,6 +85,9 @@ class Http2ClientTest {
     /** SETTINGS frame with MAX_CONCURRENT_STREAMS = 1. */
     private static final byte[] SETTINGS_MAX_CONCURRENT_STREAMS_1 = {0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 0x3, 0, 0, 0, 1};
 
+    /** SETTINGS frame with MAX_HEADER_LIST_SIZE = 200. */
+    private static final byte[] SETTINGS_MAX_HEADER_LIST_SIZE_200 = {0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 0x6, 0, 0, 0, (byte) 200};
+
     /** SETTINGS frame with INITIAL_WINDOW_SIZE = 2^31-1, the largest value RFC 9113 §6.5.2 allows. */
     private static final byte[] SETTINGS_MAX_INITIAL_WINDOW_SIZE = {0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 0x4, 0x7f, (byte) 0xff, (byte) 0xff, (byte) 0xff};
 
@@ -90,6 +96,9 @@ class Http2ClientTest {
 
     /** RST_STREAM frame on stream 1 with error code REFUSED_STREAM. */
     private static final byte[] RST_STREAM_1_REFUSED_STREAM = {0, 0, 4, 0x3, 0, 0, 0, 0, 1, 0, 0, 0, 0x7};
+
+    /** RST_STREAM frame on stream 1 with error code NO_ERROR. */
+    private static final byte[] RST_STREAM_1_NO_ERROR = {0, 0, 4, 0x3, 0, 0, 0, 0, 1, 0, 0, 0, 0};
 
     /** RST_STREAM frame on stream 1 with error code CANCEL. */
     private static final byte[] RST_STREAM_1_CANCEL = {0, 0, 4, 0x3, 0, 0, 0, 0, 1, 0, 0, 0, 0x8};
@@ -323,6 +332,72 @@ class Http2ClientTest {
     }
 
     @Test
+    void peerResetFailsUploadBlockedByStreamWindow() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RST_STREAM_1_CANCEL);
+            peer.getOutputStream().flush();
+        });
+    }
+
+    /** A refused stream was not processed (RFC 9113 §8.7), so the call may be retried even for a POST. */
+    @Test
+    void refusedStreamFailsBlockedUploadAsNotProcessed() throws Exception {
+        final var e = assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RST_STREAM_1_REFUSED_STREAM);
+            peer.getOutputStream().flush();
+        });
+        assertInstanceOf(StreamNotProcessedException.class, e);
+    }
+
+    @Test
+    void peerResetFailsUploadBlockedByConnectionWindow() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            // More stream window moves the wait to the connection window.
+            peer.getOutputStream().write(WINDOW_UPDATE_1_INITIAL_WINDOW_SIZE);
+            peer.getOutputStream().flush();
+            // Read the whole connection window: a DATA frame dropped on close would give window back and wake the writer.
+            readDataBytes(peer.getInputStream(), INITIAL_WINDOW_SIZE % MAX_FRAME_SIZE);
+            peer.getOutputStream().write(RST_STREAM_1_CANCEL);
+            peer.getOutputStream().flush();
+        });
+    }
+
+    /** A peer may answer before the whole body arrived and then stop the upload with NO_ERROR (RFC 9113 §8.1). */
+    @Test
+    void completeResponseThenResetKeepsResponseOfUploadBlockedByStreamWindow() throws Exception {
+        final var response = blockedUpload((client, peer) -> {
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.getOutputStream().write(RST_STREAM_1_NO_ERROR);
+            peer.getOutputStream().flush();
+        }, call -> call.get(2, TimeUnit.SECONDS));
+        assertEquals(200, response.getStatusCode());
+    }
+
+    @Test
+    void completeResponseThenResetKeepsResponseOfUploadBlockedByConnectionWindow() throws Exception {
+        final var response = blockedUpload((client, peer) -> {
+            peer.getOutputStream().write(WINDOW_UPDATE_1_INITIAL_WINDOW_SIZE);
+            peer.getOutputStream().flush();
+            // Read the whole connection window: the dropped DATA then gives window back and wakes the writer.
+            readDataBytes(peer.getInputStream(), INITIAL_WINDOW_SIZE % MAX_FRAME_SIZE);
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.getOutputStream().write(RST_STREAM_1_NO_ERROR);
+            peer.getOutputStream().flush();
+        }, call -> call.get(2, TimeUnit.SECONDS));
+        assertEquals(200, response.getStatusCode());
+    }
+
+    /** Only NO_ERROR says that the response was complete (RFC 9113 §8.1): after another error code, its body may not be. */
+    @Test
+    void responseThenResetWithErrorFailsUploadBlockedByStreamWindow() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.getOutputStream().write(RST_STREAM_1_CANCEL);
+            peer.getOutputStream().flush();
+        });
+    }
+
+    @Test
     void unreadableRequestBodyCancelsStream() throws Exception {
         final var router = new DefaultRouter();
         try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
@@ -446,6 +521,60 @@ class Http2ClientTest {
             }
         } finally {
             router.stop();
+        }
+    }
+
+    /**
+     * A request over the backend's SETTINGS_MAX_HEADER_LIST_SIZE is not sent (RFC 9113 §6.5.2). Its stream was never
+     * opened, so it is not reset, and it does not count against the concurrent stream limit.
+     */
+    @Test
+    void requestOverPeerMaxHeaderListSizeIsNotSent() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                peer.getOutputStream().write(SETTINGS_MAX_HEADER_LIST_SIZE_200);
+                peer.getOutputStream().write(SETTINGS_MAX_CONCURRENT_STREAMS_1);
+                peer.getOutputStream().flush();
+                final var client = new Http2Client(connection, false);
+                final var in = peer.getInputStream();
+                in.readNBytes(PREFACE_LENGTH);
+                awaitSettingsAck(in);
+                awaitSettingsAck(in);
+
+                assertTrue(client.reserveStream());
+                final var tooLarge = callAsync(client, get("http://localhost/").header("Host", "localhost")
+                        .header("X-Big", "x".repeat(200)).buildExchange());
+                final var e = assertThrows(ExecutionException.class, () -> tooLarge.get(2, TimeUnit.SECONDS));
+                assertInstanceOf(HeaderListTooLargeException.class, e.getCause().getCause());
+
+                assertTrue(client.reserveStream(), "The refused request must not occupy a stream");
+                final var call = callAsync(client);
+                // The first frame for any stream is the HEADERS of the second call: no RST_STREAM for the refused one.
+                final var header = in.readNBytes(9);
+                while (header[3] == TYPE_SETTINGS || header[3] == TYPE_WINDOW_UPDATE) {
+                    in.readNBytes(((header[0] & 0xff) << 16) | ((header[1] & 0xff) << 8) | (header[2] & 0xff));
+                    System.arraycopy(in.readNBytes(9), 0, header, 0, 9);
+                }
+                assertEquals(TYPE_HEADERS, header[3]);
+                in.readNBytes(((header[0] & 0xff) << 16) | ((header[1] & 0xff) << 8) | (header[2] & 0xff));
+                final var streamId = ByteBuffer.wrap(header, 5, 4).getInt();
+                peer.getOutputStream().write(headersFrame(streamId, 0x5, new Encoder(4096), ":status", "200"));
+                peer.getOutputStream().flush();
+                assertEquals(200, call.get(2, TimeUnit.SECONDS).getStatusCode());
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /** Reads frames until a SETTINGS acknowledgement arrives: the client applied the SETTINGS before it. */
+    private static void awaitSettingsAck(InputStream in) throws IOException {
+        while (readUntilFrame(in, TYPE_SETTINGS).length != 0) {
+            // the client's own SETTINGS
         }
     }
 
@@ -1027,7 +1156,15 @@ class Http2ClientTest {
         }
     }
 
-    private static void assertBlockedUploadFails(Termination termination) throws Exception {
+    private static Throwable assertBlockedUploadFails(Termination termination) throws Exception {
+        return blockedUpload(termination, call -> assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS)).getCause().getCause());
+    }
+
+    private interface Outcome<T> {
+        T of(CompletableFuture<Response> call) throws Exception;
+    }
+
+    private static <T> T blockedUpload(Termination termination, Outcome<T> outcome) throws Exception {
         final var router = new DefaultRouter();
         try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             backend.setSoTimeout(2000);
@@ -1045,7 +1182,7 @@ class Http2ClientTest {
                 readDataBytes(in, INITIAL_WINDOW_SIZE / MAX_FRAME_SIZE * MAX_FRAME_SIZE);
                 termination.terminate(client, peer);
 
-                assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                return outcome.of(call);
             }
         } finally {
             router.stop();

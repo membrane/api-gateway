@@ -107,6 +107,57 @@ paths:
         '200':
           description: OK
 
+  /string-items:
+    get:
+      parameters:
+        - name: codes
+          in: query
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+              maxLength: 3
+        - name: code
+          in: query
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+              maxLength: 3
+        - name: ids
+          in: query
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+              enum: ["123"]
+        - name: address
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: object
+            properties:
+              zip:
+                type: string
+                maxLength: 3
+        - name: location
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: object
+            properties:
+              postcode:
+                type: string
+                maxLength: 3
+      responses:
+        '200':
+          description: OK
+
 components:
   parameters:
     PageQueryParam:

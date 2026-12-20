@@ -28,18 +28,21 @@ import com.predic8.membrane.core.transport.http.ConnectTimeoutException;
 import com.predic8.membrane.core.transport.http.EOFWhileReadingLineException;
 import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http2.HeaderListTooLargeException;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.URIFactory;
 import com.predic8.membrane.core.util.text.SerializationUtil.Serialization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 
@@ -56,6 +59,7 @@ import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static com.predic8.membrane.core.util.text.SerializationUtil.Serialization.SEGMENT;
 import static com.predic8.membrane.core.util.text.SerializationUtil.Serialization.TEXT;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 
 class HTTPClientInterceptorTest {
 
@@ -318,6 +322,17 @@ class HTTPClientInterceptorTest {
             assertTrue(body.contains("socket-closed"), body);
         }
 
+        /** The request exceeds the backend's HTTP/2 SETTINGS_MAX_HEADER_LIST_SIZE and was not sent: like a refused connection. */
+        @Test
+        void requestOverTheBackendHeaderListLimitYields502() throws Exception {
+            final var exc = callFailingClient(new HeaderListTooLargeException("The header fields on HTTP/2 stream 1 take 70000 bytes, more than the SETTINGS_MAX_HEADER_LIST_SIZE of 65536 bytes the peer announced."));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("https://membrane-api.io/problems/gateway"), body);
+            assertTrue(body.contains("header-fields-too-large"), body);
+        }
+
         private Exchange callFailingClient(Exception failure) throws Exception {
             final var hci = new HTTPClientInterceptor(new HttpClient() {
                 @Override
@@ -394,6 +409,103 @@ class HTTPClientInterceptorTest {
                 hci.handleRequest(exc);
                 return exc;
             }
+        }
+    }
+
+    /**
+     * With several destinations the failure comes from the last attempt of the RetryHandler, which often
+     * went to another node than the first destination. Logs and problem details name the node that failed.
+     */
+    @Timeout(value = 15, threadMode = SEPARATE_THREAD) // a blocked socket read ignores interrupts
+    @Nested
+    class failedNode {
+
+        @Test
+        void invalidFramingNamesTheNodeOfTheLastAttempt() throws Exception {
+            try (final var a = new ServerSocket(0); final var b = new ServerSocket(0)) {
+                serveOnce(a, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n");
+                serveOnce(b, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n");
+                final var urlA = "http://localhost:%d/".formatted(a.getLocalPort());
+                final var urlB = "http://localhost:%d/".formatted(b.getLocalPort());
+                final var exc = get(urlA).buildExchange();
+
+                final var log = captureLog(() -> callWithRetries(exc, 5000, urlA, urlB));
+
+                assertEquals(502, exc.getResponse().getStatusCode());
+                assertTrue(log.contains("Backend %s returned a response with invalid framing".formatted(urlB)), log.getMessages().toString());
+                assertFalse(log.contains("Backend %s returned".formatted(urlA)), log.getMessages().toString());
+            }
+        }
+
+        @Test
+        void timeoutAfterRefusedConnectionNamesTheNodeThatTimedOut() throws Exception {
+            try (final var silent = new ServerSocket(0)) {
+                // nothing listens on a port freePort() returns, so A refuses and the POST is retried on B
+                final var urlA = "http://localhost:%d/".formatted(freePort());
+                final var urlB = "http://localhost:%d/".formatted(silent.getLocalPort());
+                final var exc = post(urlA).body("x").buildExchange();
+
+                final var log = captureLog(() -> callWithRetries(exc, 250, urlA, urlB));
+
+                assertEquals(504, exc.getResponse().getStatusCode());
+                final var body = exc.getResponse().getBodyAsStringDecoded();
+                assertTrue(body.contains("Target %s timed out".formatted(urlB)), body);
+                assertTrue(log.contains("Target %s timed out".formatted(urlB)), log.getMessages().toString());
+                assertFalse(log.contains("Target %s timed out".formatted(urlA)), log.getMessages().toString());
+            }
+        }
+
+        @Test
+        void socketExceptionNamesOnlyTheNodeThatFailed() throws Exception {
+            final var hci = new HTTPClientInterceptor(new HttpClient() {
+                @Override
+                public void call(Exchange exc) throws Exception {
+                    exc.setUsedDestination("http://b.example.com/");
+                    throw new SocketException("Connection reset");
+                }
+            });
+            hci.init(router);
+            final var exc = get("http://a.example.com/").buildExchange();
+            exc.setProxy(new NullProxy());
+            exc.getDestinations().add("http://b.example.com/");
+
+            hci.handleRequest(exc);
+
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("Error communicating with target http://b.example.com/."), body);
+            assertFalse(body.contains("a.example.com"), body);
+        }
+
+        private Outcome callWithRetries(Exchange exc, int soTimeout, String... destinations) {
+            final var config = new HttpClientConfiguration();
+            config.getConnection().setSoTimeout(soTimeout);
+            config.getRetryHandler().setRetries(destinations.length - 1);
+            config.getRetryHandler().setDelay(0);
+            hci.setHttpClientConfig(config);
+            hci.init(router);
+            exc.setProxy(new NullProxy());
+            // buildExchange() already added the request URL
+            exc.getDestinations().clear();
+            exc.getDestinations().addAll(List.of(destinations));
+            return hci.handleRequest(exc);
+        }
+
+        /**
+         * Accepts one connection on {@code backend}, reads the request header and writes {@code response}.
+         */
+        private static void serveOnce(ServerSocket backend, String response) {
+            Thread.ofVirtual().start(() -> {
+                try (final var socket = backend.accept()) {
+                    final var in = socket.getInputStream();
+                    while (!readLine(in).isEmpty()) {
+                        // skip the request header
+                    }
+                    socket.getOutputStream().write(response.getBytes(ISO_8859_1));
+                    socket.getOutputStream().flush();
+                } catch (IOException ignored) {
+                    // the test fails on the missing response
+                }
+            });
         }
     }
 

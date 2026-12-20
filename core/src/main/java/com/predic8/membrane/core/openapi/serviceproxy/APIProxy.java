@@ -44,6 +44,7 @@ import static com.predic8.membrane.core.lang.ExchangeExpression.expression;
 import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIInterceptor.isValidated;
 import static com.predic8.membrane.core.openapi.util.UriUtil.ensureTrailingSlash;
 import static com.predic8.membrane.core.openapi.util.UriUtil.getPathFromURL;
+import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCharacters;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.function.Function.identity;
@@ -263,7 +264,7 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
 
         apiRecords.values().forEach(rec -> {
             for (Server server : rec.api.getServers()) {
-                String path = getServerPathPrefix(server);
+                String path = getRoutingPathPrefix(rec, server);
                 if (paths.containsKey(path)) {
                     List<OpenAPIRecord> l = paths.get(path);
                     // Check if the path is not from the same API. One OpenAPI can have several server.urls with the same path.
@@ -291,9 +292,17 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
         });
     }
 
-    private static String getServerPathPrefix(Server server) {
+    /**
+     * @return the path the server is routed by, the rewrite base path if one is set, see {@link #getOpenAPIMap()}. It
+     * is in routing form, see {@link com.predic8.membrane.core.util.URIUtil#toRoutingPath(String)}, as paths that
+     * differ only by duplicate slashes or path parameters match the same requests
+     */
+    private static String getRoutingPathPrefix(OpenAPIRecord rec, Server server) {
+        final var url = rec.spec.getRewrite() != null && rec.spec.getRewrite().basePath != null
+                ? rec.spec.getRewrite().basePath
+                : server.getUrl();
         try {
-            return ensureTrailingSlash(new URIFactory(true).create(server.getUrl()).getPath());
+            return ensureTrailingSlash(toRoutingPath(new URIFactory(true).create(url).getPath()));
         } catch (URISyntaxException e) {
             throw new RuntimeException(e);
         }

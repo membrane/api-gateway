@@ -110,14 +110,22 @@ public class URIUtilTest {
         assertEquals("C:\\foo", converter.apply("file://C:/foo"));
     }
 
+    /**
+     * #3941: a letter followed by a slash is a directory, not a drive.
+     */
     @Test
     void winSlash() {
-        assertEquals("C:\\foo", converter.apply("file://C/foo"));
+        assertEquals("/C/foo", converter.apply("file://C/foo"));
     }
 
     @Test
     void winSlashThree() {
-        assertEquals("C:\\foo", pathFromFileURI("file:///C/foo"));
+        assertEquals("/C/foo", pathFromFileURI("file:///C/foo"));
+    }
+
+    @Test
+    void winPipe() {
+        assertEquals("C:\\foo", pathFromFileURI("file:///C|/foo"));
     }
 
     // file://localhost/c:/WINDOWS/clock.avi
@@ -160,6 +168,22 @@ public class URIUtilTest {
         assertEquals(Path.of("/opt/conf/cache+v1"), toLocalPath("file:///opt/conf/cache+v1"));
     }
 
+    /**
+     * #3941: a one-letter top-level directory is no Windows drive.
+     */
+    @Test
+    void oneLetterTopLevelDirectoryIsNoDrive() {
+        assertEquals("/a/cache", pathFromFileURI("/a/cache"));
+        assertEquals("/a/cache", pathFromFileURI("file:/a/cache"));
+        assertEquals("/a/cache", pathFromFileURI("file:///a/cache"));
+        assertEquals("/a/x.xsd", escapedPathFromFileURI(URI.create("file:/a/x.xsd")));
+        assertEquals(Path.of("/a/cache"), toLocalPath("/a/cache"));
+        assertEquals("/1/cache", pathFromFileURI("/1/cache"));
+        assertEquals("/_/cache", pathFromFileURI("/_/cache"));
+        assertEquals("/1:/cache", pathFromFileURI("/1:/cache"));
+        assertEquals("/_:/cache", pathFromFileURI("file:///_:/cache"));
+    }
+
     @Test
     void localPathOfOtherSchemeIsNull() {
         assertNull(toLocalPath("classpath:/conf/cache"));
@@ -186,7 +210,7 @@ public class URIUtilTest {
     @Test
     void getDriveLetters() {
         assertEquals(empty(), getPossibleDriveLetter("foo"));
-        assertEquals(of("c"), getPossibleDriveLetter("c/foo"));
+        assertEquals(empty(), getPossibleDriveLetter("c/foo"));
         assertEquals(of("c"), getPossibleDriveLetter("c:foo"));
         assertEquals(of("c"), getPossibleDriveLetter("c|foo"));
         assertEquals(of("c"), getPossibleDriveLetter("c|"));

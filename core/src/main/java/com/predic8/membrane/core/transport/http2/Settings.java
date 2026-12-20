@@ -16,10 +16,12 @@ package com.predic8.membrane.core.transport.http2;
 
 public class Settings {
     private volatile int maxFrameSize = 16384;
-    private int headerTableSize = 4096;
-    private int maxConcurrentStreams = -1; // initially, there is no limit
-    private int initialWindowSize = 65535;
-    private int maxHeaderListSize = -1; // initially, there is no limit
+    // volatile: PeerSettings are written on the receiver thread and read on threads that send.
+    private volatile int headerTableSize = 4096;
+    private volatile int maxConcurrentStreams = -1; // initially, there is no limit
+    private volatile int initialWindowSize = 65535;
+    /** PeerSettings: written on the receiver thread, read while header blocks are encoded. */
+    private volatile int maxHeaderListSize = -1; // initially, there is no limit
     private int enablePush = 1;
 
     public Settings() {

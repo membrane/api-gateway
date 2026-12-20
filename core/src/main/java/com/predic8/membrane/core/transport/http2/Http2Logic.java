@@ -121,6 +121,12 @@ public class Http2Logic {
     final Settings peerSettings = new Settings();
     private final List<Settings> wantedSettings = new ArrayList<>();
     final Map<Integer, StreamInfo> streams = new ConcurrentHashMap<>();
+    /**
+     * Held while a stream is created and registered, and while a SETTINGS_INITIAL_WINDOW_SIZE change is applied. So each
+     * stream gets every change exactly once: in its initial window, or as a delta. On the client, streams are opened
+     * on caller threads, while the receiver thread applies SETTINGS.
+     */
+    private final Object initialWindowSizeLock = new Object();
     private final ExecutorService executor;
     private final Http2MessageHandler messageHandler;
     final AtomicInteger nextClientStreamId = new AtomicInteger(1);
@@ -184,6 +190,15 @@ public class Http2Logic {
         sb.append(":");
         sb.append(sourceSocket.getPort());
         return sb.toString();
+    }
+
+    /** Creates a stream and registers it, see {@link #initialWindowSizeLock}. */
+    StreamInfo openStream(int streamId) {
+        synchronized (initialWindowSizeLock) {
+            final var streamInfo = new StreamInfo(streamId, sender, peerSettings, ourSettings);
+            streams.put(streamId, streamInfo);
+            return streamInfo;
+        }
     }
 
     public void handle() throws IOException, EndOfStreamException {
@@ -267,6 +282,28 @@ public class Http2Logic {
                     remoteAddr, MAX_RESETS_PER_WINDOW, TimeUnit.NANOSECONDS.toSeconds(RESET_WINDOW_NANOS));
             throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
         }
+    }
+
+    /**
+     * Refuses a stream the peer opened. REFUSED_STREAM tells the peer that the request was not processed, so it may
+     * retry it (RFC 9113 §8.7). Writing the reset closes the stream; DATA still in flight for it is not queued anymore.
+     * Called on the receiver thread. Counts as a reset, see {@link #countReset()}.
+     *
+     * @param logRefusal logs why the stream is refused, unless the connection is closed instead
+     * @throws FatalConnectionException with ENHANCE_YOUR_CALM if too many refused streams still wait for their reset,
+     *         or too many streams were reset recently
+     */
+    void refuseStream(StreamInfo streamInfo, Runnable logRefusal) throws IOException {
+        if (countPendingRefusedStreams() >= MAX_PENDING_REFUSED_STREAMS) {
+            log.info("Closing HTTP/2 connection from {}: {} refused streams are still waiting for their reset to be written.",
+                    remoteAddr, MAX_PENDING_REFUSED_STREAMS);
+            throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
+        }
+        logRefusal.run();
+        final var streamId = streamInfo.getStreamId();
+        streamInfo.refuse(new IOException("HTTP/2 stream %d was refused.".formatted(streamId)));
+        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_REFUSED_STREAM)));
+        countReset();
     }
 
     /** Refused streams whose RST_STREAM has not been written yet, see {@link #MAX_PENDING_REFUSED_STREAMS}. */
@@ -401,8 +438,9 @@ public class Http2Logic {
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR); // stream is in idle state
         }
 
-        streamInfo.receivedRstStream(rstStream.getErrorCode());
+        // Fails the call first: closing the stream wakes its body writer, which then reports how the call ended.
         messageHandler.handleStreamReset(streamId, rstStream.getErrorCode());
+        streamInfo.receivedRstStream(rstStream.getErrorCode());
         // A refused stream was counted when it was refused.
         if (!streamInfo.isRefused())
             countReset();
@@ -535,8 +573,7 @@ public class Http2Logic {
             if (isClosed(streamId1))
                 throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
             refused = exceedsConcurrentStreamLimit(streamId1);
-            streamInfo = new StreamInfo(streamId1, sender, peerSettings, ourSettings);
-            streams.put(streamId1, streamInfo);
+            streamInfo = openStream(streamId1);
         }
         highestPeerStreamId = Math.max(highestPeerStreamId, streamId1);
 
@@ -587,17 +624,8 @@ public class Http2Logic {
             // ignored. Their END_STREAM could close the stream first, and the reset would then never be sent.
             if (!refused)
                 return;
-            if (countPendingRefusedStreams() >= MAX_PENDING_REFUSED_STREAMS) {
-                log.info("Closing HTTP/2 connection from {}: {} refused streams are still waiting for their reset to be written.",
-                        remoteAddr, MAX_PENDING_REFUSED_STREAMS);
-                throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
-            }
-            log.info("Refusing stream {}: the peer exceeds the limit of {} concurrent streams.", streamId1, maxConcurrentStreams());
-            // REFUSED_STREAM tells the peer that the request was not processed, so it may retry it (RFC 9113 §8.7).
-            // Writing the reset closes the stream; DATA still in flight for it is not queued anymore.
-            streamInfo.refuse(new IOException("HTTP/2 stream %d was refused.".formatted(streamId1)));
-            sender.send(streamId1, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId1, ERROR_REFUSED_STREAM)));
-            countReset();
+            refuseStream(streamInfo, () -> log.info("Refusing stream {}: the peer exceeds the limit of {} concurrent streams.",
+                    streamId1, maxConcurrentStreams()));
             return;
         }
 
@@ -989,15 +1017,17 @@ public class Http2Logic {
                 case ID_SETTINGS_INITIAL_WINDOW_SIZE -> {
                     if (settingsValue > Integer.MAX_VALUE)
                         throw new FatalConnectionException(ERROR_FLOW_CONTROL_ERROR);
-                    int delta = (int) settingsValue - peerSettings.getInitialWindowSize();
-                    for (StreamInfo si : streams.values()) {
-                        if (!si.getPeerFlowControl().tryIncrement(delta)) {
-                            log.info("Closing HTTP/2 connection from {}: SETTINGS_INITIAL_WINDOW_SIZE makes the window of stream {} exceed 2^31-1 (RFC 9113 §6.9.2).",
-                                    remoteAddr, si.getStreamId());
-                            throw new FatalConnectionException(ERROR_FLOW_CONTROL_ERROR);
+                    synchronized (initialWindowSizeLock) {
+                        int delta = (int) settingsValue - peerSettings.getInitialWindowSize();
+                        for (StreamInfo si : streams.values()) {
+                            if (!si.getPeerFlowControl().tryIncrement(delta)) {
+                                log.info("Closing HTTP/2 connection from {}: SETTINGS_INITIAL_WINDOW_SIZE makes the window of stream {} exceed 2^31-1 (RFC 9113 §6.9.2).",
+                                        remoteAddr, si.getStreamId());
+                                throw new FatalConnectionException(ERROR_FLOW_CONTROL_ERROR);
+                            }
                         }
+                        peerSettings.setInitialWindowSize((int) settingsValue);
                     }
-                    peerSettings.setInitialWindowSize((int) settingsValue);
                 }
                 case ID_SETTINGS_MAX_HEADER_LIST_SIZE -> {
                     if (settingsValue > Integer.MAX_VALUE)
