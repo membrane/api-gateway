@@ -37,6 +37,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import jakarta.activation.MimeType;
+import jakarta.activation.MimeTypeParseException;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -213,6 +216,21 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
         final var message = readSingleValue(getJsonText(response));
         if (removeDeniedTools(message)) {
             response.setBodyContent(OM.get().writeValueAsBytes(message));
+            removeJsonCharset(response);
+        }
+    }
+
+    // Jackson writes UTF-8 regardless of the upstream charset.
+    private static void removeJsonCharset(Response response) {
+        final var header = response.getHeader();
+        try {
+            final var type = new MimeType(header.getContentType());
+            if (type.getParameter("charset") != null) {
+                type.removeParameter("charset");
+                header.setContentType(type.toString());
+            }
+        } catch (MimeTypeParseException ignored) {
+            // isJSON() accepts malformed parameters only when no charset is declared.
         }
     }
 

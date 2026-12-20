@@ -747,14 +747,17 @@ class MCPProtectionInterceptorTest {
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
 
         exc.setResponse(Response.ok()
-                .contentType(APPLICATION_JSON + "; charset=ISO-8859-1")
+                .contentType(APPLICATION_JSON + "; charset=ISO-8859-1; profile=tools")
                 .body("""
-                        {"jsonrpc":"2.0","id":32,"result":{"tools":[{"name":"lösche"},{"name":"read"}]}}
+                        {"jsonrpc":"2.0","id":32,"result":{"tools":[{"name":"lösche"},{"name":"öffne"}]}}
                         """)
                 .build());
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
-        assertEquals(List.of("read"), toolNames(exc));
+        var contentType = exc.getResponse().getHeader().getContentTypeObject();
+        assertNull(contentType.getParameter("charset"));
+        assertEquals("tools", contentType.getParameter("profile"));
+        assertEquals(List.of("öffne"), toolNames(exc));
     }
 
     /**
