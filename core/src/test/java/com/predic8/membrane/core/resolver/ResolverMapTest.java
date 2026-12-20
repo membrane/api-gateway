@@ -103,6 +103,14 @@ class ResolverMapTest {
         }
     }
 
+    /**
+     * #3941: a one-letter top-level directory is no Windows drive.
+     */
+    @Test
+    void absoluteChildInOneLetterDirectory() {
+        assertEquals("/a/cache", ResolverMap.combine("/opt/conf/apis.yaml", "/a/cache"));
+    }
+
     @Test
     void spaceInChildIsEncoded() {
         var s = ResolverMap.combine("http://localhost:2000", "/foo bar");
