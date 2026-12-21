@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.util.CollectionsUtil;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -28,6 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.net.URISyntaxException;
+import java.util.List;
 import java.util.Set;
 
 import static com.predic8.membrane.core.http.Header.COOKIE;
@@ -203,6 +205,71 @@ class CorsInterceptorTest {
             checkAllowHeaders(h, Set.of(ACCESS_CONTROL_ALLOW_ORIGIN));
         }
 
+    }
+
+    /**
+     * Whether a response carries Access-Control-Allow-Origin depends on the request's Origin, so a shared cache
+     * must keep the responses apart by Origin. The Vary values of the backend stay.
+     */
+    @Nested
+    class Vary {
+
+        @Test
+        void withoutOrigin() throws URISyntaxException {
+            assertEquals(List.of(ORIGIN), varyOf(callInterceptors(get("/foo").buildExchange())));
+        }
+
+        @Test
+        void allowedOrigin() throws URISyntaxException {
+            i.setOrigins("https://trusted.example.com");
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange());
+            assertEquals(List.of(ORIGIN), varyOf(exc));
+        }
+
+        @Test
+        void disallowedOrigin() throws URISyntaxException {
+            i.setOrigins("https://trusted.example.com");
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://untrusted.example.com").buildExchange());
+            assertEquals(List.of(ORIGIN), varyOf(exc));
+        }
+
+        @Test
+        void backendValuesKept() throws URISyntaxException {
+            i.setOrigins("https://trusted.example.com");
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(),
+                    ok("OK").header(VARY, "Accept-Encoding, Authorization").header(VARY, "Cookie").build());
+            assertEquals(List.of("Accept-Encoding", "Authorization", "Cookie", ORIGIN), varyOf(exc));
+        }
+
+        @Test
+        void originFromBackendNotRepeated() throws URISyntaxException {
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(),
+                    ok("OK").header(VARY, "Accept, origin").build());
+            assertEquals(List.of("Accept", "origin"), varyOf(exc));
+        }
+
+        @Test
+        void starFromBackendKept() throws URISyntaxException {
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(),
+                    ok("OK").header(VARY, "*").build());
+            assertEquals(List.of("*"), varyOf(exc));
+        }
+
+        @Test
+        void allowedPreflight() throws Exception {
+            i.setOrigins("https://trusted.example.com");
+            assertEquals(List.of(ORIGIN), varyOf(makePreflight(createPreflight("https://trusted.example.com", METHOD_POST))));
+        }
+
+        @Test
+        void rejectedPreflight() throws Exception {
+            i.setOrigins("https://trusted.example.com");
+            assertEquals(List.of(ORIGIN), varyOf(makePreflight(createPreflight("https://untrusted.example.com", METHOD_POST), 403)));
+        }
+
+        private static List<String> varyOf(Exchange exc) {
+            return exc.getResponse().getHeader().getSingleValues(VARY).toList();
+        }
     }
 
     @Nested
@@ -530,9 +597,13 @@ class CorsInterceptorTest {
     }
 
     private Exchange callInterceptors(Exchange exc) {
+        return callInterceptors(exc, ok("OK").build());
+    }
+
+    private Exchange callInterceptors(Exchange exc, Response response) {
         i.init();
         assertEquals(CONTINUE, i.handleRequest(exc));
-        exc.setResponse(ok("OK").build());
+        exc.setResponse(response);
         assertEquals(CONTINUE, i.handleResponse(exc));
         return exc;
     }

@@ -138,6 +138,8 @@ public class CorsInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
+        // Whether Access-Control-Allow-Origin is set depends on Origin, also when the request has none
+        addVaryOrigin(exc.getResponse().getHeader());
         return responseHandler.handle(exc);
     }
 
