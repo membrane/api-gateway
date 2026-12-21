@@ -42,6 +42,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
  *              </p>
  * @topic 9. Misc
  */
+@Deprecated(forRemoval = true)
 @MCElement(name="shutdown")
 public class ShutdownInterceptor extends AbstractInterceptor {
 
