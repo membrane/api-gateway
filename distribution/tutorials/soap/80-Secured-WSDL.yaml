@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Secured WSDL
+#
+# Usually WSDL documents can be fetched by anyone. Sometimes they are protected,
+# e.g. by a password or by TLS client certificates.
+# The soapProxy fetches the WSDL and its XSD schemas with the settings from
+# httpClientConfig. These settings are used for the WSDL only, not for the
+# SOAP calls.
+#
+# 1.) Start Membrane
+#    Linux/Mac:
+#      ./membrane.sh -c 80-Secured-WSDL.yaml
+#    Windows:
+#      membrane.cmd -c 80-Secured-WSDL.yaml
+#
+# 2.) WSDL
+#     http://localhost:2000/city-service?wsdl
+#
+# 3.) Invoke
+#    curl -d @city.soap.xml -H "Content-Type: text/xml" http://localhost:2000/city-service
+
+soapProxy:
+  port: 2000
+  wsdl: https://www.predic8.de/city-service?wsdl
+  httpClientConfig:
+    # Sends the WSDL request with HTTP Basic Authentication.
+    # The WSDL at predic8.de is not protected. The credentials are only here to show how.
+    authentication:
+      username: alice
+      password: secret
+    # For a WSDL server that requires a TLS client certificate or uses a
+    # certificate from your own CA:
+    # ssl:
+    #   keystore:
+    #     location: client.p12
+    #     password: secret
+    #     keyPassword: secret
+    #   truststore:
+    #     location: truststore.p12
+    #     password: secret
+#
+# Other methods, e.g. an API key or an OAuth2 token, need an internal API
+# that adds the credentials. Point the soapProxy to it with:
+#   wsdl: internal://<name of the internal API>/city-service?wsdl

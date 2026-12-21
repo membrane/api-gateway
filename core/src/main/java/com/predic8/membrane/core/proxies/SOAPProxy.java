@@ -73,7 +73,7 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
  *   portName: CityServiceSoap
  *   path:
  *     uri: /city-service
- *   wsdlHttpClientConfig:
+ *   httpClientConfig:
  *     connection:
  *       timeout: 5000
  *   flow:
@@ -307,7 +307,8 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     /**
      * @description HTTP client settings used when fetching the WSDL document. Use this to configure
-     * timeouts, a proxy, or TLS settings for the WSDL retrieval connection.
+     * timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
+     * See tutorials/soap/80-Secured-WSDL.yaml.
      */
     @MCChildElement
     public void setWsdlHttpClientConfig(HttpClientConfiguration httpClientConfig) {

@@ -65,6 +65,7 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 * [Validation of SOAP messages against WSDL](../tutorials/soap/40-WSDL-Message-Validation.yaml)
 * REST to SOAP conversion and migration
 * [Sample SOAP service for testing](../tutorials/soap/10-Sample-SOAP-Service.yaml)
+* [SOAP proxy for a password-protected WSDL](../tutorials/soap/80-Secured-WSDL.yaml)
 * How to mock **SOAP services** 
 * Add SOAP headers
 * SOAP versioning
