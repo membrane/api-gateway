@@ -907,6 +907,8 @@ public class Http2Logic {
     private void rejectBody(StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         log.info("Rejecting body on stream {}: its length differs from its content-length (RFC 9113 §8.1.1).", streamId);
+        // DATA still in flight is dropped then: its END_STREAM could close the stream before the reset is written.
+        streamInfo.resetForStreamError();
         sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_PROTOCOL_ERROR)));
         streamInfo.abortReceiving(new IOException("HTTP/2 stream %d carries a body that differs from its content-length.".formatted(streamId)));
     }
