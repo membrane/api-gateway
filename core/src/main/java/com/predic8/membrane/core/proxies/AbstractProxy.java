@@ -103,6 +103,8 @@ public abstract class AbstractProxy implements Proxy {
      * @description Identifier of the proxy or API, unique within the gateway. Used wherever the API is referenced,
      * for example in the admin console and when routing to it internally. May contain letters, digits and
      * <code>-</code>, <code>.</code>, <code>_</code> and <code>~</code>.
+     * @default An API with exactly one OpenAPI document takes the <code>x-api-id</code> from the <code>info</code>
+     * of the document, if it is a valid id. Otherwise none.
      * @example order-api
      */
     @MCAttribute

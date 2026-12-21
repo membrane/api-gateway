@@ -28,6 +28,7 @@ import com.predic8.membrane.core.lang.ExchangeExpression;
 import com.predic8.membrane.core.lang.ExchangeExpression.InterceptorAdapter;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
 import com.predic8.membrane.core.openapi.OpenAPIValidator;
+import com.predic8.membrane.core.proxies.Proxy;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.URIFactory;
@@ -45,6 +46,7 @@ import static com.predic8.membrane.core.openapi.util.UriUtil.ensureTrailingSlash
 import static com.predic8.membrane.core.openapi.util.UriUtil.getPathFromURL;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCharacters;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toUnmodifiableMap;
@@ -113,6 +115,7 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
 
     public static final String X_MEMBRANE_VALIDATION = "x-membrane-validation";
     public static final String X_MEMBRANE_ID = "x-membrane-id";
+    public static final String X_API_ID = "x-api-id";
     public static final String REQUESTS = "requests";
     public static final String RESPONSES = "responses";
     public static final String SECURITY = "security";
@@ -197,6 +200,33 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
 
         if(name.isEmpty() && !apiRecords.isEmpty())
             name = assignOpenAPIName();
+
+        if (getId() == null)
+            takeIdFromOpenAPI();
+    }
+
+    /**
+     * Takes the id from the <code>x-api-id</code> in <code>info</code> of the OpenAPI document. With several
+     * documents, none of them identifies the API.
+     */
+    private void takeIdFromOpenAPI() {
+        if (apiRecords.size() != 1)
+            return;
+        final var extensions = apiRecords.values().iterator().next().getApi().getInfo().getExtensions();
+        if (extensions == null || extensions.get(X_API_ID) == null)
+            return;
+        if (!(extensions.get(X_API_ID) instanceof String id)) {
+            log.warn("API {} gets no id from the {} '{}' of its OpenAPI document: the value is not a string. Quote it in the document.",
+                    getName(), X_API_ID, escapeControlCharsForLog(String.valueOf(extensions.get(X_API_ID))));
+            return;
+        }
+        if (!Proxy.isValidId(id)) {
+            log.warn("API {} gets no id from the {} '{}' of its OpenAPI document: an id may only contain letters, digits and '-', '.', '_', '~'.",
+                    getName(), X_API_ID, escapeControlCharsForLog(id));
+            return;
+        }
+        router.getRuleManager().checkIdIsUnique(this, id, "the %s of its OpenAPI document".formatted(X_API_ID));
+        setId(id);
     }
 
     private Map<OpenAPIRecord, OpenAPIValidator> createValidators() {
@@ -208,9 +238,6 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
 
     String assignOpenAPIName() {
         var info = apiRecords.values().iterator().next().getApi().getInfo();
-
-        if(info.getExtensions() != null && info.getExtensions().containsKey("x-api-id"))
-            return info.getExtensions().get("x-api-id").toString();
 
         String title = info.getTitle();
         String apiName = "Unnamed OpenAPI";
