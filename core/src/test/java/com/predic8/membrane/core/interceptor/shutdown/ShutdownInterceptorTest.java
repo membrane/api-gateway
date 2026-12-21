@@ -1,0 +1,114 @@
+/* Copyright 2026 predic8 GmbH, www.predic8.com
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License. */
+package com.predic8.membrane.core.interceptor.shutdown;
+
+import com.predic8.membrane.core.router.Router;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static com.predic8.membrane.core.http.Header.*;
+import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.http.Request.post;
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ShutdownInterceptorTest {
+
+    private Router router;
+    private ShutdownInterceptor interceptor;
+
+    @BeforeEach
+    void setUp() {
+        router = mock(Router.class, RETURNS_DEEP_STUBS);
+        when(router.isRunning()).thenReturn(true);
+        interceptor = new ShutdownInterceptor();
+        interceptor.init(router);
+    }
+
+    @Test
+    void postStartsShutdown() throws Exception {
+        final var exc = post("/shutdown").buildExchange();
+
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+
+        assertEquals(202, exc.getResponse().getStatusCode());
+        verify(router, timeout(5000)).stop();
+    }
+
+    @Test
+    void getIsRejected() throws Exception {
+        final var exc = get("/shutdown").buildExchange();
+
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+
+        assertEquals(405, exc.getResponse().getStatusCode());
+        assertEquals("POST", exc.getResponse().getHeader().getFirstValue(ALLOW));
+        assertNoStop();
+    }
+
+    @Test
+    void crossSiteRequestIsRejected() throws Exception {
+        final var exc = post("/shutdown").header(SEC_FETCH_SITE, "cross-site").buildExchange();
+
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+
+        assertEquals(403, exc.getResponse().getStatusCode());
+        assertNoStop();
+    }
+
+    @Test
+    void foreignOriginIsRejected() throws Exception {
+        final var exc = post("http://localhost:2000/shutdown")
+                .header(HOST, "localhost:2000")
+                .header(ORIGIN, "https://attacker.example.com")
+                .buildExchange();
+
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+
+        assertEquals(403, exc.getResponse().getStatusCode());
+        assertNoStop();
+    }
+
+    @Test
+    void routerNotRunning() throws Exception {
+        when(router.isRunning()).thenReturn(false);
+        final var exc = post("/shutdown").buildExchange();
+
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+
+        assertEquals(503, exc.getResponse().getStatusCode());
+        assertNoStop();
+    }
+
+    @Test
+    void secondRequestDoesNotStopAgain() throws Exception {
+        final var first = post("/shutdown").buildExchange();
+        final var second = post("/shutdown").buildExchange();
+
+        interceptor.handleRequest(first);
+        interceptor.handleRequest(second);
+
+        assertEquals(202, first.getResponse().getStatusCode());
+        assertEquals(503, second.getResponse().getStatusCode());
+        verify(router, timeout(5000)).stop();
+        Thread.sleep(300);
+        verify(router, times(1)).stop();
+    }
+
+    private void assertNoStop() throws InterruptedException {
+        Thread.sleep(300); // longer than the delay before the router is stopped
+        verify(router, never()).stop();
+    }
+}
