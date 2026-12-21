@@ -18,10 +18,13 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 
 /**
+ * @deprecated Will be removed in Membrane 8. Stop the process or the container instead.
  * @description Shutdown interceptor.
  * @explanation <p>
  *                  Adds the ability to shutdown main router thread via an HTTP request.
@@ -42,8 +45,16 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 @MCElement(name="shutdown")
 public class ShutdownInterceptor extends AbstractInterceptor {
 
+    private static final Logger log = LoggerFactory.getLogger(ShutdownInterceptor.class);
+
     public ShutdownInterceptor() {
         name = "shutdown interceptor";
+    }
+
+    @Override
+    public void init() {
+        super.init();
+        log.warn("The shutdown plugin is deprecated and will be removed in Membrane 8. Stop the process or the container instead.");
     }
 
     @Override

@@ -151,6 +151,9 @@
   - Related: if this is decided, close #3826 and PR #3867.
 - Remove Interceptors:
   - StatisticsCSVInterceptor, StatisticsJDBCInterceptor: They are obsolete; use Prometheus metrics or the access log instead.
+  - ShutdownInterceptor (`shutdown`): deprecated in 7.x. Membrane runs as a process or in a container that is stopped from outside (`docker stop`, Kubernetes, systemd). Nothing in the repository uses it.
+    - **Breaking**: configurations that contain `shutdown` fail at startup. Add a migration-guide entry.
+    - Related: `shutdown` calls `router.stop()`, which gives running exchanges a grace period. A SIGTERM does not: there is no JVM shutdown hook that stops the router, so open requests are cut off. Consider adding one together with the removal.
 - change all maven packages to membrane-api.io
   - Needs changes at maven central
 - global:
