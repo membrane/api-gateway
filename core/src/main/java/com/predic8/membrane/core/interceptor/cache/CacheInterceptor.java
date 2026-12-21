@@ -54,6 +54,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  *              </p>
  * @topic 9. Misc
  */
+@Deprecated(forRemoval = true)
 @MCElement(name="cache")
 public class CacheInterceptor extends AbstractInterceptor {
 
