@@ -256,8 +256,9 @@ public class SecurityValidator {
     private Stream<com.predic8.membrane.core.security.SecurityScheme> getSecuritySchemesOfType(Request<?> request, SecurityScheme schemeDefinition) {
         return switch (schemeDefinition.getType()) {
             case HTTP -> switch (String.valueOf(schemeDefinition.getScheme()).toLowerCase()) {
-                case "basic" -> getSecuritySchemes(request, BasicHttpSecurityScheme.class);
-                case "bearer" -> getSecuritySchemes(request, BearerHttpSecurityScheme.class);
+                // Like checkHttp, whose Request.hasScheme() goes through equals() and thus instanceof
+                case "basic" -> getSecuritySchemesInstanceOf(request, BasicHttpSecurityScheme.class);
+                case "bearer" -> getSecuritySchemesInstanceOf(request, BearerHttpSecurityScheme.class);
                 default -> Stream.empty();
             };
             case APIKEY -> getSecuritySchemes(request, ApiKeySecurityScheme.class);
@@ -276,5 +277,12 @@ public class SecurityValidator {
             return Stream.empty();
 
         return request.getSecuritySchemes().stream().filter(scheme -> scheme.getClass().equals(clazz));
+    }
+
+    private Stream<com.predic8.membrane.core.security.SecurityScheme> getSecuritySchemesInstanceOf(Request<?> request, Class<? extends com.predic8.membrane.core.security.SecurityScheme> clazz) {
+        if (request.getSecuritySchemes() == null)
+            return Stream.empty();
+
+        return request.getSecuritySchemes().stream().filter(clazz::isInstance);
     }
 }

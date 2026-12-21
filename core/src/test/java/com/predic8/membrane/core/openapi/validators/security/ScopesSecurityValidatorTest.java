@@ -100,6 +100,14 @@ public class ScopesSecurityValidatorTest extends AbstractValidatorTest {
     }
 
     @Test
+    void scopeOfBasicSchemeSubclassCounts() {
+        final var errors = validator.validate(Request.get().path("/v1/basic")
+                .securitySchemes(List.of(CLIENT_CREDENTIALS().scopes("read"), // for the global requirement
+                        new BasicHttpSecurityScheme() {}.scopes("admin"))));
+        assertEquals(0, errors.size());
+    }
+
+    @Test
     void jwtScopesSatisfyOAuth2Requirement() {
         final var errors = validator.validate(Request.get().path("/v1/finance")
                 .securitySchemes(List.of(new JWTSecurityScheme(Map.of("scp", "read finance"), "scp"))));
