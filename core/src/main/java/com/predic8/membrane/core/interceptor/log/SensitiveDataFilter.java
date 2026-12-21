@@ -119,6 +119,8 @@ public class SensitiveDataFilter {
     }
 
     String maskStartLine(Message msg) {
+        if (msg instanceof Response)
+            return msg.getStartLine();
         return maskQueryParameters(msg.getStartLine());
     }
 }
