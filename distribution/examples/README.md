@@ -2,10 +2,9 @@
 
 Have **10 minutes** and want to solve a task with Membrane? These hands-on examples are ready to run and explore.
 
-## [Deployment and Installation](deployment#deployment-and-installation)
+## Deployment and Installation
 
-* Docker 
-* As Windows service
+Docker is covered by the [Docker tutorial](../tutorials/docker). Other ways to deploy Membrane, such as a systemd or Windows service, are described on the [deployment page](https://www.membrane-api.io/deployment/index.html) of membrane-api.io.
 
 ## Scripting
 
