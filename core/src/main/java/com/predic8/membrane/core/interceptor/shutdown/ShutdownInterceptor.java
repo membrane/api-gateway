@@ -113,7 +113,13 @@ public class ShutdownInterceptor extends AbstractInterceptor {
             interrupted = true;
         }
         // Stop with the interrupt flag cleared: a set flag would cut short the wait for running exchanges.
-        getRouter().stop();
+        try {
+            getRouter().stop();
+        } catch (RuntimeException e) {
+            log.error("Router shutdown failed.", e);
+            // Released only after stop() has returned, so a retry can't overlap with this stop.
+            shutdownStarted.set(false);
+        }
         if (interrupted)
             Thread.currentThread().interrupt();
     }

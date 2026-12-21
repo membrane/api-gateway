@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.shutdown;
 
+import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.Router;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -105,6 +106,30 @@ class ShutdownInterceptorTest {
         verify(router, timeout(5000)).stop();
         Thread.sleep(300);
         verify(router, times(1)).stop();
+    }
+
+    @Test
+    void failedStopAllowsRetry() throws Exception {
+        doThrow(new IllegalStateException("simulated stop failure")).doNothing().when(router).stop();
+
+        assertEquals(202, handle(post("/shutdown").buildExchange()));
+        verify(router, timeout(5000)).stop();
+
+        // The flag is released only after stop() has failed, so a retry may still see 503 for a moment.
+        final var deadline = System.currentTimeMillis() + 5000;
+        var status = handle(post("/shutdown").buildExchange());
+        while (status != 202 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(20);
+            status = handle(post("/shutdown").buildExchange());
+        }
+
+        assertEquals(202, status);
+        verify(router, timeout(5000).times(2)).stop();
+    }
+
+    private int handle(Exchange exc) {
+        interceptor.handleRequest(exc);
+        return exc.getResponse().getStatusCode();
     }
 
     private void assertNoStop() throws InterruptedException {
