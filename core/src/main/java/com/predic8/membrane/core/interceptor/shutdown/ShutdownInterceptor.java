@@ -100,8 +100,13 @@ public class ShutdownInterceptor extends AbstractInterceptor {
         }
 
         log.info("Router shutdown requested by {}.", escapeControlCharsForLog(exc.getRemoteAddrIp()));
+        try {
+            Thread.ofPlatform().name("membrane-shutdown").start(this::stopRouterDelayed);
+        } catch (Throwable t) {
+            shutdownStarted.set(false); // No worker owns the trigger, so a later request may try again.
+            throw t;
+        }
         exc.setResponse(Response.accepted().body("Router shutdown procedure was started.").build());
-        Thread.ofPlatform().name("membrane-shutdown").start(this::stopRouterDelayed);
         return RETURN;
     }
 
@@ -117,7 +122,8 @@ public class ShutdownInterceptor extends AbstractInterceptor {
             getRouter().stop();
         } catch (RuntimeException e) {
             log.error("Router shutdown failed.", e);
-            // Released only after stop() has returned, so a retry can't overlap with this stop.
+        } finally {
+            // Released only after stop() has returned or thrown, so a retry can't overlap with this stop.
             shutdownStarted.set(false);
         }
         if (interrupted)

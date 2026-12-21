@@ -111,7 +111,16 @@ class ShutdownInterceptorTest {
     @Test
     void failedStopAllowsRetry() throws Exception {
         doThrow(new IllegalStateException("simulated stop failure")).doNothing().when(router).stop();
+        assertRetryAfterFailedStop();
+    }
 
+    @Test
+    void errorFromStopAllowsRetry() throws Exception {
+        doThrow(new NoClassDefFoundError("simulated stop failure")).doNothing().when(router).stop();
+        assertRetryAfterFailedStop();
+    }
+
+    private void assertRetryAfterFailedStop() throws Exception {
         assertEquals(202, handle(post("/shutdown").buildExchange()));
         verify(router, timeout(5000)).stop();
 
