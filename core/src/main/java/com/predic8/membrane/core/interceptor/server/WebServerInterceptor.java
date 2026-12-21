@@ -57,6 +57,7 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static java.lang.System.currentTimeMillis;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
 
 /**
  * @description Serves static files from a directory, a classpath location, or a URL, based on
@@ -362,28 +363,26 @@ public class WebServerInterceptor extends AbstractInterceptor {
             return null;
         }
         Collections.sort(children);
-        exc.setResponse(ok().contentType(TEXT_HTML).body(generateHtmlContent(children, determineBaseUri(exc, uri))).build());
+        exc.setResponse(ok().contentType(TEXT_HTML).body(generateHtmlContent(children, determineBaseUri(uri))).build());
         return RETURN;
     }
 
-    private String determineBaseUri(Exchange exc, String uri) {
-        if (uri.endsWith("/")) {
-            return "";
-        }
-
-        String base = exc.getOriginalRelativeURI();
-        int lastSlashPos = base.lastIndexOf('/');
-        if (lastSlashPos != -1) {
-            base = base.substring(lastSlashPos + 1);
-        }
-        return (base.isEmpty() ? "." : base) + "/";
+    /**
+     * The links in the index are relative to the requested directory. Without a trailing slash, the browser
+     * resolves them against the parent, so the directory's last segment is repeated. It is taken from the
+     * location, which is the request path without the query, and is already encoded. The leading {@code ./}
+     * keeps a segment like {@code a:b} from being read as a scheme.
+     */
+    private static String determineBaseUri(String uri) {
+        final var lastSegment = uri.substring(uri.lastIndexOf('/') + 1);
+        return lastSegment.isEmpty() ? "./" : "./" + lastSegment + "/";
     }
 
     private String generateHtmlContent(List<String> children, String baseUri) {
         StringBuilder sb = new StringBuilder();
         sb.append("<html><body><tt>");
         for (String child : children) {
-            sb.append(String.format("<a href=\"%s%s\">%s</a><br/>", baseUri, child, child));
+            sb.append("<a href=\"%s\">%s</a><br/>".formatted(escapeHtml4(baseUri + toLocation(child)), escapeHtml4(child)));
         }
         sb.append("</tt></body></html>");
         return sb.toString();
