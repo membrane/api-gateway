@@ -58,8 +58,11 @@ public class StreamInfo {
     /** The content-length the message declares, or -1. Accessed on the receiver thread only. */
     private long expectedContentLength = -1;
     private long receivedContentLength;
-    /** Whether we reset the stream because of a stream error the peer caused. Accessed on the receiver thread only. */
-    private boolean resetForStreamError;
+    /**
+     * Whether we reset the stream because of a stream error the peer caused. Set by the receiver thread, read by the
+     * frame sender in {@link #closeForResetAfterEndStream()}.
+     */
+    private volatile boolean resetForStreamError;
     /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
     private volatile boolean resetPeerAfterEndStream;
     @GuardedBy("this")
@@ -128,7 +131,7 @@ public class StreamInfo {
     }
 
     /** Marks the stream as reset because of a stream error the peer caused, see {@link #isResetForStreamError()}. */
-    void resetForStreamError() {
+    synchronized void resetForStreamError() {
         resetForStreamError = true;
     }
 
@@ -320,12 +323,13 @@ public class StreamInfo {
 
     /**
      * Called by the frame sender after it wrote our END_STREAM. Closes the stream if {@link #resetPeerAfterEndStream()}
-     * was asked for and the peer has not ended its side.
+     * was asked for and the peer has not ended its side. Not if a stream error was found meanwhile: its RST_STREAM is
+     * queued already, and it would be dropped for the closed stream (RFC 9113 §8.1.1).
      *
      * @return whether the stream was closed, so the frame sender has to write RST_STREAM(NO_ERROR)
      */
     synchronized boolean closeForResetAfterEndStream() {
-        if (!resetPeerAfterEndStream || state != StreamState.HALF_CLOSED_LOCAL)
+        if (!resetPeerAfterEndStream || resetForStreamError || state != StreamState.HALF_CLOSED_LOCAL)
             return false;
         closedByOurReset = true;
         setState(StreamState.CLOSED);

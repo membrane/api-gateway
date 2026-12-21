@@ -1032,9 +1032,12 @@ class Http2ClientTest {
 
                 final var second = callAsync(client);
                 readUntilFrame(peer.getInputStream(), TYPE_HEADERS);
-                peer.getOutputStream().write(headersFrame(3, 0x5, encoder, ":status", "200"));
+                // Refers to the dynamic table entry the dropped trailer added: decodable only if that block was decoded
+                peer.getOutputStream().write(headersFrame(3, 0x5, encoder, ":status", "200", "x-trailer", "a"));
                 peer.getOutputStream().flush();
-                assertEquals(200, second.get(2, TimeUnit.SECONDS).getStatusCode());
+                final var secondResponse = second.get(2, TimeUnit.SECONDS);
+                assertEquals(200, secondResponse.getStatusCode());
+                assertEquals("a", secondResponse.getHeader().getFirstValue("x-trailer"));
             }
         } finally {
             router.stop();

@@ -217,6 +217,22 @@ class StreamInfoTest {
     }
 
     /**
+     * A stream error found while the frame sender writes our END_STREAM, e.g. a malformed request trailer: its queued
+     * RST_STREAM, e.g. PROTOCOL_ERROR (RFC 9113 §8.1.1), is written instead of RST_STREAM(NO_ERROR). Closing the stream
+     * would have the frame sender drop it.
+     */
+    @Test
+    void streamErrorTakesPrecedenceOverResetAfterEndStream() throws Exception {
+        final var stream = openStreamWithSender();
+        stream.resetPeerAfterEndStream();
+        stream.resetForStreamError();
+        stream.sendEndStream();
+
+        assertFalse(stream.closeForResetAfterEndStream());
+        assertFalse(stream.isClosed());
+    }
+
+    /**
      * The receiver may have looked the stream up just before the frame sender closed it with RST_STREAM(CANCEL), e.g.
      * because the response body failed. HEADERS still in flight, e.g. response trailers, are ignored then (RFC 9113
      * §5.1), not a connection error that ends the other calls on the connection.
