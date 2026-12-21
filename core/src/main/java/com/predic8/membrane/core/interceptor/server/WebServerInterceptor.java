@@ -363,19 +363,31 @@ public class WebServerInterceptor extends AbstractInterceptor {
             return null;
         }
         Collections.sort(children);
-        exc.setResponse(ok().contentType(TEXT_HTML).body(generateHtmlContent(children, determineBaseUri(uri))).build());
+        exc.setResponse(ok().contentType(TEXT_HTML).body(generateHtmlContent(children, determineBaseUri(exc.getOriginalRelativeURI()))).build());
         return RETURN;
     }
 
     /**
-     * The links in the index are relative to the requested directory. Without a trailing slash, the browser
-     * resolves them against the parent, so the directory's last segment is repeated. It is taken from the
-     * location, which is the request path without the query, and is already encoded. The leading {@code ./}
-     * keeps a segment like {@code a:b} from being read as a scheme.
+     * The links in the index are relative to the directory the browser requested. Without a trailing slash, the
+     * browser resolves them against the parent, so the directory's last segment is repeated. It is taken from the
+     * original request path, without query and fragment, because a rewritten or decoded destination can name a
+     * different segment. That path is already encoded. The leading {@code ./} keeps a segment like {@code a:b}
+     * from being read as a scheme.
      */
-    private static String determineBaseUri(String uri) {
-        final var lastSegment = uri.substring(uri.lastIndexOf('/') + 1);
+    private static String determineBaseUri(String originalRelativeUri) {
+        final var end = indexOfQueryOrFragment(originalRelativeUri);
+        final var path = originalRelativeUri.substring(0, end);
+        final var lastSegment = path.substring(path.lastIndexOf('/') + 1);
         return lastSegment.isEmpty() ? "./" : "./" + lastSegment + "/";
+    }
+
+    private static int indexOfQueryOrFragment(String uri) {
+        for (var i = 0; i < uri.length(); i++) {
+            final var c = uri.charAt(i);
+            if (c == '?' || c == '#')
+                return i;
+        }
+        return uri.length();
     }
 
     private String generateHtmlContent(List<String> children, String baseUri) {
