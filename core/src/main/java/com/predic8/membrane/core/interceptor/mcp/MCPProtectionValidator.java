@@ -58,7 +58,7 @@ final class MCPProtectionValidator {
             root = OM.get().readTree(body);
         } catch (JsonProcessingException e) {
             log.debug("Invalid MCP JSON payload.", e);
-            return new ValidationError(null, false, 400, ERR_PARSE_ERROR, "Invalid JSON payload.");
+            return parseError();
         }
 
         if (root == null || !root.isObject()) {
@@ -131,6 +131,10 @@ final class MCPProtectionValidator {
             case MCPToolsCall.METHOD -> methods.isToolsCall();
             default -> methods.isNotifications() && method.startsWith("notifications/");
         };
+    }
+
+    static ValidationError parseError() {
+        return new ValidationError(null, false, 400, ERR_PARSE_ERROR, "Invalid JSON payload.");
     }
 
     private ValidationError invalidRequest(String message) {

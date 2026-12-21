@@ -25,14 +25,22 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.util.MessageUtil;
+import com.predic8.membrane.core.util.text.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 import java.util.Optional;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
@@ -181,6 +189,37 @@ public class JsonUtil {
             log.debug("Error reading JSON: {}", e.getMessage());
         }
         return empty();
+    }
+
+    /**
+     * Returns the decoded body of a JSON message as text. The encoding (UTF-8, UTF-16 or UTF-32) is
+     * detected from the content, see {@link TextUtil#detectEncoding(BufferedInputStream)}, and a
+     * <code>charset</code> parameter is ignored: JSON defines none (RFC 8259, section 11), and JSON
+     * parsers, e.g. Jackson, read the bytes the same way.
+     *
+     * Malformed byte sequences are rejected rather than replaced with U+FFFD, so the text is exactly what
+     * the bytes say.
+     *
+     * @throws InvalidJsonException if the body is not text in the detected encoding
+     * @throws ReadingBodyException if the body cannot be read or decoded
+     */
+    public static String getJsonText(Message msg) throws InvalidJsonException {
+        // getContent() refuses a body too large for one array, and the bytes are decoded in place, without a second copy
+        final var bytes = MessageUtil.getContent(msg);
+        final Charset charset;
+        final int start;
+        try (var in = new BufferedInputStream(new ByteArrayInputStream(bytes))) {
+            charset = TextUtil.detectEncoding(in);
+            start = bytes.length - in.available(); // after a byte order mark
+        } catch (IOException e) {
+            throw new ReadingBodyException(e, msg);
+        }
+        try {
+            // A new decoder reports malformed input instead of replacing it
+            return charset.newDecoder().decode(ByteBuffer.wrap(bytes, start, bytes.length - start)).toString();
+        } catch (CharacterCodingException e) {
+            throw new InvalidJsonException("Invalid JSON: malformed %s".formatted(charset.name()), e);
+        }
     }
 
     /**

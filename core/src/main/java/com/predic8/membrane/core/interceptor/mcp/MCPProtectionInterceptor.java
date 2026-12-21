@@ -14,6 +14,9 @@
 
 package com.predic8.membrane.core.interceptor.mcp;
 
+import static com.predic8.membrane.core.util.json.JsonUtil.getJsonText;
+import static com.predic8.membrane.core.interceptor.mcp.MCPProtectionValidator.parseError;
+import com.predic8.membrane.core.util.json.InvalidJsonException;
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -34,6 +37,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import jakarta.activation.MimeType;
+import jakarta.activation.MimeTypeParseException;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -146,7 +152,13 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
             ), false);
         }
 
-        String body = exc.getRequest().getBodyAsStringDecoded();
+        final String body;
+        try {
+            body = getJsonText(exc.getRequest());
+        } catch (InvalidJsonException e) {
+            log.debug("Invalid MCP JSON payload.", e);
+            return reject(exc, parseError(), false);
+        }
         ValidationError error = getValidator().validate(body);
         if (error == null) {
             final var toolsList = toolsListRequest(body);
@@ -201,9 +213,24 @@ public class MCPProtectionInterceptor extends AbstractInterceptor {
     }
 
     private void filterJson(Response response) throws JsonProcessingException {
-        final var message = readSingleValue(response.getBodyAsStringDecoded());
+        final var message = readSingleValue(getJsonText(response));
         if (removeDeniedTools(message)) {
             response.setBodyContent(OM.get().writeValueAsBytes(message));
+            removeJsonCharset(response);
+        }
+    }
+
+    // Jackson writes UTF-8 regardless of the upstream charset.
+    private static void removeJsonCharset(Response response) {
+        final var header = response.getHeader();
+        try {
+            final var type = new MimeType(header.getContentType());
+            if (type.getParameter("charset") != null) {
+                type.removeParameter("charset");
+                header.setContentType(type.toString());
+            }
+        } catch (MimeTypeParseException ignored) {
+            // isJSON() accepts malformed parameters only when no charset is declared.
         }
     }
 
