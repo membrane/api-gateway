@@ -27,6 +27,7 @@ import com.predic8.membrane.core.interceptor.server.WSDLPublisherInterceptor;
 import com.predic8.membrane.core.interceptor.soap.WebServiceExplorerInterceptor;
 import com.predic8.membrane.core.openapi.util.UriUtil;
 import com.predic8.membrane.core.resolver.HTTPSchemaResolver;
+import com.predic8.membrane.core.resolver.OriginScopedSchemaResolver;
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
@@ -40,6 +41,7 @@ import org.jetbrains.annotations.NotNull;
 import java.net.MalformedURLException;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.util.List;
 import java.util.regex.Matcher;
 
 import static com.predic8.membrane.core.interceptor.InterceptorUtil.moveToFirstPosition;
@@ -92,6 +94,7 @@ public class SOAPProxy extends AbstractServiceProxy {
     protected String resolvedWsdl;
     protected String portName;
     protected HttpClientConfiguration httpClientConfig;
+    protected List<String> importOrigins = List.of();
     protected String serviceName;
 
     // set during initialization
@@ -103,11 +106,7 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     @Override
     public void init() {
-        resolverMap = router.getResolverMap();
-        if (httpClientConfig != null) {
-            resolverMap = resolverMap.clone();
-            resolverMap.addSchemaResolver(new HTTPSchemaResolver(router.getHttpClientFactory().createClient(httpClientConfig)));
-        }
+        resolverMap = createResolverMap();
         configureFromWSDL();
         super.init(); // Must be called last! Otherwise, SSL will not be configured!
 
@@ -118,6 +117,28 @@ public class SOAPProxy extends AbstractServiceProxy {
                 vi.setSoapProxy(this);
             }
         }
+    }
+
+    /**
+     * The client from {@code httpClientConfig} may send credentials or a client certificate. It is used only for the
+     * origin of the WSDL and for {@code importOrigins}. Imports from other origins, including plain HTTP on the WSDL's
+     * host, use the router's client.
+     */
+    private ResolverMap createResolverMap() {
+        final var routerResolverMap = router.getResolverMap();
+        if (httpClientConfig == null) {
+            if (!importOrigins.isEmpty())
+                throw new ConfigurationException("importOrigins only takes effect with an httpClientConfig. Add one or remove importOrigins.");
+            return routerResolverMap;
+        }
+        final var scoped = OriginScopedSchemaResolver.create(resolveWsdlLocation(), importOrigins,
+                new HTTPSchemaResolver(router.getHttpClientFactory().createClient(httpClientConfig)),
+                routerResolverMap.getHTTPSchemaResolver());
+        if (scoped.isEmpty())
+            return routerResolverMap;
+        final var map = routerResolverMap.clone();
+        map.addSchemaResolver(scoped.get());
+        return map;
     }
 
     protected void configureFromWSDL() {
@@ -308,11 +329,40 @@ public class SOAPProxy extends AbstractServiceProxy {
     /**
      * @description HTTP client settings used when fetching the WSDL document. Use this to configure
      * timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
+     * The settings apply only to the origin (scheme, host and port) of the WSDL and to <code>importOrigins</code>.
+     * Imported WSDLs and schemas on other origins, including plain HTTP on the same host, are fetched with
+     * the default HTTP client, without these settings.
      * See tutorials/soap/80-Secured-WSDL.yaml.
      */
     @MCChildElement
     public void setWsdlHttpClientConfig(HttpClientConfiguration httpClientConfig) {
         this.httpClientConfig = httpClientConfig;
+    }
+
+    public List<String> getImportOrigins() {
+        return importOrigins;
+    }
+
+    /**
+     * @description Further origins (scheme, host and optional port) from which imported WSDLs and schemas are
+     * loaded with <code>httpClientConfig</code>, e.g. when the schemas are on a server of their own that needs the
+     * same credentials. The origin of the WSDL itself is always included. An origin has no path, and
+     * <code>https://example.com</code> does not include <code>http://example.com</code>.
+     * Needs <code>httpClientConfig</code>.
+     * @default (only the origin of the WSDL)
+     * @example [https://schemas.example.com, https://wsdl.example.com:8443]
+     */
+    @MCChildElement(allowForeign = true, order = 1)
+    public void setImportOrigins(List<String> importOrigins) {
+        final var origins = importOrigins != null ? importOrigins : List.<String>of();
+        for (final var origin : origins) {
+            try {
+                OriginScopedSchemaResolver.parseOrigin(origin);
+            } catch (IllegalArgumentException e) {
+                throw new ConfigurationException("Invalid entry in importOrigins: " + e.getMessage());
+            }
+        }
+        this.importOrigins = List.copyOf(origins);
     }
 
     public String getServiceName() {

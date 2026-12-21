@@ -15,8 +15,11 @@ package com.predic8.membrane.core.proxies;
 
 import com.predic8.membrane.core.config.Path;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.authentication.BasicAuthenticationInterceptor;
+import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.interceptor.templating.StaticInterceptor;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
@@ -24,6 +27,8 @@ import com.predic8.membrane.core.openapi.serviceproxy.APIProxyKey;
 import com.predic8.membrane.core.openapi.util.OpenAPITestUtils;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.transport.http.client.AuthenticationConfiguration;
+import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,14 +41,18 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.predic8.membrane.core.http.Header.AUTHORIZATION;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
 import static io.restassured.filter.log.LogDetail.ALL;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -226,5 +235,135 @@ public class SOAPProxyTest {
             assertEquals(200, response.statusCode(), response.body());
         }
         assertEquals(expectedBackendPath, backendUri.get());
+    }
+
+    @Test
+    void wsdlCredentialsAreSentOnlyToTheOriginOfTheWsdl() throws Exception {
+        assertNull(authorizationSeenByOtherOrigin(List.of()));
+    }
+
+    @Test
+    void wsdlCredentialsAreSentToImportOrigins() throws Exception {
+        assertEquals("Basic YWxpY2U6c2VjcmV0", authorizationSeenByOtherOrigin(List.of("http://localhost:%d")));
+    }
+
+    @Test
+    void importOriginsNeedAnHttpClientConfig() throws Exception {
+        proxy.setWsdl("classpath:/ws/cities.wsdl");
+        proxy.setImportOrigins(List.of("https://schemas.example.com"));
+        router.add(proxy);
+        assertThrows(ConfigurationException.class, () -> router.start());
+    }
+
+    @Test
+    void anImportOriginWithAPathIsAConfigurationError() {
+        assertThrows(ConfigurationException.class, () -> proxy.setImportOrigins(List.of("https://schemas.example.com/schemas")));
+    }
+
+    /**
+     * Starts the proxy with a protected WSDL that imports one schema from its own origin and one from another origin.
+     *
+     * @param importOrigins {@code %d} is replaced by the port of the other origin.
+     * @return the Authorization header the other origin received.
+     */
+    private String authorizationSeenByOtherOrigin(List<String> importOrigins) throws Exception {
+        final var importPorts = freePorts(2);
+        final var wsdlPort = importPorts[0];
+        final var otherPort = importPorts[1];
+        final var authorization = new AtomicReference<String>();
+        final var otherOriginCalled = new AtomicReference<>(false);
+
+        final var importRouter = new DefaultRouter();
+        try {
+            importRouter.add(metadataServer(wsdlPort, protectedWsdl(wsdlPort, otherPort), true, null, null));
+            importRouter.add(metadataServer(otherPort, null, false, authorization, otherOriginCalled));
+            importRouter.start();
+
+            proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
+            proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+            proxy.setImportOrigins(importOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
+            router.add(proxy);
+            router.start();
+
+            assertTrue(proxy.isActive(), proxy.getErrorState());
+            assertTrue(otherOriginCalled.get(), "The schema on the other origin was not fetched.");
+            return authorization.get();
+        } finally {
+            importRouter.stop();
+        }
+    }
+
+    /**
+     * Serves {@code wsdl} at /service.wsdl and a schema at every other path. Records the Authorization header.
+     */
+    private static APIProxy metadataServer(int port, String wsdl, boolean requireAuthentication,
+                                           AtomicReference<String> authorization, AtomicReference<Boolean> called) {
+        final var api = new APIProxy();
+        api.setKey(new APIProxyKey(port));
+        if (requireAuthentication) {
+            final var user = new StaticUserDataProvider.UserConfig();
+            user.setUsername("alice");
+            user.setPassword("secret");
+            final var basicAuth = new BasicAuthenticationInterceptor();
+            basicAuth.setUsers(List.of(user));
+            api.getFlow().add(basicAuth);
+        }
+        api.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                if (called != null)
+                    called.set(true);
+                if (authorization != null)
+                    authorization.set(exc.getRequest().getHeader().getFirstValue(AUTHORIZATION));
+                final var body = exc.getRequest().getUri().startsWith("/service.wsdl") ? wsdl : schema(port);
+                exc.setResponse(Response.ok().contentType(TEXT_XML).body(body).build());
+                return RETURN;
+            }
+        });
+        return api;
+    }
+
+    private static String schema(int port) {
+        return """
+                <xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" targetNamespace="http://example.com/%d">
+                    <xsd:element name="e%d" type="xsd:string"/>
+                </xsd:schema>
+                """.formatted(port, port);
+    }
+
+    /**
+     * Imports one schema from its own origin and one from {@code otherPort}.
+     */
+    private static String protectedWsdl(int wsdlPort, int otherPort) {
+        return """
+                <wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+                                  xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://example.com/service"
+                                  targetNamespace="http://example.com/service">
+                    <wsdl:types>
+                        <xsd:schema targetNamespace="http://example.com/service">
+                            <xsd:import namespace="http://example.com/%2$d" schemaLocation="same.xsd"/>
+                            <xsd:import namespace="http://example.com/%1$d" schemaLocation="http://localhost:%1$d/other.xsd"/>
+                        </xsd:schema>
+                    </wsdl:types>
+                    <wsdl:portType name="PortType"/>
+                    <wsdl:binding name="Binding" type="tns:PortType">
+                        <soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+                    </wsdl:binding>
+                    <wsdl:service name="Service">
+                        <wsdl:port name="Port" binding="tns:Binding">
+                            <soap:address location="http://localhost:%1$d/service"/>
+                        </wsdl:port>
+                    </wsdl:service>
+                </wsdl:definitions>
+                """.formatted(otherPort, wsdlPort);
+    }
+
+    private static HttpClientConfiguration clientConfigWithCredentials() {
+        final var authentication = new AuthenticationConfiguration();
+        authentication.setUsername("alice");
+        authentication.setPassword("secret");
+        final var config = new HttpClientConfiguration();
+        config.setAuthentication(authentication);
+        return config;
     }
 }
