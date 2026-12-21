@@ -82,6 +82,9 @@ class Http2ClientTest {
     /** DATA frame on stream 1 without END_STREAM, carrying "ab". */
     private static final byte[] DATA_1_AB = {0, 0, 2, 0x0, 0, 0, 0, 0, 1, 'a', 'b'};
 
+    /** Empty CONTINUATION frame on stream 1 with END_HEADERS. */
+    private static final byte[] CONTINUATION_1_END_HEADERS = {0, 0, 0, 0x9, 0x4, 0, 0, 0, 1};
+
     /** SETTINGS frame with MAX_CONCURRENT_STREAMS = 1. */
     private static final byte[] SETTINGS_MAX_CONCURRENT_STREAMS_1 = {0, 0, 6, 0x4, 0, 0, 0, 0, 0, 0, 0x3, 0, 0, 0, 1};
 
@@ -989,6 +992,49 @@ class Http2ClientTest {
                 });
 
                 assertEquals(ERROR_CANCEL, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A trailer whose header block is still being read when the call is cancelled, here because its body fails: the
+     * cancel closes the stream and detaches the response. The rest of the block is dropped (RFC 9113 §5.1), and the
+     * connection stays usable for other calls.
+     */
+    @Test
+    void trailerOfStreamCancelledWhileItsBlockIsReadIsIgnored() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var encoder = new Encoder(4096);
+                final var call = callAsync(client);
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200);
+                peer.getOutputStream().write(DATA_1_AB);
+                // The trailer without END_HEADERS: the receiver waits for its CONTINUATION
+                peer.getOutputStream().write(headersFrame(1, 0x1, encoder, "x-trailer", "a"));
+                peer.getOutputStream().flush();
+                final var response = call.get(2, TimeUnit.SECONDS);
+
+                assertThrows(ReadingBodyException.class, () -> {
+                    response.getBody().readUpTo(1);
+                    response.getBody().getContent();
+                });
+                assertEquals(ERROR_CANCEL, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+                peer.getOutputStream().write(CONTINUATION_1_END_HEADERS);
+                peer.getOutputStream().flush();
+
+                final var second = callAsync(client);
+                readUntilFrame(peer.getInputStream(), TYPE_HEADERS);
+                peer.getOutputStream().write(headersFrame(3, 0x5, encoder, ":status", "200"));
+                peer.getOutputStream().flush();
+                assertEquals(200, second.get(2, TimeUnit.SECONDS).getStatusCode());
             }
         } finally {
             router.stop();
