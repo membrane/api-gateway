@@ -54,7 +54,7 @@ public class ScopesSecurityValidatorTest extends AbstractValidatorTest {
     @Test
     void simpleMissingAllScopes() {
         ValidationErrors errors = validator.validate(Request.get().path("/v1/finance-and-write").securitySchemes(List.of(CLIENT_CREDENTIALS())));
-        assertEquals(3,errors.size());
+        assertEquals(2,errors.size());
     }
 
     @Test
@@ -102,9 +102,29 @@ public class ScopesSecurityValidatorTest extends AbstractValidatorTest {
     @Test
     void scopeOfBasicSchemeSubclassCounts() {
         final var errors = validator.validate(Request.get().path("/v1/basic")
-                .securitySchemes(List.of(CLIENT_CREDENTIALS().scopes("read"), // for the global requirement
-                        new BasicHttpSecurityScheme() {}.scopes("admin"))));
+                .securitySchemes(List.of(new BasicHttpSecurityScheme() {}.scopes("admin"))));
         assertEquals(0, errors.size());
+    }
+
+    @Test
+    void operationSecurityReplacesGlobalSecurity() {
+        // The global requirement asks for scope "read", /finance only for "finance"
+        final var errors = validator.validate(Request.get().path("/v1/finance")
+                .securitySchemes(List.of(CLIENT_CREDENTIALS().scopes("finance"))));
+        assertEquals(0, errors.size());
+    }
+
+    @Test
+    void globalSecurityAppliesToOperationWithoutSecurity() {
+        final var errors = validator.validate(Request.get().path("/v1/no-scope")
+                .securitySchemes(List.of(CLIENT_CREDENTIALS())));
+        assertEquals(1, errors.size());
+        assertTrue(errors.getFirst().getMessage().contains("scope read"));
+    }
+
+    @Test
+    void emptyOperationSecurityMakesOperationPublic() {
+        assertEquals(0, validator.validate(Request.get().path("/v1/public")).size());
     }
 
     @Test

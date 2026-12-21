@@ -51,9 +51,10 @@ public class SecurityValidator {
 
         ctx = ctx.statusCode(403); // Forbidden
 
-        ValidationErrors errors = checkGlobalSecurity(ctx, request);
-        errors.add(checkOperationSecurity(ctx, operation, request));
-        return errors;
+        // The security of an operation replaces the global one, an empty list makes the operation public
+        if (operation.getSecurity() != null)
+            return checkOperationSecurity(ctx, operation, request);
+        return checkGlobalSecurity(ctx, request);
     }
 
     private ValidationErrors checkGlobalSecurity(ValidationContext ctx, Request<?> request) {

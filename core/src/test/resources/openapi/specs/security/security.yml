@@ -30,6 +30,12 @@ paths:
       responses:
         '200':
           description: OK
+  /public:
+    get:
+      security: []
+      responses:
+        '200':
+          description: OK
   /exclusive-apikey:
     get:
       security:

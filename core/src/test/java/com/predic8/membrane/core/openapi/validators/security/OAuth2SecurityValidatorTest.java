@@ -59,6 +59,11 @@ public class OAuth2SecurityValidatorTest extends AbstractSecurityValidatorTest {
     }
 
     @Test
+    void operationScopesReplaceGlobalScopes() throws Exception {
+        assertEquals(CONTINUE, interceptor.handleRequest(getExchange(METHOD_POST, "/write-pet", CLIENT_CREDENTIALS().scopes("write:pets"))));
+    }
+
+    @Test
     void globalScopes() throws Exception {
         assertEquals(CONTINUE, interceptor.handleRequest(getExchange(METHOD_GET, "/get-pet", CLIENT_CREDENTIALS().scopes("read:pets"))));
     }
