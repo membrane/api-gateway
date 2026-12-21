@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.transport.http.client.protocol;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.transport.http.Connection;
@@ -65,8 +66,7 @@ class Http1ProtocolHandlerTest {
         @ParameterizedTest
         @ValueSource(strings = {"Upgrade", "upgrade", "keep-alive, Upgrade", "Upgrade, keep-alive"})
         void webSocketUpgradeIsRecognized(String connection) throws Exception {
-            final var exc = get("/ws").buildExchange();
-            exc.setProperty(ALLOW_WEBSOCKET, TRUE);
+            final var exc = webSocketUpgrade();
             exc.setResponse(switchingProtocols(connection, "websocket"));
 
             handler.checkUpgradeResponse(exc);
@@ -95,6 +95,76 @@ class Http1ProtocolHandlerTest {
             assertNull(exc.getProperty(UPGRADED_PROTOCOL));
         }
 
+        /**
+         * A server may only switch to a protocol the client asked for (RFC 9110 §7.8). What follows a 101 is not
+         * HTTP, so the connection cannot be used for the next request.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\n\r\n"})
+        void switchNotAskedForIsRejected(String response) throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(response), new CollectingOutputStream());
+            final var exc = get("/foo").buildExchange();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection(), "a closed connection must not be reused");
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        @Test
+        void switchToAnotherProtocolThanAllowedIsRejected() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"), new CollectingOutputStream());
+            final var exc = webSocketUpgrade();
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        /**
+         * A plugin after the one that allowed the upgrade may remove it from the request: the flag alone does not
+         * accept the backend's switch.
+         */
+        @Test
+        void switchAllowedButNotAskedForIsRejected() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"), new CollectingOutputStream());
+            final var exc = get("/ws").buildExchange();
+            exc.setProperty(ALLOW_WEBSOCKET, TRUE);
+            exc.setTargetConnection(ct.con());
+
+            assertThrows(MalformedHeaderException.class, () -> handler.handle(exc, ct, new HostColonPort("localhost", 8080)));
+
+            verify(ct.con()).close();
+            assertNull(exc.getTargetConnection());
+            assertNull(exc.getProperty(UPGRADED_PROTOCOL));
+        }
+
+        @Test
+        void allowedSwitchKeepsConnection() throws Exception {
+            final var ct = getConnectionType(getInputStreamFor("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"), new CollectingOutputStream());
+            final var exc = webSocketUpgrade();
+            exc.setTargetConnection(ct.con());
+
+            handler.handle(exc, ct, new HostColonPort("localhost", 8080));
+
+            verify(ct.con(), never()).close();
+            assertSame(ct.con(), exc.getTargetConnection());
+            assertEquals("websocket", exc.getProperty(UPGRADED_PROTOCOL, String.class));
+        }
+
+        private static Exchange webSocketUpgrade() throws Exception {
+            final var exc = get("/ws").header(CONNECTION, UPGRADE).header(UPGRADE, "websocket").buildExchange();
+            exc.setProperty(ALLOW_WEBSOCKET, TRUE);
+            return exc;
+        }
+
         private static Response switchingProtocols(String connection, String upgrade) {
             final var res = new Response();
             res.setStatusCode(101);
@@ -118,27 +188,39 @@ class Http1ProtocolHandlerTest {
             assertEquals(METHOD_CONNECT, exc.getProperty(UPGRADED_PROTOCOL, String.class));
         }
 
-        @Test
-        void connectThroughProxyAccepted() throws Exception {
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "",
+                "HTTP/1.1 103 Early Hints\r\n\r\n",
+                "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n"
+        })
+        void connectThroughProxyAccepted(String interim) throws Exception {
             OutgoingConnectionType ct = getConnectionType(
-                    getInputStreamFor("HTTP/1.1 200 Connection established\r\n\r\n"), new CollectingOutputStream());
+                    getInputStreamFor(interim + "HTTP/1.1 200 Connection established\r\n\r\nX"), new CollectingOutputStream());
             Exchange exc = sendConnectThroughProxy(ct);
 
             assertEquals(200, exc.getResponse().getStatusCode());
             assertEquals(METHOD_CONNECT, exc.getProperty(UPGRADED_PROTOCOL, String.class));
             // The connection is handed over to the stream pump, so it must stay open.
             verify(ct.con(), never()).close();
+            assertEquals('X', ct.con().in.read());
         }
 
         /**
          * A proxy refusing the tunnel must not be reported to the client as a working tunnel. As no
-         * tunnel is set up, nothing downstream owns the connection to the proxy - it has to be closed here.
+         * tunnel is set up, nothing downstream owns the connection to the proxy - it has to be closed here. Only a 2xx
+         * sets up a tunnel (RFC 9110, section 9.3.6): a 1xx, such as a 101 the proxy was not asked for, does not.
          */
-        @Test
-        void connectThroughProxyRejected() throws Exception {
-            OutgoingConnectionType ct = getConnectionType(
-                    getInputStreamFor("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"), new CollectingOutputStream());
-            Exchange exc = sendConnectThroughProxy(ct);
+        @ParameterizedTest
+        @ValueSource(strings = {
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 403 Forbidden\r\n\r\n",
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n",
+                "HTTP/1.1 100 Continue\r\n\r\n",
+        })
+        void connectThroughProxyRejected(String response) throws Exception {
+            final var ct = getConnectionType(getInputStreamFor(response), new CollectingOutputStream());
+            final var exc = sendConnectThroughProxy(ct);
 
             assertEquals(502, exc.getResponse().getStatusCode());
             assertNull(exc.getProperty(UPGRADED_PROTOCOL, String.class), "no tunnel was established");
