@@ -62,7 +62,7 @@
     - Request validation and hardening:
       - `methodValidator` (`uppercaseMethodValidator`, `knownMethodValidator`, `rfc9110MethodValidator`, `defaultMethodValidator`): `maxLength`, `allowTrace: false` → 501
       - Limit the size of requests and responses; transport limits (header and body sizes, timeouts)
-      - `jsonProtection` before `openapi`, so `patternProperties` can't be abused for ReDoS
+      - `jsonProtection` before `openapi`: `maxKeyLength` (default 256) rejects long JSON body keys before `patternProperties` regexes run against them. This limits ReDoS but doesn't rule it out, and it does not cover query parameter, form or multipart field names; decide whether those need a limit too.
       - `..` in the `rewriter`
     - Configuration management:
       - Properties and environment variables (`${env.X}`), secrets not in the file
