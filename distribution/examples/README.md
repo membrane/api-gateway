@@ -59,6 +59,7 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 
 ## [Legacy Integration for XML and Web Services](web-services-soap#web-services-soap)
 
+* [XML validation and XSLT transformation](../tutorials/xml)
 
 ### [Web Services with SOAP](web-services-soap#web-services-soap)
 
