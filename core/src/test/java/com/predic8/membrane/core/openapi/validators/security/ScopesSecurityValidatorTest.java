@@ -18,12 +18,14 @@ package com.predic8.membrane.core.openapi.validators.security;
 
 import com.predic8.membrane.core.openapi.model.*;
 import com.predic8.membrane.core.openapi.validators.*;
+import com.predic8.membrane.core.security.*;
 import org.junit.jupiter.api.*;
 
 import java.util.*;
 
 import static com.predic8.membrane.core.openapi.serviceproxy.APIProxy.SECURITY;
 import static com.predic8.membrane.core.openapi.serviceproxy.APIProxy.X_MEMBRANE_VALIDATION;
+import static com.predic8.membrane.core.security.ApiKeySecurityScheme.In.HEADER;
 import static com.predic8.membrane.core.security.OAuth2SecurityScheme.CLIENT_CREDENTIALS;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,5 +68,41 @@ public class ScopesSecurityValidatorTest extends AbstractValidatorTest {
         ValidationErrors errors = validator.validate(Request.get().path("/v1/finance")
                 .securitySchemes(List.of(CLIENT_CREDENTIALS().scopes("read", "finance", "development"))));
         assertEquals(0,errors.size());
+    }
+
+    @Test
+    void scopesOfEachSchemeAreTakenFromThatScheme() {
+        final var errors = validator.validate(Request.get().path("/v1/oauth2-and-apikey")
+                .securitySchemes(List.of(CLIENT_CREDENTIALS().scopes("read", "oauth_user"),
+                        new ApiKeySecurityScheme(HEADER, "X-API-KEY").scopes("api_user"))));
+        assertEquals(0, errors.size());
+    }
+
+    @Test
+    void scopeOfAnotherSchemeDoesNotCount() {
+        // Each scope is only granted by the other scheme
+        final var errors = validator.validate(Request.get().path("/v1/oauth2-and-apikey")
+                .securitySchemes(List.of(CLIENT_CREDENTIALS().scopes("read", "api_user"),
+                        new ApiKeySecurityScheme(HEADER, "X-API-KEY").scopes("oauth_user"))));
+        assertEquals(2, errors.size());
+        assertTrue(errors.stream().anyMatch(e -> e.getMessage().contains("scope oauth_user")));
+        assertTrue(errors.stream().anyMatch(e -> e.getMessage().contains("scope api_user")));
+    }
+
+    @Test
+    void apiKeyScopeDoesNotSatisfyOAuth2Requirement() {
+        // The API key grants "read", which the global requirement asks of the OAuth2 scheme
+        final var errors = validator.validate(Request.get().path("/v1/no-scope")
+                .securitySchemes(List.of(CLIENT_CREDENTIALS(),
+                        new ApiKeySecurityScheme(HEADER, "X-API-KEY").scopes("read"))));
+        assertEquals(1, errors.size());
+        assertTrue(errors.getFirst().getMessage().contains("scope read"));
+    }
+
+    @Test
+    void jwtScopesSatisfyOAuth2Requirement() {
+        final var errors = validator.validate(Request.get().path("/v1/finance")
+                .securitySchemes(List.of(new JWTSecurityScheme(Map.of("scp", "read finance"), "scp"))));
+        assertEquals(0, errors.size());
     }
 }
