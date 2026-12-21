@@ -57,6 +57,8 @@ public class StreamInfo {
     private long receivedContentLength;
     /** Whether we reset the stream because of a stream error the peer caused. Accessed on the receiver thread only. */
     private boolean resetForStreamError;
+    /** Whether the stream carries a HEAD request we sent, whose response has no content. */
+    private volatile boolean headRequest;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -91,6 +93,14 @@ public class StreamInfo {
 
     void expectContentLength(long contentLength) {
         expectedContentLength = contentLength;
+    }
+
+    void setHeadRequest(boolean headRequest) {
+        this.headRequest = headRequest;
+    }
+
+    boolean isHeadRequest() {
+        return headRequest;
     }
 
     /**

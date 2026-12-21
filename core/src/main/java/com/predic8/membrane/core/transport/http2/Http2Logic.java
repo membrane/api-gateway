@@ -687,7 +687,7 @@ public class Http2Logic {
                 }
             } else {
                 regularFieldReceived[0] = true;
-                if (request instanceof Request && isConnectionSpecific(key, val)) {
+                if (isConnectionSpecific(key, val)) {
                     malformedField[0] = true;
                     return;
                 }
@@ -731,6 +731,10 @@ public class Http2Logic {
 
         if (!isTrailer && request instanceof Request req && !malformedField[0]
                 && (!hasRequiredPseudoHeaders(req.getMethod(), pseudoHeaders) || !expectContentLength(streamInfo, header, headers.isEndStream())))
+            malformedField[0] = true;
+
+        if (!isTrailer && request instanceof Response response && !malformedField[0]
+                && !expectResponseContentLength(streamInfo, response, header, headers.isEndStream()))
             malformedField[0] = true;
 
         // Trailers end the message: HEADERS without END_STREAM after it make it malformed (RFC 9113 §8.1).
@@ -871,6 +875,25 @@ public class Http2Logic {
             return false;
         streamInfo.expectContentLength(contentLength);
         return true;
+    }
+
+    /**
+     * Checks the response's content-length as {@link #expectContentLength(StreamInfo, Header, boolean)} does a
+     * request's. A response without content, to HEAD or with a 1xx, 204 or 304 status, may declare the
+     * content-length a GET would get (RFC 9113 &sect;8.1.1, RFC 9110 &sect;8.6): only its syntax is checked then.
+     *
+     * @return false if the content-length is invalid, or the response declares content but ends with its headers
+     */
+    private static boolean expectResponseContentLength(StreamInfo streamInfo, Response response, Header header, boolean endStream) {
+        final var status = response.getStatusCode();
+        if (!streamInfo.isHeadRequest() && status >= 200 && status != 204 && status != 304)
+            return expectContentLength(streamInfo, header, endStream);
+        try {
+            header.getContentLength();
+            return true;
+        } catch (MalformedHeaderException e) {
+            return false;
+        }
     }
 
     /**
