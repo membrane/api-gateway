@@ -34,6 +34,7 @@ import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_RESPONSE_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 /**
  * @description <p>Detects SQL injection patterns in incoming requests and blocks them before they reach the backend.
@@ -125,6 +126,13 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
                 // warn never blocks: log it and scan as before, by the first Content-Type line.
                 log.info("{} with several Content-Type header fields or one that does not parse, but onDetect=warn, passing through", flow);
             }
+            if (carriesContent(exc, flow, message) && SqlInjectionProtection.scansBody(message) && !canDecode(message)) {
+                if (onDetect == OnDetect.BLOCK)
+                    return rejectUndecodableContentEncoding(exc, flow, message);
+                // warn never blocks: log it and scan the encoded body as before.
+                log.info("{} with a Content-Encoding that cannot be decoded ({}), but onDetect=warn, passing through",
+                        flow, contentCodings(message));
+            }
 
             final var hit = protection.scan(message);
             if (hit.isEmpty())
@@ -204,6 +212,34 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
     }
 
     /**
+     * Membrane decodes a single gzip, deflate or br coding. For any other coding, e.g. <code>zstd</code> or
+     * <code>gzip, gzip</code>, the scanner would only get the encoded bytes, so the content cannot be inspected.
+     * <code>identity</code> means not encoded (RFC 9110, section 8.4.1).
+     */
+    private static boolean canDecode(Message message) {
+        return message.getHeader().getContentCodings().stream().allMatch("identity"::equalsIgnoreCase)
+               || message.isContentEncodingDecoded();
+    }
+
+    private static String contentCodings(Message message) {
+        return escapeControlCharsForLog(String.join(", ", message.getHeader().getContentCodings()));
+    }
+
+    /**
+     * A body Membrane cannot decode cannot be scanned. With <code>onDetect: warn</code> it is only logged.
+     */
+    private Outcome rejectUndecodableContentEncoding(Exchange exc, Flow flow, Message message) {
+        final var request = flow == Flow.REQUEST;
+        log.info("Rejected {} with a Content-Encoding that cannot be decoded: {}", flow, contentCodings(message));
+        user(router.getConfiguration().isProduction(), getDisplayName())
+                .title((request ? "Request" : "Response") + " rejected by SQL injection protection")
+                .status(request ? 400 : 502)
+                .detail("The Content-Encoding cannot be decoded for inspection: only a single gzip, deflate or br coding is supported.")
+                .buildAndSetResponse(exc);
+        return ABORT;
+    }
+
+    /**
      * @description CRS paranoia level (1-4). Higher levels enable more rules: more aggressive detection at the
      * cost of more false positives. Level 1 is recommended for most APIs.
      * @default 1
@@ -237,8 +273,12 @@ public class SqlInjectionProtectionInterceptor extends AbstractInterceptor {
      * @description What to do on detection: <code>block</code> rejects a detected request with HTTP 400 and a
      * detected response with HTTP 502; <code>warn</code> only logs, allowing the message through (useful while tuning).
      * The same applies to a body with several Content-Type header fields, or with one whose type does not parse
-     * or that declares a charset among parameters that do not parse, and to a JSON body that exceeds the JSON read
-     * limits (<code>configuration: jsonLimits</code>), which cannot be inspected.
+     * or that declares a charset among parameters that do not parse, and to a JSON body that exceeds the JSON
+     * read limits (<code>configuration: jsonLimits</code>).
+     * For scanned JSON, form and text bodies, this setting also applies to unsupported Content-Encoding values.
+     * Membrane supports a single <code>gzip</code> (including its alias <code>x-gzip</code>), <code>deflate</code>
+     * or <code>br</code> coding. A header containing only <code>identity</code> values means no encoding.
+     * The Content-Encoding check skips binary bodies and images.
      * @default block
      */
     @MCAttribute

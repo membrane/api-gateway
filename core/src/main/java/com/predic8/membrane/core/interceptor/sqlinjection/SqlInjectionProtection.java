@@ -15,20 +15,19 @@
 package com.predic8.membrane.core.interceptor.sqlinjection;
 
 import com.predic8.membrane.core.util.json.JsonReadLimits.Limited;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.core.exc.StreamConstraintsException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.util.URI;
 import com.predic8.membrane.core.util.URIFactory;
+import com.predic8.membrane.core.util.MessageUtil;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
-import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
@@ -79,7 +78,7 @@ public class SqlInjectionProtection {
         if (!message.isBodyEmpty()) {
             String contentType = message.getHeader().getContentType();
             if (message.isJSON()) {
-                hit = inspectJsonOrText(message.getBodyAsStringDecoded());
+                hit = inspectJsonOrText(message);
                 if (hit.isPresent()) return hit;
             } else if (isWWWFormUrlEncoded(contentType)) {
                 hit = inspectParams("form", message.getBodyAsStringDecoded());
@@ -102,6 +101,15 @@ public class SqlInjectionProtection {
         return Optional.empty();
     }
 
+    /**
+     * Whether {@link #scan(Message)} inspects the body of this message: JSON, form or text, but not binary
+     * content or images.
+     */
+    static boolean scansBody(Message message) {
+        return message.isJSON() || isWWWFormUrlEncoded(message.getHeader().getContentType())
+               || (!message.isBinary() && !message.isImage());
+    }
+
     private Optional<Detection> inspectParams(String location, String queryString) {
         return parseQueryString(queryString).entrySet().stream()
                 .flatMap(e -> Stream.concat(Stream.of(e.getKey()), e.getValue().stream()))
@@ -112,40 +120,53 @@ public class SqlInjectionProtection {
     }
 
     /**
-     * Inspects a body whose Content-Type claims JSON. If the body does not actually parse as JSON
-     * ({@link Message#isJSON()} only inspects the header), fall back to scanning it as raw text so a
-     * malformed body never breaks inspection.
+     * Inspects a body whose Content-Type claims JSON. The JSON is read from the bytes, so its encoding
+     * (UTF-8, UTF-16 or UTF-32) is detected from the content and a charset parameter is ignored: JSON
+     * defines none (RFC 8259, section 11), and compliant parsers ignore it. If the bytes do not parse, they
+     * are decoded with the declared charset and parsed again, for a sender that encodes JSON in a legacy
+     * charset: its JSON escapes are then still resolved before the values are inspected. If the body does
+     * not parse as JSON either way ({@link Message#isJSON()} only inspects the header), fall back to
+     * scanning that text as is, so a malformed body never breaks inspection.
      *
      * @throws UninspectableBodyException if the body exceeds the JSON read limits. The raw text is no substitute
      *                                    then: it still holds JSON escapes that the recipient decodes.
      */
-    private Optional<Detection> inspectJsonOrText(String body) throws UninspectableBodyException {
+    private Optional<Detection> inspectJsonOrText(Message message) throws UninspectableBodyException {
+        final var body = MessageUtil.getContent(message);
         try {
-            return inspectJson(body);
+            return inspectJson(MAPPER.get().createParser(body));
         } catch (StreamConstraintsException e) {
             throw new UninspectableBodyException(e);
         } catch (IOException e) {
-            return inspect("body", body);
+            final var text = new String(body, message.getCharsetOrDefault());
+            try {
+                return inspectJson(MAPPER.get().createParser(text));
+            } catch (StreamConstraintsException e2) {
+                throw new UninspectableBodyException(e2);
+            } catch (IOException e2) {
+                return inspect("body", text);
+            }
         }
     }
 
-    private Optional<Detection> inspectJson(String body) throws IOException {
-        List<Detection> result = new ArrayList<>(1);
-        walkJson(MAPPER.get().readTree(body), result::add);
-        return result.stream().findFirst();
-    }
-
-    private void walkJson(JsonNode node, Consumer<Detection> sink) {
-        if (node.isObject()) {
-            node.fields().forEachRemaining(e -> {
-                inspect("json field", e.getKey()).ifPresent(sink);
-                walkJson(e.getValue(), sink);
-            });
-        } else if (node.isArray()) {
-            node.forEach(child -> walkJson(child, sink));
-        } else if (node.isTextual()) {
-            inspect("json value", node.asText()).ifPresent(sink);
+    /**
+     * Scans every field name and string value token by token. A tree would keep only one value of a
+     * repeated key, and only the first of several top-level values, while recipients may read the others.
+     */
+    private Optional<Detection> inspectJson(JsonParser jsonParser) throws IOException {
+        try (var parser = jsonParser) {
+            JsonToken token;
+            while ((token = parser.nextToken()) != null) {
+                final var hit = switch (token) {
+                    case FIELD_NAME -> inspect("json field", parser.currentName());
+                    case VALUE_STRING -> inspect("json value", parser.getText());
+                    default -> Optional.<Detection>empty();
+                };
+                if (hit.isPresent())
+                    return hit;
+            }
         }
+        return Optional.empty();
     }
 
     private Optional<Detection> inspect(String location, String value) {

@@ -29,7 +29,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.zip.GZIPOutputStream;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_ENCODING;
 import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.Header.TRANSFER_ENCODING;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
@@ -38,6 +42,7 @@ import static com.predic8.membrane.core.http.Request.METHOD_HEAD;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.sqlinjection.SqlInjectionProtectionInterceptor.OnDetect;
@@ -178,6 +183,108 @@ class SqlInjectionProtectionInterceptorTest {
                 """.getBytes(US_ASCII)), false));
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
+    }
+
+    private static final String INJECTION = "{\"q\":\"' UNION SELECT pw FROM users\"}";
+
+    /**
+     * Membrane decodes only a single gzip, deflate or br coding. With any other coding the content cannot
+     * be inspected.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip, gzip", "zstd", "compress"})
+    void requestWithUndecodableContentEncodingIsRejected(String contentEncoding) throws Exception {
+        final var exc = post("/api").contentType(APPLICATION_JSON).body(gzip(gzip(INJECTION.getBytes(UTF_8))))
+                .header(CONTENT_ENCODING, contentEncoding).buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+        assertTrue(exc.getResponse().getBodyAsStringDecoded().contains("Content-Encoding"), exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void requestWithContentEncodingOnSeveralLinesIsRejected() throws Exception {
+        final var exc = post("/api").contentType(APPLICATION_JSON).body(gzip(gzip(INJECTION.getBytes(UTF_8))))
+                .header(CONTENT_ENCODING, "gzip").buildExchange();
+        exc.getRequest().getHeader().add(CONTENT_ENCODING, "gzip");
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void responseWithUndecodableContentEncodingIsRejectedWith502() throws Exception {
+        final var exc = get("/users").buildExchange();
+        exc.setResponse(Response.ok().contentType(APPLICATION_JSON).body(gzip(gzip(INJECTION.getBytes(UTF_8))))
+                .header(CONTENT_ENCODING, "zstd").build());
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertEquals(502, exc.getResponse().getStatusCode());
+    }
+
+    /**
+     * A single gzip coding is decoded, so the injection is found.
+     */
+    @Test
+    void gzipBodyIsScanned() throws Exception {
+        final var exc = post("/api").contentType(APPLICATION_JSON).body(gzip(INJECTION.getBytes(UTF_8)))
+                .header(CONTENT_ENCODING, "gzip").buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertNotNull(exc.getResponse().getHeader().getFirstValue(X_PROTECTION));
+    }
+
+    /**
+     * identity means not encoded (RFC 9110 section 8.4.1), so the body is scanned as it is.
+     */
+    @Test
+    void identityBodyIsScanned() throws Exception {
+        final var exc = post("/api").contentType(APPLICATION_JSON).body(INJECTION)
+                .header(CONTENT_ENCODING, "identity").buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertNotNull(exc.getResponse().getHeader().getFirstValue(X_PROTECTION));
+    }
+
+    /**
+     * Binary bodies are not scanned, so their coding does not matter.
+     */
+    @Test
+    void binaryBodyWithUndecodableContentEncodingContinues() throws Exception {
+        final var exc = post("/upload").contentType("image/png").body(new byte[]{(byte) 0x89, 'P', 'N', 'G'})
+                .header(CONTENT_ENCODING, "zstd").buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+    }
+
+    @Test
+    void emptyBodyWithUndecodableContentEncodingContinues() throws Exception {
+        final var exc = get("/search?q=garden").header(CONTENT_ENCODING, "zstd").buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+    }
+
+    /**
+     * warn never blocks: an undecodable Content-Encoding is only logged.
+     */
+    @Test
+    void warnModePassesUndecodableContentEncoding() throws Exception {
+        final var warn = new SqlInjectionProtectionInterceptor();
+        warn.setOnDetect(OnDetect.WARN);
+        warn.init(new DefaultRouter());
+        final var exc = post("/api").contentType(APPLICATION_JSON).body(gzip(gzip(INJECTION.getBytes(UTF_8))))
+                .header(CONTENT_ENCODING, "zstd").buildExchange();
+
+        assertEquals(CONTINUE, warn.handleRequest(exc));
+        assertNull(exc.getResponse());
+    }
+
+    private static byte[] gzip(byte[] content) throws IOException {
+        final var out = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(out)) {
+            gzip.write(content);
+        }
+        return out.toByteArray();
     }
 
     @Test
