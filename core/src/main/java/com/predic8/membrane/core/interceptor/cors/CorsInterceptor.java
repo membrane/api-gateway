@@ -143,6 +143,18 @@ public class CorsInterceptor extends AbstractInterceptor {
         return responseHandler.handle(exc);
     }
 
+    /**
+     * Error responses of later interceptors, e.g. a 401 from apiKey, get the same headers as other responses, so
+     * that the browser can read them.
+     */
+    @Override
+    public void handleAbort(Exchange exc) {
+        // The response may not be set yet on this path (see Interceptor.handleAbort)
+        if (exc.getResponse() == null)
+            return;
+        handleResponse(exc);
+    }
+
     private boolean isWildcardOriginAllowed() {
         return allowedOrigins.contains(WILDCARD);
     }

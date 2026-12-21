@@ -272,6 +272,57 @@ class CorsInterceptorTest {
         }
     }
 
+    /**
+     * An interceptor after cors aborts, e.g. apiKey with 401. The browser can only read the error if it carries
+     * the CORS headers.
+     */
+    @Nested
+    class Abort {
+
+        @Test
+        void allowedOrigin() throws URISyntaxException {
+            i.setOrigins("https://trusted.example.com");
+            final var exc = abortAfterCors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange());
+            final var h = exc.getResponse().getHeader();
+            checkAllowOrigin(h, "https://trusted.example.com");
+            assertEquals(List.of(ORIGIN), h.getSingleValues(VARY).toList());
+        }
+
+        @Test
+        void disallowedOrigin() throws URISyntaxException {
+            i.setOrigins("https://trusted.example.com");
+            final var exc = abortAfterCors(get("/foo").header(ORIGIN, "https://untrusted.example.com").buildExchange());
+            final var h = exc.getResponse().getHeader();
+            checkAllowHeaders(h, emptySet());
+            assertEquals(List.of(ORIGIN), h.getSingleValues(VARY).toList());
+        }
+
+        @Test
+        void withoutOrigin() throws URISyntaxException {
+            final var exc = abortAfterCors(get("/foo").buildExchange());
+            final var h = exc.getResponse().getHeader();
+            assertNull(getAllowOrigin(exc));
+            assertEquals(List.of(ORIGIN), h.getSingleValues(VARY).toList());
+        }
+
+        @Test
+        void noResponse() throws URISyntaxException {
+            i.init();
+            final var exc = get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            assertDoesNotThrow(() -> i.handleAbort(exc));
+            assertNull(exc.getResponse());
+        }
+
+        private Exchange abortAfterCors(Exchange exc) {
+            i.init();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            exc.setResponse(Response.unauthorized().build());
+            i.handleAbort(exc);
+            return exc;
+        }
+    }
+
     @Nested
     class NonPreflightCredentials {
 
