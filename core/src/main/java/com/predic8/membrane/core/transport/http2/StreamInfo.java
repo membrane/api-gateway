@@ -50,7 +50,8 @@ public class StreamInfo {
     private StreamState state = StreamState.IDLE;
     /** Mirrors reaching CLOSED, for writers waiting for window: they hold its monitor, so they must not lock this. */
     private volatile boolean closed;
-    private Message message;
+    /** Set by the receiver thread, detached by the frame sender thread when it closes the stream. */
+    private volatile Message message;
     private boolean isTrailer;
     private volatile IOException abortCause;
     private volatile boolean refused;
