@@ -1,6 +1,9 @@
 # Working API Gateway Examples
 
-Have **10 minutes** and want to solve a task with Membrane? These hands-on examples are ready to run and explore.
+## [Start with the Membrane API Gateway tutorials](../tutorials)
+
+> [!IMPORTANT]
+> **The tutorials are replacing these examples.** Follow the [step-by-step tutorials](../tutorials) to learn how to configure APIs with Membrane.
 
 ## Deployment and Installation
 
@@ -55,10 +58,7 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 
 ## [Legacy Integration for XML and Web Services](web-services-soap#web-services-soap)
 
-### [XML](xml#xml-examples)
-
 * [XML validation and XSLT transformation](../tutorials/xml)
-* Create XML plugins with DOM or StAX
 
 ### [Web Services with SOAP](web-services-soap#web-services-soap)
 
