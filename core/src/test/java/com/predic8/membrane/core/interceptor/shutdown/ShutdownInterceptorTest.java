@@ -18,10 +18,13 @@ import com.predic8.membrane.core.router.Router;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.concurrent.CountDownLatch;
+
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -94,17 +97,33 @@ class ShutdownInterceptorTest {
     }
 
     @Test
-    void secondRequestDoesNotStopAgain() throws Exception {
-        final var first = post("/shutdown").buildExchange();
-        final var second = post("/shutdown").buildExchange();
+    void notRunningReleasesTrigger() throws Exception {
+        when(router.isRunning()).thenReturn(false, true);
 
-        interceptor.handleRequest(first);
-        interceptor.handleRequest(second);
-
-        assertEquals(202, first.getResponse().getStatusCode());
-        assertEquals(503, second.getResponse().getStatusCode());
+        assertEquals(503, handle(post("/shutdown").buildExchange()));
+        assertEquals(202, handle(post("/shutdown").buildExchange()));
         verify(router, timeout(5000)).stop();
-        Thread.sleep(300);
+    }
+
+    @Test
+    void secondRequestDoesNotStopAgain() throws Exception {
+        final var stopEntered = new CountDownLatch(1);
+        final var releaseStop = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            stopEntered.countDown();
+            releaseStop.await(5, SECONDS);
+            return null;
+        }).when(router).stop();
+
+        try {
+            assertEquals(202, handle(post("/shutdown").buildExchange()));
+            assertTrue(stopEntered.await(5, SECONDS));
+
+            // The first stop is still running: the second request must not start another one.
+            assertEquals(503, handle(post("/shutdown").buildExchange()));
+        } finally {
+            releaseStop.countDown();
+        }
         verify(router, times(1)).stop();
     }
 

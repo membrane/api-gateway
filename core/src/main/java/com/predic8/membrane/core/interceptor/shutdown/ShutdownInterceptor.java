@@ -90,12 +90,15 @@ public class ShutdownInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return RETURN;
         }
-        if (!getRouter().isRunning()) {
-            serviceUnavailable(exc, "Router is not running.");
-            return RETURN;
-        }
         if (!shutdownStarted.compareAndSet(false, true)) {
             serviceUnavailable(exc, "Router shutdown is already in progress.");
+            return RETURN;
+        }
+        // Checked while holding the trigger: a stop that finished before it was taken has already cleared the
+        // running state, so this request cannot stop the router a second time.
+        if (!getRouter().isRunning()) {
+            shutdownStarted.set(false);
+            serviceUnavailable(exc, "Router is not running.");
             return RETURN;
         }
 
