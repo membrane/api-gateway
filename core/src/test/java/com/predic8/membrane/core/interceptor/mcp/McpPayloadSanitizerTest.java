@@ -63,4 +63,15 @@ class McpPayloadSanitizerTest {
     void keepsPathWithoutSensitiveQueryParameters() {
         assertEquals("/v1/users?page=2", sanitizer.sanitizePath("/v1/users?page=2"));
     }
+
+    @Test
+    void keepsAmpersandInPathWithoutQuery() {
+        assertEquals("/reports&code=weekly/detail", sanitizer.sanitizePath("/reports&code=weekly/detail"));
+    }
+
+    @Test
+    void masksOnlyQueryWhenPathContainsAmpersand() {
+        assertEquals("/reports&code=weekly/detail?code=********",
+                sanitizer.sanitizePath("/reports&code=weekly/detail?code=secret"));
+    }
 }
