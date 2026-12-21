@@ -466,6 +466,8 @@ public class Http2Logic {
             rejectDataAfterEndStream(streamInfo);
         } else if (streamInfo.exceedsReceiveWindow(dataFrame.getFrame().getLength(), maxInitialWindowSize())) {
             rejectDataBeyondWindow(streamInfo);
+        } else if (streamInfo.getMessage() == null && !streamInfo.isRefused()) {
+            rejectDataBeforeHeaders(streamInfo);
         } else if (!streamInfo.keepsContentLength(dataFrame.getDataLength(), dataFrame.isEndStream())) {
             rejectBody(streamInfo);
         } else {
@@ -880,7 +882,8 @@ public class Http2Logic {
     /**
      * Checks the response's content-length as {@link #expectContentLength(StreamInfo, Header, boolean)} does a
      * request's. A response without content, to HEAD or with a 1xx, 204 or 304 status, may declare the
-     * content-length a GET would get (RFC 9113 &sect;8.1.1, RFC 9110 &sect;8.6): only its syntax is checked then.
+     * content-length a GET would get (RFC 9113 &sect;8.1.1, RFC 9110 &sect;8.6): only its syntax is checked then,
+     * and its DATA, if any, must be empty.
      *
      * @return false if the content-length is invalid, or the response declares content but ends with its headers
      */
@@ -890,10 +893,11 @@ public class Http2Logic {
             return expectContentLength(streamInfo, header, endStream);
         try {
             header.getContentLength();
-            return true;
         } catch (MalformedHeaderException e) {
             return false;
         }
+        streamInfo.expectContentLength(0);
+        return true;
     }
 
     /**
@@ -926,6 +930,21 @@ public class Http2Logic {
      * Resets a stream whose peer sent DATA after END_STREAM, a stream error of type STREAM_CLOSED (RFC 9113 §5.1,
      * §6.1). The body has already ended, so it is not affected.
      */
+    /**
+     * Resets a stream that receives DATA before the HEADERS of its message, e.g. before the final response or after
+     * an interim one, which carries no content (RFC 9113 §8.1). A stream error of type PROTOCOL_ERROR. Otherwise the
+     * DATA would become part of the body without being counted against its content-length.
+     */
+    private void rejectDataBeforeHeaders(StreamInfo streamInfo) throws IOException {
+        final var streamId = streamInfo.getStreamId();
+        log.info("Resetting stream {} from {}: the peer sent DATA before the HEADERS of its message (RFC 9113 §8.1).", streamId, remoteAddr);
+        streamInfo.resetForStreamError();
+        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_PROTOCOL_ERROR)));
+        final var cause = new IOException("HTTP/2 stream %d received DATA before the HEADERS of its message.".formatted(streamId));
+        streamInfo.abortReceiving(cause);
+        messageHandler.handleStreamError(streamInfo, cause);
+    }
+
     private void rejectDataAfterEndStream(StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         log.info("Resetting stream {} from {}: the peer sent DATA after END_STREAM (RFC 9113 §6.1).", streamId, remoteAddr);

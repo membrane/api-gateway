@@ -162,20 +162,36 @@ class Http2ClientTest {
     }
 
     /**
-     * DATA beyond the receive window, here even before the response headers, resets the stream with FLOW_CONTROL_ERROR
-     * (RFC 9113 §6.9.1). No response will arrive then, so the call fails. 8 frames exceed the 131070 bytes announced.
+     * DATA beyond the receive window resets the stream with FLOW_CONTROL_ERROR (RFC 9113 §6.9.1), and the body read
+     * fails. 8 frames exceed the 131070 bytes announced.
      */
     @Test
-    void dataBeyondTheWindowFailsCall() throws Exception {
-        final var e = assertPendingCallFails((client, peer) -> {
-            for (int i = 0; i < 8; i++) {
-                peer.getOutputStream().write(new byte[]{0, 0x40, 0, TYPE_DATA, 0, 0, 0, 0, 1});
-                peer.getOutputStream().write(new byte[16384]);
+    void dataBeyondTheWindowFailsBodyRead() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200);
+                for (int i = 0; i < 8; i++) {
+                    peer.getOutputStream().write(new byte[]{0, 0x40, 0, TYPE_DATA, 0, 0, 0, 0, 1});
+                    peer.getOutputStream().write(new byte[16384]);
+                }
+                peer.getOutputStream().flush();
+                assertEquals(ERROR_FLOW_CONTROL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                final var e = assertThrows(ReadingBodyException.class, response::getBodyAsStringDecoded);
+                assertTrue(e.getCause().getMessage().contains("flow-control window"), e.getCause().getMessage());
             }
-            peer.getOutputStream().flush();
-            assertEquals(ERROR_FLOW_CONTROL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
-        });
-        assertTrue(e.getMessage().contains("flow-control window"), e.getMessage());
+        } finally {
+            router.stop();
+        }
     }
 
     /**
@@ -911,6 +927,66 @@ class Http2ClientTest {
                 peer.getOutputStream().flush();
 
                 assertEquals("ab", call.get(2, TimeUnit.SECONDS).getBodyAsStringDecoded());
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A response starts with its HEADERS, and an interim response carries no content (RFC 9113 §8.1). DATA before the
+     * final response would otherwise become part of its body, uncounted against its content-length.
+     */
+    @ParameterizedTest(name = "after interim response: {0}")
+    @ValueSource(booleans = {false, true})
+    void dataBeforeFinalResponseFailsCall(boolean afterInterimResponse) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var encoder = new Encoder(4096);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                if (afterInterimResponse)
+                    peer.getOutputStream().write(headersFrame(1, 0x4, encoder, ":status", "103"));
+                peer.getOutputStream().write(DATA_1_AB);
+                peer.getOutputStream().write(headersFrame(1, 0x4, encoder, ":status", "200", "content-length", "2"));
+                peer.getOutputStream().write(dataFrame(1, true, "cd"));
+                peer.getOutputStream().flush();
+
+                assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /** A response without content must not carry any, whatever content-length it declares (RFC 9110 §6.4.1). */
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"HEAD, 200", "GET, 304", "GET, 204"})
+    void contentOnResponseWithoutContentFailsBodyRead(String method, String status) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client, get("http://localhost/").method(method).header("Host", "localhost").buildExchange());
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(headersFrame(1, 0x4, new Encoder(4096), ":status", status, "content-length", "5"));
+                peer.getOutputStream().write(dataFrame(1, true, "ab"));
+                peer.getOutputStream().flush();
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                assertThrows(ReadingBodyException.class, response::getBodyAsStringDecoded);
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
             }
         } finally {
             router.stop();
