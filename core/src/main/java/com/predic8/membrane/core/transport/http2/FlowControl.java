@@ -41,9 +41,11 @@ public class FlowControl {
     public FlowControl(int streamId, FrameSender sender, Settings ourSettings) {
         this.streamId = streamId;
         this.sender = sender;
-        ourWindowSize = ourSettings.getInitialWindowSize();
-        ourWindowSizeStep = ourSettings.getInitialWindowSize();
+        // A SETTINGS ACK can update ourSettings on the receiver thread between reads. Take one snapshot so the window,
+        // its increment and the baseline used by exceedsWindow() cannot start from different values.
         initialWindowSize = ourSettings.getInitialWindowSize();
+        ourWindowSize = initialWindowSize;
+        ourWindowSizeStep = initialWindowSize;
     }
 
     /**
