@@ -124,9 +124,12 @@ public class ResolverMap implements Cloneable, Resolver {
      * @return combined path
      */
     public static String combineFile(@Nullable String baseLocation, String location) {
-        if (baseLocation == null || !baseLocation.startsWith("/") || hasScheme(location) || isKubernetesLocation(location))
+        if (baseLocation == null || hasScheme(baseLocation) || hasScheme(location) || isKubernetesLocation(location))
             return combine(baseLocation, location);
         final var file = Path.of(location.replace('\\', '/'));
+        // combine() would append an absolute location to a relative base, e.g. conf/proxies.xml
+        if (!file.isAbsolute() && !baseLocation.startsWith("/"))
+            return combine(baseLocation, location);
         // An absolute location is not normalized: after a symbolic link, ".." is the parent of the link's target
         final var path = (file.isAbsolute() ? file : FileUtil.getDirectoryPart(baseLocation).toPath().resolve(file).normalize()).toString();
         try {

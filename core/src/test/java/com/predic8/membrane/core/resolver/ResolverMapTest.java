@@ -164,6 +164,13 @@ class ResolverMapTest {
     }
 
     @Test
+    @DisabledOnOs(value = WINDOWS, disabledReason = "A path without drive is not absolute")
+    void combineFileKeepsAbsoluteLocationForRelativeBase() {
+        assertEquals("/etc/client#1.p12", ResolverMap.combineFile("conf/proxies.xml", "/etc/client#1.p12"));
+        assertEquals("/etc/client.p12", ResolverMap.combineFile("proxies.xml", "/etc/client.p12"));
+    }
+
+    @Test
     void combineFileWithoutAbsoluteBaseIsLikeCombine() {
         assertEquals("client#1.p12", ResolverMap.combineFile(null, "client#1.p12"));
         assertEquals("classpath:/a/c.p12", ResolverMap.combineFile("classpath:/a/b.xml", "c.p12"));

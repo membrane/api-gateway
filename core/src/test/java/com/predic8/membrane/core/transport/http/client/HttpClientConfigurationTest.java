@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
@@ -31,6 +32,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 /**
  * Base for refactorings of the HttpClientConfiguration and Router.
@@ -142,6 +144,22 @@ class HttpClientConfigurationTest {
     @Test
     void proxyInXmlFallsBackToKeystoreRelativeToWorkingDirectory(@TempDir Path directory) throws Exception {
         startWithProxyKeystore(directory, "src/test/resources/alias-keystore.p12");
+    }
+
+    /**
+     * The invalid keystore is where the absolute location would point to, if it was appended to the directory of the
+     * configuration.
+     */
+    @Test
+    @DisabledOnOs(value = WINDOWS, disabledReason = "The temporary directory can be on another drive")
+    void proxyInRelativeXmlConfigurationResolvesAbsoluteKeystore(@TempDir Path directory) throws Exception {
+        final var keystore = directory.resolve("client.p12").toAbsolutePath();
+        Files.copy(Path.of("src/test/resources/alias-keystore.p12"), keystore);
+        final var appended = Path.of(directory.toString(), keystore.toString());
+        Files.createDirectories(appended.getParent());
+        Files.writeString(appended, "not a keystore");
+
+        startWithProxyKeystore(Path.of("").toAbsolutePath().relativize(directory), keystore.toString());
     }
 
     private void startWithProxyKeystore(Path directory, String location) throws Exception {
