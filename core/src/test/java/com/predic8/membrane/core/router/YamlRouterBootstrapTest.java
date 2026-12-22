@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.util.ExceptionUtil.concatMessageAndCauseMessages;
 import static java.util.Objects.requireNonNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,14 +73,14 @@ class YamlRouterBootstrapTest {
                         location: client.p12
                         password: secret
                         keyPassword: secret
-                """);
+                """, 0);
     }
 
     @Test
     void httpClientConfigOfPluginResolvesKeystoreRelativeToConfiguration() throws Exception {
         copyKeystore(tempDir);
 
-        assertStarts(internalWithClientKeystore());
+        assertStarts(internalWithClientKeystore(), 1);
     }
 
     @Test
@@ -91,14 +92,14 @@ class YamlRouterBootstrapTest {
         assertStarts("""
                 include:
                   - included/backend.yaml
-                """);
+                """, 1);
     }
 
     @Test
     void proxyResolvesKeystoreRelativeToConfiguration() throws Exception {
         copyKeystore(tempDir);
 
-        assertStarts(proxyWithKeystore("client.p12"));
+        assertStarts(proxyWithKeystore("client.p12"), 0);
     }
 
     @Test
@@ -110,12 +111,12 @@ class YamlRouterBootstrapTest {
         assertStarts("""
                 include:
                   - included/config.yaml
-                """);
+                """, 0);
     }
 
     @Test
     void proxyFallsBackToKeystoreRelativeToWorkingDirectory() throws Exception {
-        assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY));
+        assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY), 0);
     }
 
     @Test
@@ -124,7 +125,7 @@ class YamlRouterBootstrapTest {
         Files.createDirectories(invalid.getParent());
         Files.writeString(invalid, "not a keystore");
 
-        assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY)));
+        assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY), 0));
     }
 
     /**
@@ -135,12 +136,12 @@ class YamlRouterBootstrapTest {
     void proxyDoesNotFallBackIfKeystoreNextToConfigurationCannotBeOpened() throws Exception {
         Files.createDirectories(tempDir.resolve(KEYSTORE_IN_WORKING_DIRECTORY));
 
-        assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY)));
+        assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY), 0));
     }
 
     @Test
     void missingProxyKeystoreIsReportedRelativeToConfiguration() {
-        final var e = assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore("missing.p12")));
+        final var e = assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore("missing.p12"), 0));
         assertTrue(concatMessageAndCauseMessages(e).contains(tempDir.getFileName() + File.separator + "missing.p12"));
     }
 
@@ -183,7 +184,7 @@ class YamlRouterBootstrapTest {
         }
     }
 
-    private void assertStarts(String yaml) throws Exception {
+    private void assertStarts(String yaml, int expectedProxies) throws Exception {
         final var config = tempDir.resolve("apis.yaml");
         Files.writeString(config, yaml);
 
@@ -191,7 +192,9 @@ class YamlRouterBootstrapTest {
         try {
             loadIntoRouter(router, config.toString());
             router.init();
-            assertTrue(router.getRuleManager().getRules().stream().allMatch(Proxy::isActive));
+            final var proxies = router.getRuleManager().getRules();
+            assertEquals(expectedProxies, proxies.size());
+            assertTrue(proxies.stream().allMatch(Proxy::isActive));
         } finally {
             router.stop();
         }
