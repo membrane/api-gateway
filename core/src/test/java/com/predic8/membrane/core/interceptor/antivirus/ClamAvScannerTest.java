@@ -291,6 +291,19 @@ class ClamAvScannerTest {
         verifyNoInteractions(client);
     }
 
+    /**
+     * The first field parses, but a second field declares multipart, which a recipient that keeps the last
+     * field splits.
+     */
+    @Test
+    void severalContentTypesAreInvalidContent() throws Exception {
+        exchange.setResponse(Response.ok().contentType("application/xml").body("<Envelope/>").build());
+        exchange.getResponse().getHeader().add("Content-Type", "multipart/mixed; boundary=b");
+
+        assertThrows(InvalidScanContentException.class, () -> scanner.scan(exchange.getResponse()));
+        verifyNoInteractions(client);
+    }
+
     @Test
     void malformedContentEncodingIsInvalidContent() throws Exception {
         exchange.setResponse(Response.ok().body("not gzip").build());

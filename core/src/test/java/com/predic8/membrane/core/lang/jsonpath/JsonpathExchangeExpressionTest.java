@@ -304,13 +304,15 @@ class JsonpathExchangeExpressionTest extends AbstractExchangeExpressionTest {
         }
 
         /**
-         * A recipient may read the body by the second line, so the first one must not hide the JSON.
+         * Recipients may read the body by different lines, so it is rejected as the sender's error (RFC 9110,
+         * section 5.3) instead of read by one of them.
          */
         @Test
-        void severalContentTypesWithJsonAreParsed() throws URISyntaxException {
+        void severalContentTypesAreRejected() throws URISyntaxException {
             final var exc = post("/foo").contentType("image/png").body("{\"a\":1}").buildExchange();
             exc.getRequest().getHeader().add(CONTENT_TYPE, APPLICATION_JSON);
-            assertTrue(eval("$.a", exc));
+            final var e = assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class, () -> eval("$.a", exc));
+            assertTrue(e.belongsTo(exc.getRequest()));
         }
 
         @Test
