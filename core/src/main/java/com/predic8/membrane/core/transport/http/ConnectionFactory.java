@@ -39,6 +39,8 @@ import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
 import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
 import static com.predic8.membrane.core.util.ExceptionUtil.concatMessageAndCauseMessages;
 import static com.predic8.membrane.core.util.ExceptionUtil.hasCauseMatching;
+import static com.predic8.membrane.core.util.URIUtil.toLocalPath;
+import static java.nio.file.Files.notExists;
 
 public class ConnectionFactory {
 
@@ -153,11 +155,23 @@ public class ConnectionFactory {
         try {
             return new StaticSSLContext(proxy.getSslParser(), new ResolverMap(), configuration.getBaseLocation());
         } catch (RuntimeException e) {
-            // A file that exists but cannot be loaded, e.g. because of a wrong password, must not be replaced by another one.
-            if (configuration.getBaseLocation() == null || !hasCauseMatching(e, ResourceRetrievalException.class::isInstance))
+            // A file that exists but cannot be loaded, e.g. because of a wrong password or missing read permission,
+            // must not be replaced by another one.
+            if (configuration.getBaseLocation() == null || !hasCauseMatching(e, ConnectionFactory::isMissingResource))
                 throw e;
             return getProxySSLContextFromWorkingDirectory(proxy.getSslParser(), e);
         }
+    }
+
+    /**
+     * A {@link ResourceRetrievalException} alone does not tell: a file that cannot be opened causes the same exception
+     * as a missing one.
+     */
+    private static boolean isMissingResource(Throwable throwable) {
+        if (!(throwable instanceof ResourceRetrievalException e))
+            return false;
+        final var file = toLocalPath(e.getUrl()); // null for other schemes, e.g. classpath:
+        return file == null || notExists(file);
     }
 
     /**

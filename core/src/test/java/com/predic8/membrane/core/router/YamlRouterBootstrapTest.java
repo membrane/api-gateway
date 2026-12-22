@@ -127,6 +127,17 @@ class YamlRouterBootstrapTest {
         assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY)));
     }
 
+    /**
+     * A directory cannot be opened as a file, like a file without read permission. Unlike the permission,
+     * it works on every OS and as root.
+     */
+    @Test
+    void proxyDoesNotFallBackIfKeystoreNextToConfigurationCannotBeOpened() throws Exception {
+        Files.createDirectories(tempDir.resolve(KEYSTORE_IN_WORKING_DIRECTORY));
+
+        assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY)));
+    }
+
     @Test
     void missingProxyKeystoreIsReportedRelativeToConfiguration() {
         final var e = assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore("missing.p12")));

@@ -54,6 +54,10 @@ public class ResourceRetrievalException extends IOException {
 		return super.getMessage() + (status == 0 ? "" : " returned status " + status) + " while retrieving " + url;
 	}
 
+	public String getUrl() {
+		return url;
+	}
+
 	public int getStatus() {
 		return status;
 	}
