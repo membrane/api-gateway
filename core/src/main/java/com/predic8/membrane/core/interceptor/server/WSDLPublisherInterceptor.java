@@ -67,6 +67,11 @@ public class WSDLPublisherInterceptor extends AbstractInterceptor {
 
     private String wsdl;
 
+    /**
+     * Within a soapProxy, the proxy's resolver, so documents are fetched with its WSDL HTTP client settings.
+     */
+    private ResolverMap resolverMap;
+
     public WSDLPublisherInterceptor() {
         name = "wsdl publisher";
     }
@@ -119,6 +124,7 @@ public class WSDLPublisherInterceptor extends AbstractInterceptor {
         super.init();
         webServerInterceptor = new WebServerInterceptor();
         webServerInterceptor.init(router);
+        resolverMap = soapProxy != null ? soapProxy.getResolverMap() : router.getResolverMap();
 
         // inherit wsdl="..." from SoapProxy
         if (wsdl != null)
@@ -145,7 +151,7 @@ public class WSDLPublisherInterceptor extends AbstractInterceptor {
                     if (doc == null)
                         break;
                     log.debug("processing: {}", doc);
-                    exc.setResponse(webServerInterceptor.createResponse(router.getResolverMap(), doc));
+                    exc.setResponse(webServerInterceptor.createResponse(resolverMap, doc));
                     var wi = new WSDLInterceptor();
                     wi.setRewriteEndpoint(false);
                     wi.setPathRewriter(new RelativePathRewriter(exc, doc));
@@ -206,7 +212,7 @@ public class WSDLPublisherInterceptor extends AbstractInterceptor {
             String resource = null;
             if (isRequestForWSDL(exc)) {
                 processDocuments(exc);
-                exc.setResponse(webServerInterceptor.createResponse(router.getResolverMap(), resource = combine(getBeanBaseLocation(), wsdl)));
+                exc.setResponse(webServerInterceptor.createResponse(resolverMap, resource = combine(getBeanBaseLocation(), wsdl)));
                 exc.getResponse().getHeader().setContentType(TEXT_XML);
             }
             if (exc.getRequest().getUri().contains("?xsd=")) {
@@ -222,7 +228,7 @@ public class WSDLPublisherInterceptor extends AbstractInterceptor {
                         }
                         path = paths.get(n);
                     }
-                    exc.setResponse(webServerInterceptor.createResponse(router.getResolverMap(), resource = path));
+                    exc.setResponse(webServerInterceptor.createResponse(resolverMap, resource = path));
                     exc.getResponse().getHeader().setContentType(TEXT_XML);
                 }
             }
