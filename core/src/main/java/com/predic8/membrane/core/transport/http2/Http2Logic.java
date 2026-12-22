@@ -929,10 +929,6 @@ public class Http2Logic {
     }
 
     /**
-     * Resets a stream whose peer sent DATA after END_STREAM, a stream error of type STREAM_CLOSED (RFC 9113 §5.1,
-     * §6.1). The body has already ended, so it is not affected.
-     */
-    /**
      * Resets a stream that receives DATA before the HEADERS of its message, e.g. before the final response or after
      * an interim one, which carries no content (RFC 9113 §8.1). A stream error of type PROTOCOL_ERROR. Otherwise the
      * DATA would become part of the body without being counted against its content-length.
@@ -947,6 +943,10 @@ public class Http2Logic {
         messageHandler.handleStreamError(streamInfo, cause);
     }
 
+    /**
+     * Resets a stream whose peer sent DATA after END_STREAM, a stream error of type STREAM_CLOSED (RFC 9113 §5.1,
+     * §6.1). The body has already ended, so it is not affected.
+     */
     private void rejectDataAfterEndStream(StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         log.info("Resetting stream {} from {}: the peer sent DATA after END_STREAM (RFC 9113 §6.1).", streamId, remoteAddr);
