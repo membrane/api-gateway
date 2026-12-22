@@ -15,13 +15,16 @@
 package com.predic8.membrane.core.router;
 
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
+import com.predic8.membrane.core.proxies.Proxy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,5 +54,77 @@ class YamlRouterBootstrapTest {
         var e = assertThrows(ConfigurationParsingException.class, () -> loadIntoRouter(new DefaultRouter(), config.toString()));
         assertTrue(e.getMessage().contains("#/components/first"));
         assertTrue(e.getMessage().contains("#/components/second"));
+    }
+
+    @Test
+    void globalHttpClientConfigResolvesKeystoreRelativeToConfiguration() throws Exception {
+        copyKeystore(tempDir);
+
+        assertStarts("""
+                configuration:
+                  httpClientConfig:
+                    ssl:
+                      keystore:
+                        location: client.p12
+                        password: secret
+                        keyPassword: secret
+                """);
+    }
+
+    @Test
+    void httpClientConfigOfPluginResolvesKeystoreRelativeToConfiguration() throws Exception {
+        copyKeystore(tempDir);
+
+        assertStarts(internalWithClientKeystore());
+    }
+
+    @Test
+    void httpClientConfigInIncludedFileResolvesKeystoreRelativeToThatFile() throws Exception {
+        final var included = Files.createDirectory(tempDir.resolve("included"));
+        copyKeystore(included);
+        Files.writeString(included.resolve("backend.yaml"), internalWithClientKeystore());
+
+        assertStarts("""
+                include:
+                  - included/backend.yaml
+                """);
+    }
+
+    private static String internalWithClientKeystore() {
+        return """
+                internal:
+                  name: dummy
+                  flow:
+                    - call:
+                        url: https://example.com
+                        httpClientConfig:
+                          ssl:
+                            keystore:
+                              location: client.p12
+                              password: secret
+                              keyPassword: secret
+                  target:
+                    url: https://example.com
+                """;
+    }
+
+    private static void copyKeystore(Path directory) throws IOException {
+        try (final var keystore = YamlRouterBootstrapTest.class.getResourceAsStream("/alias-keystore.p12")) {
+            Files.copy(requireNonNull(keystore), directory.resolve("client.p12"));
+        }
+    }
+
+    private void assertStarts(String yaml) throws Exception {
+        final var config = tempDir.resolve("apis.yaml");
+        Files.writeString(config, yaml);
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            router.init();
+            assertTrue(router.getRuleManager().getRules().stream().allMatch(Proxy::isActive));
+        } finally {
+            router.stop();
+        }
     }
 }

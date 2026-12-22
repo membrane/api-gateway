@@ -67,7 +67,7 @@ public class HttpClientConfiguration implements ApplicationContextAware {
 
     /**
      * Optional base location for resolving relative paths, e.g. to certificates.
-     * Set automatically by Spring when using BaseLocationApplicationContext.
+     * Set automatically by Spring when using BaseLocationApplicationContext, otherwise by the HttpClientFactory.
      */
     private String baseLocation;
 
