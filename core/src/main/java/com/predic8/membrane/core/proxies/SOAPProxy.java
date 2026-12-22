@@ -139,7 +139,7 @@ public class SOAPProxy extends AbstractServiceProxy {
                     createHttpResolver(config), createHttpResolver(config.withoutCredentials())));
 
         if (!credentialOrigins.isEmpty())
-            throw new ConfigurationException("credentialOrigins needs an httpClientConfig with authentication or a client certificate, in the soapProxy or in the global configuration. Add one or remove credentialOrigins.");
+            throw new ConfigurationException("credentialOrigins needs authentication or a client certificate in the httpClientConfig of the soapProxy. The global httpClientConfig is used only if the soapProxy has none. Add credentials or remove credentialOrigins.");
         return httpClientConfig != null ? routerResolverMapWith(createHttpResolver(httpClientConfig)) : router.getResolverMap();
     }
 
@@ -371,7 +371,8 @@ public class SOAPProxy extends AbstractServiceProxy {
      * includes, or a schema configured on a <code>validator</code> in the <code>soapProxy</code> are loaded from them.
      * The origin of the WSDL always receives them. Documents on all other origins are loaded without credentials.
      * An origin has no path, and <code>https://example.com</code> does not include <code>http://example.com</code>.
-     * Needs an <code>httpClientConfig</code> with credentials or a client certificate, in the <code>soapProxy</code> or in the global <code>configuration</code>.
+     * Needs credentials or a client certificate in the <code>httpClientConfig</code> of the <code>soapProxy</code> or, if it has none,
+     * in the global one.
      * @default (only the origin of the WSDL)
      * @example [https://schemas.example.com, https://wsdl.example.com:8443]
      */
