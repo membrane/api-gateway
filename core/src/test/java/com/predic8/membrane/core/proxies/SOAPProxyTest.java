@@ -337,6 +337,53 @@ public class SOAPProxyTest {
         assertTrue(proxy.isActive(), proxy.getErrorState());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "false, name,  200, ''",
+            "false, wrong, 500, starting with element 'wrong'",
+            "true,  name,  200, ''",
+            "true,  wrong, 500, starting with element 'wrong'",
+    })
+    void aValidatorNestedInIfValidatesAgainstTheWsdlOfTheProxy(boolean inElse, String element, int expectedStatus, String expectedContent) throws Exception {
+        proxy.getFlow().add(ifWith(new ValidatorInterceptor(), inElse));
+        proxy.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                exc.setResponse(Response.ok().build());
+                return Outcome.RETURN;
+            }
+        });
+        proxy.setWsdl("classpath:/ws/cities.wsdl");
+        router.add(proxy);
+        router.start();
+
+        // @formatter:off
+        given()
+            .contentType(TEXT_XML)
+            .body("""
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                    <s:Body>
+                        <c:getCity xmlns:c="https://predic8.de/cities"><%1$s>Bonn</%1$s></c:getCity>
+                    </s:Body>
+                </s:Envelope>""".formatted(element))
+            .post("http://localhost:%d/services/cities".formatted(port))
+        .then()
+            .log().ifValidationFails(ALL)
+            .statusCode(expectedStatus)
+            .body(containsString(expectedContent));
+        // @formatter:on
+    }
+
+    private static IfInterceptor ifWith(ValidatorInterceptor validator, boolean inElse) {
+        final var ifInterceptor = new IfInterceptor();
+        ifInterceptor.setTest(inElse ? "false" : "true");
+        if (inElse)
+            ifInterceptor.setElse(List.of(validator));
+        else
+            ifInterceptor.setFlow(List.of(validator));
+        return ifInterceptor;
+    }
+
     @Test
     void theMetadataServerRequiresAuthentication() throws Exception {
         startMetadataServer();
@@ -566,13 +613,7 @@ public class SOAPProxyTest {
         final var ports = freePorts(2);
         final var validator = new ValidatorInterceptor();
         validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
-        final var ifInterceptor = new IfInterceptor();
-        ifInterceptor.setTest("true");
-        if (inElse)
-            ifInterceptor.setElse(List.of(validator));
-        else
-            ifInterceptor.setFlow(List.of(validator));
-        proxy.getFlow().add(ifInterceptor);
+        proxy.getFlow().add(ifWith(validator, inElse));
         proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
         return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
     }
