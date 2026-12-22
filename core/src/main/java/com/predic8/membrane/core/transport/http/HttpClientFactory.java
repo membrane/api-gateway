@@ -55,7 +55,7 @@ public class HttpClientFactory {
             throw new IllegalStateException("HttpClientFactory is closed");
         // Spring sets the base location on the configuration, the YAML startup does not. Must be set before the
         // lookup, because it is part of equals(): the same relative keystore can be a different file.
-        if (hcc != null && hcc.getSslParser() != null && hcc.getBaseLocation() == null)
+        if (hcc != null && hcc.getBaseLocation() == null && usesSsl(hcc))
             hcc.setBaseLocation(baseLocationResolver.apply(hcc));
         Config config = new Config(hcc, timerManager);
         HttpClient hc = clients.get(config);
@@ -65,6 +65,10 @@ public class HttpClientFactory {
         hc = new SharedHttpClient(hcc, timerManager);
         clients.put(config, hc);
         return hc;
+    }
+
+    private static boolean usesSsl(HttpClientConfiguration hcc) {
+        return hcc.getSslParser() != null || (hcc.getProxy() != null && hcc.getProxy().getSslParser() != null);
     }
 
     /** Closes all shared clients when their owning router runtime stops. */

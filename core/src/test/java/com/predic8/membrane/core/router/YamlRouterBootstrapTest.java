@@ -19,16 +19,20 @@ import com.predic8.membrane.core.proxies.Proxy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
+import static com.predic8.membrane.core.util.ExceptionUtil.concatMessageAndCauseMessages;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YamlRouterBootstrapTest {
+
+    private static final String KEYSTORE_IN_WORKING_DIRECTORY = "src/test/resources/alias-keystore.p12";
 
     @TempDir
     Path tempDir;
@@ -88,6 +92,60 @@ class YamlRouterBootstrapTest {
                 include:
                   - included/backend.yaml
                 """);
+    }
+
+    @Test
+    void proxyResolvesKeystoreRelativeToConfiguration() throws Exception {
+        copyKeystore(tempDir);
+
+        assertStarts(proxyWithKeystore("client.p12"));
+    }
+
+    @Test
+    void proxyInIncludedFileResolvesKeystoreRelativeToThatFile() throws Exception {
+        final var included = Files.createDirectory(tempDir.resolve("included"));
+        copyKeystore(included);
+        Files.writeString(included.resolve("config.yaml"), proxyWithKeystore("client.p12"));
+
+        assertStarts("""
+                include:
+                  - included/config.yaml
+                """);
+    }
+
+    @Test
+    void proxyFallsBackToKeystoreRelativeToWorkingDirectory() throws Exception {
+        assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY));
+    }
+
+    @Test
+    void proxyDoesNotFallBackIfKeystoreNextToConfigurationIsInvalid() throws Exception {
+        final var invalid = tempDir.resolve(KEYSTORE_IN_WORKING_DIRECTORY);
+        Files.createDirectories(invalid.getParent());
+        Files.writeString(invalid, "not a keystore");
+
+        assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY)));
+    }
+
+    @Test
+    void missingProxyKeystoreIsReportedRelativeToConfiguration() {
+        final var e = assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore("missing.p12")));
+        assertTrue(concatMessageAndCauseMessages(e).contains(tempDir.getFileName() + File.separator + "missing.p12"));
+    }
+
+    private static String proxyWithKeystore(String location) {
+        return """
+                configuration:
+                  httpClientConfig:
+                    proxy:
+                      host: proxy.example.com
+                      port: 3128
+                      ssl:
+                        keystore:
+                          location: %s
+                          password: secret
+                          keyPassword: secret
+                """.formatted(location);
     }
 
     private static String internalWithClientKeystore() {

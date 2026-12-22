@@ -17,6 +17,7 @@ package com.predic8.membrane.core.transport.http;
 import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.resolver.ResolverMap;
+import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.transport.http.client.ProxyConfiguration;
 import com.predic8.membrane.core.transport.http2.Http2Client;
@@ -36,6 +37,8 @@ import java.io.IOException;
 
 import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
 import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
+import static com.predic8.membrane.core.util.ExceptionUtil.concatMessageAndCauseMessages;
+import static com.predic8.membrane.core.util.ExceptionUtil.hasCauseMatching;
 
 public class ConnectionFactory {
 
@@ -58,7 +61,7 @@ public class ConnectionFactory {
         if (config.getProxy() != null)
             config.getProxy().validate();
         this.http2ClientPool = getHttp2ClientPool(config);
-        this.proxySSLContext = getProxySSLContext(config.getProxy());
+        this.proxySSLContext = getProxySSLContext(config);
         this.sslContext = getSSLContext(config);
         connectionManager = new ConnectionManager(config.getConnection().getKeepAliveTimeout(), timerManager);
     }
@@ -143,10 +146,33 @@ public class ConnectionFactory {
         return defaultSSLProvider;
     }
 
-    private static @Nullable SSLContext getProxySSLContext(ProxyConfiguration proxy) {
-        if (proxy != null && proxy.getSslParser() != null)
-            return new StaticSSLContext(proxy.getSslParser(), new ResolverMap(), null);
-        return null;
+    private static @Nullable SSLContext getProxySSLContext(@NotNull HttpClientConfiguration configuration) {
+        final var proxy = configuration.getProxy();
+        if (proxy == null || proxy.getSslParser() == null)
+            return null;
+        try {
+            return new StaticSSLContext(proxy.getSslParser(), new ResolverMap(), configuration.getBaseLocation());
+        } catch (RuntimeException e) {
+            // A file that exists but cannot be loaded, e.g. because of a wrong password, must not be replaced by another one.
+            if (configuration.getBaseLocation() == null || !hasCauseMatching(e, ResourceRetrievalException.class::isInstance))
+                throw e;
+            return getProxySSLContextFromWorkingDirectory(proxy.getSslParser(), e);
+        }
+    }
+
+    /**
+     * Up to 7.10.1 the locations were relative to the working directory. Still supported for existing configurations.
+     */
+    private static @NotNull SSLContext getProxySSLContextFromWorkingDirectory(SSLParser sslParser, RuntimeException notFound) {
+        final SSLContext context;
+        try {
+            context = new StaticSSLContext(sslParser, new ResolverMap(), null);
+        } catch (RuntimeException e) {
+            throw notFound; // names the location the user should fix
+        }
+        log.warn("The locations in the ssl configuration of the proxy in httpClientConfig are relative to the working directory. This is deprecated. Make them relative to the configuration file. {}",
+                concatMessageAndCauseMessages(notFound));
+        return context;
     }
 
     private String[] getApplicationProtocols() {

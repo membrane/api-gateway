@@ -23,9 +23,14 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Base for refactorings of the HttpClientConfiguration and Router.
@@ -125,6 +130,35 @@ class HttpClientConfigurationTest {
     @Test
     void startWithSimpleConfig() {
         setupRouter(empty);
+    }
+
+    @Test
+    void proxyResolvesKeystoreRelativeToXmlConfiguration(@TempDir Path directory) throws Exception {
+        Files.copy(Path.of("src/test/resources/alias-keystore.p12"), directory.resolve("client.p12"));
+
+        startWithProxyKeystore(directory, "client.p12");
+    }
+
+    @Test
+    void proxyInXmlFallsBackToKeystoreRelativeToWorkingDirectory(@TempDir Path directory) throws Exception {
+        startWithProxyKeystore(directory, "src/test/resources/alias-keystore.p12");
+    }
+
+    private void startWithProxyKeystore(Path directory, String location) throws Exception {
+        final var config = directory.resolve("proxies.xml");
+        Files.writeString(config, empty.replace("<router/>", """
+                <router>
+                    <httpClientConfig>
+                        <proxy host="proxy.example.com" port="3128">
+                            <ssl>
+                                <keystore location="%s" password="secret" keyPassword="secret"/>
+                            </ssl>
+                        </proxy>
+                    </httpClientConfig>
+                </router>
+                """.formatted(location)));
+        router = RouterXmlBootstrap.initByXML(config.toString());
+        assertTrue(router.isRunning());
     }
 
     @Test
