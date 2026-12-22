@@ -160,7 +160,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         if (schematron != null) {
             if (schemaMappings != null)
                 logIgnoringRefSchemas();
-            return new SchematronValidator(combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), schematron), createFailureHandler(), router, applicationContext, errorDetailsPolicy());
+            return new SchematronValidator(combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), schematron), createFailureHandler(), resourceResolver, applicationContext, errorDetailsPolicy());
         }
 
         var validator = getWsdlValidatorFromSOAPProxy();

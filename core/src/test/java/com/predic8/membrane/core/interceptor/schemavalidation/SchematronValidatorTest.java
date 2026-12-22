@@ -113,7 +113,7 @@ class SchematronValidatorTest {
 
     private static SchematronValidator createValidator(ErrorDetailsPolicy policy) throws Exception {
         return new SchematronValidator(SCHEMATRON, ValidatorInterceptor.FailureHandler.VOID,
-                new TestRouter(), transformerFactoryBean(), policy);
+                new TestRouter().getResolverMap(), transformerFactoryBean(), policy);
     }
 
     private static BeanFactory transformerFactoryBean() {

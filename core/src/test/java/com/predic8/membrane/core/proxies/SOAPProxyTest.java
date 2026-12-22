@@ -49,11 +49,13 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.context.support.GenericApplicationContext;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.TrustManagerFactory;
+import javax.xml.transform.TransformerFactory;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -86,6 +88,15 @@ public class SOAPProxyTest {
 
     static final String IMPORT = "<xsd:import namespace=\"http://example.com/%d\" schemaLocation=\"%s\"/>";
     static final String INCLUDE = "<xsd:include id=\"i%d\" schemaLocation=\"%s\"/>";
+    static final String SCHEMATRON = """
+            <schema xmlns="http://www.ascc.net/xml/schematron">
+                <pattern name="Order">
+                    <rule context="order">
+                        <assert test="item">An order must contain an item.</assert>
+                    </rule>
+                </pattern>
+            </schema>
+            """;
     static final String ALICE = "Basic YWxpY2U6c2VjcmV0";
 
     Router router;
@@ -419,6 +430,18 @@ public class SOAPProxyTest {
         assertEquals(ALICE, authorizationSeenForSchemaOfValidator(List.of("http://localhost:%d")));
     }
 
+    @Test
+    void aSchematronSchemaOnAnotherOriginIsLoadedWithoutGlobalCredentials() throws Exception {
+        router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
+        assertNull(authorizationSeenForSchematronSchema(List.of()));
+    }
+
+    @Test
+    void aSchematronSchemaIsLoadedWithCredentialsFromCredentialOrigins() throws Exception {
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        assertEquals(ALICE, authorizationSeenForSchematronSchema(List.of("http://localhost:%d")));
+    }
+
     /**
      * The hosts don't exist, so every document must come through the proxy of the httpClientConfig.
      */
@@ -521,6 +544,20 @@ public class SOAPProxyTest {
         proxy.getFlow().add(validator);
         proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+    }
+
+    private String authorizationSeenForSchematronSchema(List<String> credentialOrigins) throws Exception {
+        final var applicationContext = new GenericApplicationContext();
+        applicationContext.getBeanFactory().registerSingleton("transformerFactory", TransformerFactory.newInstance());
+        applicationContext.refresh();
+
+        final var ports = freePorts(2);
+        final var validator = new ValidatorInterceptor();
+        validator.setApplicationContext(applicationContext);
+        validator.setSchematron("http://localhost:%d/other.sch".formatted(ports[1]));
+        proxy.getFlow().add(validator);
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
         return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
     }
 
@@ -640,7 +677,7 @@ public class SOAPProxyTest {
     }
 
     /**
-     * Serves {@code wsdl} at /service.wsdl and a schema at every other path. Records the Authorization header.
+     * Serves {@code wsdl} at /service.wsdl, a Schematron schema at /other.sch and an XML Schema at every other path. Records the Authorization header.
      */
     private static APIProxy metadataServer(int port, String wsdl, boolean requireAuthentication,
                                            AtomicReference<String> authorization, AtomicReference<Boolean> called) {
@@ -661,9 +698,14 @@ public class SOAPProxyTest {
                     called.set(true);
                 if (authorization != null)
                     authorization.set(exc.getRequest().getHeader().getFirstValue(AUTHORIZATION));
-                final var body = exc.getRequest().getUri().startsWith("/service.wsdl") ? wsdl : schema(port);
-                exc.setResponse(Response.ok().contentType(TEXT_XML).body(body).build());
+                exc.setResponse(Response.ok().contentType(TEXT_XML).body(document(exc.getRequest().getUri())).build());
                 return RETURN;
+            }
+
+            private String document(String uri) {
+                if (uri.startsWith("/service.wsdl"))
+                    return wsdl;
+                return uri.equals("/other.sch") ? SCHEMATRON : schema(port);
             }
         });
         return api;
