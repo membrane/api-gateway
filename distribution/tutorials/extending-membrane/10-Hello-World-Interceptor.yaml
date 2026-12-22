@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Hello World Interceptor
+#
+# Write an interceptor in Java that adds a header to each response.
+# See custom-interceptors/src/main/java/io/membrane_api/HelloWorldInterceptor.java
+#
+# 1.) Build the interceptors. Maven writes the jar to Membrane's lib directory:
+#     mvn -f custom-interceptors/pom.xml package
+#
+# 2.) Check that the jar is there:
+#     Linux/Mac:
+#       ls ../../lib/custom-interceptors*
+#     Windows:
+#       dir ..\..\lib\custom-interceptors*
+#
+# 3.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 10-Hello-World-Interceptor.yaml
+#     Windows:
+#       membrane.cmd -c 10-Hello-World-Interceptor.yaml
+#
+# 4.) Call the API and look for the header X-Hello: Hello World!
+#     curl -i localhost:2000
+#
+# 5.) Continue with file 11-Stopwatch-Interceptor.yaml
+
+components:
+  hello:
+    bean:
+      class: io.membrane_api.HelloWorldInterceptor
+      properties:
+        - name: greeting
+          value: Hello World!
+
+---
+api:
+  port: 2000
+  flow:
+    - $ref: '#/components/hello'
+    - return:
+        status: 200
+
+# Troubleshooting:
+#   "Could not create bean for class" on startup: the jar is not in Membrane's lib directory.
+#   Build the interceptors first (step 1).
+#
+# NOTE: Building requires JDK 21 or newer and Maven. Membrane reads the jars in lib only at
+#       startup, so restart it after each build.
+#
+# See also:
+#  - ../scripting for extending Membrane with Groovy or JavaScript, without a build

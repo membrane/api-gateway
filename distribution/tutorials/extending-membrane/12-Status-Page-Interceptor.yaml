@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Status Page Interceptor
+#
+# Answer a request without a backend. The interceptor asks a component of the router for all
+# APIs and returns their names.
+# See custom-interceptors/src/main/java/io/membrane_api/StatusPageInterceptor.java
+#
+# 1.) Build the interceptors as shown in 10-Hello-World-Interceptor.yaml
+#
+# 2.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 12-Status-Page-Interceptor.yaml
+#     Windows:
+#       membrane.cmd -c 12-Status-Page-Interceptor.yaml
+#
+# 3.) Get the status:
+#     curl -i localhost:2000/status
+#
+#     X-Duration: 0 ms
+#     ...
+#     {"uptimeSeconds":7,"apis":["Status API","Shop API"]}
+
+components:
+  stopwatch:
+    bean:
+      class: io.membrane_api.StopwatchInterceptor
+  statusPage:
+    bean:
+      class: io.membrane_api.StatusPageInterceptor
+
+---
+api:
+  name: Status API
+  port: 2000
+  path:
+    uri: /status
+  flow:
+    - $ref: '#/components/stopwatch'
+    - $ref: '#/components/statusPage'
+
+---
+api:
+  name: Shop API
+  port: 2000
+  target:
+    url: https://api.predic8.de
+
+# NOTE: After RETURN the response still passes the interceptors before the status page. That is
+#       why it has the X-Duration header.

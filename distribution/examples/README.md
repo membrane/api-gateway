@@ -42,8 +42,8 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 
 * Use `if` conditions to modify behavior
 * Externalize configuration with **properties** and **environment variables**
-* Build reusable **plugin chains** and create custom plugins
-* How to embed Membrane into your Java applications 
+* Build reusable **plugin chains** and create [custom interceptors](../tutorials/extending-membrane)
+* How to [embed Membrane](../tutorials/extending-membrane/20-Embedding-Membrane.md) into your Java applications
 * Error handling
 * Store messages into files and databases
 * Service discovery with `etcd`

@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Stopwatch Interceptor
+#
+# Measure how long a call takes. The interceptor starts the clock on the request and stops it
+# on the response.
+# See custom-interceptors/src/main/java/io/membrane_api/StopwatchInterceptor.java
+#
+# 1.) Build the interceptors as shown in 10-Hello-World-Interceptor.yaml
+#
+# 2.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 11-Stopwatch-Interceptor.yaml
+#     Windows:
+#       membrane.cmd -c 11-Stopwatch-Interceptor.yaml
+#
+# 3.) Call the API and look for a header like X-Duration: 87 ms
+#     curl -i localhost:2000
+#
+# 4.) Continue with file 12-Status-Page-Interceptor.yaml
+
+components:
+  stopwatch:
+    bean:
+      class: io.membrane_api.StopwatchInterceptor
+
+---
+api:
+  port: 2000
+  flow:
+    - $ref: '#/components/stopwatch'
+  target:
+    url: https://api.predic8.de
+
+# NOTE: The response passes the interceptors in reverse order. The time therefore includes the
+#       backend and all interceptors listed after the stopwatch, but not those before it.
