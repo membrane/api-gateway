@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.Path;
 import java.security.InvalidParameterException;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -125,7 +126,9 @@ public class ResolverMap implements Cloneable, Resolver {
     public static String combineFile(@Nullable String baseLocation, String location) {
         if (baseLocation == null || !baseLocation.startsWith("/") || hasScheme(location) || isKubernetesLocation(location))
             return combine(baseLocation, location);
-        final var path = FileUtil.getDirectoryPart(baseLocation).toPath().resolve(location.replace('\\', '/')).normalize().toString();
+        final var file = Path.of(location.replace('\\', '/'));
+        // An absolute location is not normalized: after a symbolic link, ".." is the parent of the link's target
+        final var path = (file.isAbsolute() ? file : FileUtil.getDirectoryPart(baseLocation).toPath().resolve(file).normalize()).toString();
         try {
             decodePath(path); // Opening the file would fail without naming it
         } catch (IllegalArgumentException e) {

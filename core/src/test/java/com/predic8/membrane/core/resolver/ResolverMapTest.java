@@ -17,6 +17,7 @@ package com.predic8.membrane.core.resolver;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -34,6 +35,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -119,6 +121,22 @@ class ResolverMapTest {
             try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(config, location))) {
                 assertEquals("expected", new String(in.readAllBytes(), UTF_8), location);
             }
+        }
+    }
+
+    /**
+     * The OS follows the link before it goes up, so "link/.." is the parent of the link's target.
+     */
+    @Test
+    @DisabledOnOs(value = WINDOWS, disabledReason = "Creating symbolic links needs a privilege")
+    void combineFileFollowsSymbolicLinkInAbsoluteLocation(@TempDir Path dir) throws Exception {
+        final var target = Files.createDirectories(dir.resolve("real/sub"));
+        Files.createSymbolicLink(dir.resolve("link"), target);
+        Files.writeString(dir.resolve("real/client.p12"), "expected");
+        Files.writeString(dir.resolve("client.p12"), "other");
+
+        try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(dir.resolve("apis.yaml").toString(), dir + "/link/../client.p12"))) {
+            assertEquals("expected", new String(in.readAllBytes(), UTF_8));
         }
     }
 
