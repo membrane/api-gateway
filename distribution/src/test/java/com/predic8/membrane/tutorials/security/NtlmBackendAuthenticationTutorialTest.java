@@ -23,7 +23,9 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,8 +37,8 @@ import static java.nio.charset.StandardCharsets.UTF_16LE;
 import static org.hamcrest.Matchers.containsString;
 
 /**
- * Runs the NTLM tutorial without Docker: a stub on the port of the container answers the handshake. It accepts the
- * user of the tutorial, but does not check the password.
+ * Runs the NTLM tutorial without Docker: a stub on the port of the container answers the handshake. It accepts only
+ * the user of the tutorial with the right password.
  */
 public class NtlmBackendAuthenticationTutorialTest extends AbstractSecurityTutorialTest {
 
@@ -48,6 +50,10 @@ public class NtlmBackendAuthenticationTutorialTest extends AbstractSecurityTutor
             .putInt(0x201) // flags: NEGOTIATE_UNICODE, NEGOTIATE_NTLM
             .put(new byte[8]) // server challenge
             .array());
+    /**
+     * NTLMv1 response to the challenge for the password "secret". The challenge is fixed, so it depends on the password only.
+     */
+    private static final byte[] RESPONSE_FOR_SECRET = HexFormat.of().parseHex("aabeb91d8475c63af8b845fe2a4c4af949931c4cf8a92578");
 
     private final Set<InetSocketAddress> challengedConnections = ConcurrentHashMap.newKeySet();
     private HttpServer backend;
@@ -90,6 +96,19 @@ public class NtlmBackendAuthenticationTutorialTest extends AbstractSecurityTutor
     }
 
     @Test
+    void rejectsWrongPassword() {
+        // @formatter:off
+        given()
+            .header("X-Username", "alice")
+            .header("X-Password", "wrong")
+        .when()
+            .get("http://localhost:2000")
+        .then()
+            .statusCode(401);
+        // @formatter:on
+    }
+
+    @Test
     void rejectsUnknownUserAndMissingCredentials() {
         // @formatter:off
         given()
@@ -120,19 +139,25 @@ public class NtlmBackendAuthenticationTutorialTest extends AbstractSecurityTutor
             return;
         }
         // NTLM authenticates a connection: the answer counts only on the one that was challenged.
-        if (challengedConnections.remove(exchange.getRemoteAddress()) && "alice".equals(getUser(message)))
+        if (challengedConnections.remove(exchange.getRemoteAddress()) && isAliceWithSecret(message))
             respond(exchange, 200, null);
         else
             respond(exchange, 401, "NTLM");
     }
 
+    private static boolean isAliceWithSecret(final ByteBuffer message) {
+        return "alice".equals(new String(getField(message, 36), UTF_16LE))
+                && Arrays.equals(RESPONSE_FOR_SECRET, getField(message, 20));
+    }
+
     /**
-     * Reads the user name from an authenticate message: its length is at offset 36, its position at offset 40.
+     * Reads a field of an authenticate message, e.g. the NTLM response at offset 20 or the user name at offset 36: its
+     * length is at the offset, its position 4 bytes later.
      */
-    private static String getUser(final ByteBuffer message) {
-        final var user = new byte[message.getShort(36)];
-        message.get(message.getInt(40), user);
-        return new String(user, UTF_16LE);
+    private static byte[] getField(final ByteBuffer message, final int offset) {
+        final var field = new byte[message.getShort(offset)];
+        message.get(message.getInt(offset + 4), field);
+        return field;
     }
 
     private static void respond(final HttpExchange exchange, final int status, final String challenge) throws IOException {
