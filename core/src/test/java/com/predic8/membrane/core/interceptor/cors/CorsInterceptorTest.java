@@ -273,8 +273,8 @@ class CorsInterceptorTest {
     }
 
     /**
-     * An interceptor after cors aborts, e.g. apiKey with 401. The browser can only read the error if it carries
-     * the CORS headers.
+     * The flow is aborted after cors, e.g. with a 502 when the backend is unreachable. The browser can only read
+     * the error if it carries the CORS headers.
      */
     @Nested
     class Abort {
@@ -317,7 +317,7 @@ class CorsInterceptorTest {
         private Exchange abortAfterCors(Exchange exc) {
             i.init();
             assertEquals(CONTINUE, i.handleRequest(exc));
-            exc.setResponse(Response.unauthorized().build());
+            exc.setResponse(Response.badGateway("Backend unreachable").build());
             i.handleAbort(exc);
             return exc;
         }

@@ -144,8 +144,8 @@ public class CorsInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * Error responses of later interceptors, e.g. a 401 from apiKey, get the same headers as other responses, so
-     * that the browser can read them.
+     * Error responses of aborted flows, e.g. a 502 when the backend is unreachable, get the same headers as other
+     * responses, so that the browser can read them.
      */
     @Override
     public void handleAbort(Exchange exc) {
