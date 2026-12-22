@@ -344,7 +344,8 @@ public final class Cookies {
 				if (equals( "Version", bytes, nameStart, nameEnd) &&
 						sc == null) {
 					// Set version
-					if( bytes[valueStart] =='1' && valueEnd == (valueStart+1)) {
+					// valueStart is -1 for a $Version without value
+					if( valueStart >= 0 && bytes[valueStart] =='1' && valueEnd == (valueStart+1)) {
 						version=1;
 					} else {
 						// unknown version (Versioning is not very strict)
