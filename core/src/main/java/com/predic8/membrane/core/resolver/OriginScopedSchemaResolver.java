@@ -61,16 +61,13 @@ public class OriginScopedSchemaResolver implements SchemaResolver {
      * @param additionalOrigins    further origins for {@code originResolver}, each as accepted by {@link #parseOrigin}.
      * @param originResolver       resolves URLs on the origin of {@code url} and on {@code additionalOrigins}.
      * @param otherOriginsResolver resolves all other HTTP(S) URLs.
-     * @return empty if there is no origin to use {@code originResolver} for.
      */
-    public static Optional<OriginScopedSchemaResolver> create(String url, Collection<String> additionalOrigins,
-                                                              SchemaResolver originResolver, SchemaResolver otherOriginsResolver) {
+    public static OriginScopedSchemaResolver create(String url, Collection<String> additionalOrigins,
+                                                    SchemaResolver originResolver, SchemaResolver otherOriginsResolver) {
         final var origins = new HashSet<HostColonPort>();
         originOf(url).ifPresent(origins::add);
         additionalOrigins.forEach(origin -> origins.add(parseOrigin(origin)));
-        if (origins.isEmpty())
-            return Optional.empty();
-        return Optional.of(new OriginScopedSchemaResolver(origins, originResolver, otherOriginsResolver));
+        return new OriginScopedSchemaResolver(origins, originResolver, otherOriginsResolver);
     }
 
     /**

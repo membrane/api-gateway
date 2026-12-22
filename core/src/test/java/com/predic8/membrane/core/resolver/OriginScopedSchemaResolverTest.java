@@ -22,7 +22,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OriginScopedSchemaResolverTest {
 
@@ -30,7 +29,7 @@ class OriginScopedSchemaResolverTest {
     static final HTTPSchemaResolver OTHER = new HTTPSchemaResolver(null);
 
     static final OriginScopedSchemaResolver resolver = OriginScopedSchemaResolver
-            .create("https://wsdl.example.com/service?wsdl", List.of(), ORIGIN, OTHER).orElseThrow();
+            .create("https://wsdl.example.com/service?wsdl", List.of(), ORIGIN, OTHER);
 
     @ParameterizedTest
     @ValueSource(strings = {
@@ -62,7 +61,7 @@ class OriginScopedSchemaResolverTest {
 
     @Test
     void anHttpWsdlDoesNotCoverHttps() {
-        final var httpResolver = OriginScopedSchemaResolver.create("http://wsdl.example.com/service?wsdl", List.of(), ORIGIN, OTHER).orElseThrow();
+        final var httpResolver = OriginScopedSchemaResolver.create("http://wsdl.example.com/service?wsdl", List.of(), ORIGIN, OTHER);
         assertSame(ORIGIN, httpResolver.resolverFor("http://wsdl.example.com:80/a.xsd"));
         assertSame(OTHER, httpResolver.resolverFor("https://wsdl.example.com/a.xsd"));
     }
@@ -70,26 +69,26 @@ class OriginScopedSchemaResolverTest {
     @ParameterizedTest
     @ValueSource(strings = {"classpath:/service.wsdl", "file:/service.wsdl", "service.wsdl", "internal://api/service.wsdl"})
     void noOriginForNonHttpLocations(String location) {
-        assertTrue(OriginScopedSchemaResolver.create(location, List.of(), ORIGIN, OTHER).isEmpty());
+        assertSame(OTHER, OriginScopedSchemaResolver.create(location, List.of(), ORIGIN, OTHER).resolverFor("https://schemas.example.com/a.xsd"));
     }
 
     @Test
-    void importOrigins() {
-        final var withImports = OriginScopedSchemaResolver.create("https://wsdl.example.com/service?wsdl",
-                List.of("https://schemas.example.com", "http://localhost:8080/"), ORIGIN, OTHER).orElseThrow();
-        assertSame(ORIGIN, withImports.resolverFor("https://wsdl.example.com/a.xsd"));
-        assertSame(ORIGIN, withImports.resolverFor("https://schemas.example.com/a.xsd"));
-        assertSame(ORIGIN, withImports.resolverFor("https://Schemas.example.com:443/a/b.xsd"));
-        assertSame(ORIGIN, withImports.resolverFor("http://localhost:8080/a.xsd"));
-        assertSame(OTHER, withImports.resolverFor("http://schemas.example.com/a.xsd"));
-        assertSame(OTHER, withImports.resolverFor("http://localhost/a.xsd"));
-        assertSame(OTHER, withImports.resolverFor("https://other.example.org/a.xsd"));
+    void additionalOrigins() {
+        final var withAdditional = OriginScopedSchemaResolver.create("https://wsdl.example.com/service?wsdl",
+                List.of("https://schemas.example.com", "http://localhost:8080/"), ORIGIN, OTHER);
+        assertSame(ORIGIN, withAdditional.resolverFor("https://wsdl.example.com/a.xsd"));
+        assertSame(ORIGIN, withAdditional.resolverFor("https://schemas.example.com/a.xsd"));
+        assertSame(ORIGIN, withAdditional.resolverFor("https://Schemas.example.com:443/a/b.xsd"));
+        assertSame(ORIGIN, withAdditional.resolverFor("http://localhost:8080/a.xsd"));
+        assertSame(OTHER, withAdditional.resolverFor("http://schemas.example.com/a.xsd"));
+        assertSame(OTHER, withAdditional.resolverFor("http://localhost/a.xsd"));
+        assertSame(OTHER, withAdditional.resolverFor("https://other.example.org/a.xsd"));
     }
 
     @Test
-    void importOriginsWithoutAnHttpWsdl() {
+    void additionalOriginsWithoutAnHttpWsdl() {
         final var fromFile = OriginScopedSchemaResolver.create("file:/service.wsdl",
-                List.of("https://schemas.example.com"), ORIGIN, OTHER).orElseThrow();
+                List.of("https://schemas.example.com"), ORIGIN, OTHER);
         assertSame(ORIGIN, fromFile.resolverFor("https://schemas.example.com/a.xsd"));
         assertSame(OTHER, fromFile.resolverFor("https://other.example.org/a.xsd"));
     }

@@ -14,6 +14,9 @@
 package com.predic8.membrane.core.proxies;
 
 import com.predic8.membrane.core.config.Path;
+import com.predic8.membrane.core.config.security.KeyStore;
+import com.predic8.membrane.core.config.security.SSLParser;
+import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
@@ -31,19 +34,35 @@ import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.transport.http.client.AuthenticationConfiguration;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
+import com.predic8.membrane.core.transport.http.client.ProxyConfiguration;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsExchange;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLPeerUnverifiedException;
+import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -53,6 +72,9 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
 import static io.restassured.filter.log.LogDetail.ALL;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.nio.file.Files.writeString;
+import static java.util.Collections.synchronizedMap;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,6 +83,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SOAPProxyTest {
+
+    static final String IMPORT = "<xsd:import namespace=\"http://example.com/%d\" schemaLocation=\"%s\"/>";
+    static final String INCLUDE = "<xsd:include id=\"i%d\" schemaLocation=\"%s\"/>";
+    static final String ALICE = "Basic YWxpY2U6c2VjcmV0";
 
     Router router;
     Router metadataRouter;
@@ -338,59 +364,255 @@ public class SOAPProxyTest {
         metadataRouter.start();
     }
 
-    @Test
-    void wsdlCredentialsAreSentOnlyToTheOriginOfTheWsdl() throws Exception {
-        assertNull(authorizationSeenByOtherOrigin(List.of()));
+    @ParameterizedTest
+    @ValueSource(strings = {IMPORT, INCLUDE})
+    void credentialsAreSentOnlyToTheOriginOfTheWsdl(String reference) throws Exception {
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        assertNull(authorizationSeenByOtherOrigin(reference, List.of()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {IMPORT, INCLUDE})
+    void credentialsAreSentToCredentialOrigins(String reference) throws Exception {
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        assertEquals(ALICE, authorizationSeenByOtherOrigin(reference, List.of("http://localhost:%d")));
     }
 
     @Test
-    void wsdlCredentialsAreSentToImportOrigins() throws Exception {
-        assertEquals("Basic YWxpY2U6c2VjcmV0", authorizationSeenByOtherOrigin(List.of("http://localhost:%d")));
+    void globalCredentialsAreSentOnlyToTheOriginOfTheWsdl() throws Exception {
+        router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
+        assertNull(authorizationSeenByOtherOrigin(IMPORT, List.of()));
     }
 
     @Test
-    void importOriginsNeedAnHttpClientConfig() throws Exception {
-        proxy.setWsdl("classpath:/ws/cities.wsdl");
-        proxy.setImportOrigins(List.of("https://schemas.example.com"));
-        router.add(proxy);
-        assertThrows(ConfigurationException.class, () -> router.start());
+    void globalCredentialsAreSentToCredentialOrigins() throws Exception {
+        router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
+        assertEquals(ALICE, authorizationSeenByOtherOrigin(IMPORT, List.of("http://localhost:%d")));
     }
 
     @Test
-    void anImportOriginWithAPathIsAConfigurationError() {
-        assertThrows(ConfigurationException.class, () -> proxy.setImportOrigins(List.of("https://schemas.example.com/schemas")));
+    void globalCredentialsAreNotUsedWithALocalHttpClientConfig() throws Exception {
+        final var global = clientConfigWithCredentials();
+        global.getAuthentication().setUsername("global");
+        router.getConfiguration().setHttpClientConfig(global);
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        assertNull(authorizationSeenByOtherOrigin(IMPORT, List.of()));
+    }
+
+    @Test
+    void credentialOriginsWithAWsdlFromAFile(@TempDir java.nio.file.Path dir) throws Exception {
+        assertEquals(ALICE, authorizationSeenWithWsdlFromFile(dir, List.of("http://localhost:%d")));
+    }
+
+    @Test
+    void noCredentialsWithAWsdlFromAFile(@TempDir java.nio.file.Path dir) throws Exception {
+        assertNull(authorizationSeenWithWsdlFromFile(dir, List.of()));
     }
 
     /**
-     * Starts the proxy with a protected WSDL that imports one schema from its own origin and one from another origin.
-     *
-     * @param importOrigins {@code %d} is replaced by the port of the other origin.
-     * @return the Authorization header the other origin received.
+     * The hosts don't exist, so every document must come through the proxy of the httpClientConfig.
      */
-    private String authorizationSeenByOtherOrigin(List<String> importOrigins) throws Exception {
-        final var importPorts = freePorts(2);
-        final var wsdlPort = importPorts[0];
-        final var otherPort = importPorts[1];
-        final var authorization = new AtomicReference<String>();
-        final var otherOriginCalled = new AtomicReference<>(false);
-
-        final var importRouter = new DefaultRouter();
+    @Test
+    void theProxyIsUsedForAllOriginsButCredentialsOnlyForTheWsdl() throws Exception {
+        final var authorization = synchronizedMap(new HashMap<String, String>());
+        final var httpProxy = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        httpProxy.createContext("/", exchange -> {
+            final var url = exchange.getRequestURI().toString();
+            authorization.put(url, exchange.getRequestHeaders().getFirst(AUTHORIZATION));
+            respond(exchange, url.endsWith(".wsdl") ? wsdl(80, IMPORT.formatted(81, "http://other.invalid/other.xsd")) : schema(url.endsWith("/same.xsd") ? 80 : 81));
+        });
+        httpProxy.start();
         try {
-            importRouter.add(metadataServer(wsdlPort, protectedWsdl(wsdlPort, otherPort), true, null, null));
-            importRouter.add(metadataServer(otherPort, null, false, authorization, otherOriginCalled));
-            importRouter.start();
-
-            proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
-            proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
-            proxy.setImportOrigins(importOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
+            final var config = clientConfigWithCredentials();
+            final var proxyConfiguration = new ProxyConfiguration();
+            proxyConfiguration.setHost("localhost");
+            proxyConfiguration.setPort(httpProxy.getAddress().getPort());
+            config.setProxy(proxyConfiguration);
+            proxy.setWsdl("http://wsdl.invalid/service.wsdl");
+            proxy.setWsdlHttpClientConfig(config);
             router.add(proxy);
             router.start();
 
             assertTrue(proxy.isActive(), proxy.getErrorState());
-            assertTrue(otherOriginCalled.get(), "The schema on the other origin was not fetched.");
-            return authorization.get();
+            assertEquals(ALICE, authorization.get("http://wsdl.invalid/service.wsdl"));
+            assertEquals(ALICE, authorization.get("http://wsdl.invalid/same.xsd"));
+            assertTrue(authorization.containsKey("http://other.invalid/other.xsd"), "Not loaded through the proxy.");
+            assertNull(authorization.get("http://other.invalid/other.xsd"));
         } finally {
-            importRouter.stop();
+            httpProxy.stop(0);
+        }
+    }
+
+    @Test
+    void theClientCertificateIsSentOnlyToTheOriginOfTheWsdl() throws Exception {
+        assertEquals(Map.of("/service.wsdl", true, "/same.xsd", true, "/other.xsd", false), clientCertificatesSeen(List.of()));
+    }
+
+    @Test
+    void theClientCertificateIsSentToCredentialOrigins() throws Exception {
+        assertEquals(Map.of("/service.wsdl", true, "/same.xsd", true, "/other.xsd", true), clientCertificatesSeen(List.of("https://localhost:%d")));
+    }
+
+    @Test
+    void credentialOriginsNeedAnHttpClientConfig() {
+        assertCredentialOriginsAreRejected();
+    }
+
+    @Test
+    void credentialOriginsNeedCredentials() {
+        proxy.setWsdlHttpClientConfig(new HttpClientConfiguration());
+        assertCredentialOriginsAreRejected();
+    }
+
+    private void assertCredentialOriginsAreRejected() {
+        proxy.setWsdl("classpath:/ws/cities.wsdl");
+        proxy.setCredentialOrigins(List.of("https://schemas.example.com"));
+        assertThrows(ConfigurationException.class, () -> {
+            router.add(proxy);
+            router.start();
+        });
+    }
+
+    @Test
+    void aCredentialOriginWithAPathIsAConfigurationError() {
+        assertThrows(ConfigurationException.class, () -> proxy.setCredentialOrigins(List.of("https://schemas.example.com/schemas")));
+    }
+
+    /**
+     * Starts the proxy with a protected WSDL that references one schema on its own origin and one on another origin.
+     *
+     * @param reference         {@link #IMPORT} or {@link #INCLUDE}, used for the schema on the other origin.
+     * @param credentialOrigins {@code %d} is replaced by the port of the other origin.
+     * @return the Authorization header the other origin received.
+     */
+    private String authorizationSeenByOtherOrigin(String reference, List<String> credentialOrigins) throws Exception {
+        final var ports = freePorts(2);
+        final var wsdl = wsdl(ports[0], reference.formatted(ports[1], "http://localhost:%d/other.xsd".formatted(ports[1])));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
+        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl, true, null, null));
+    }
+
+    private String authorizationSeenWithWsdlFromFile(java.nio.file.Path dir, List<String> credentialOrigins) throws Exception {
+        final var otherPort = freePorts(1)[0];
+        writeString(dir.resolve("same.xsd"), schema(1));
+        final var wsdl = writeString(dir.resolve("service.wsdl"), wsdl(1, IMPORT.formatted(otherPort, "http://localhost:%d/other.xsd".formatted(otherPort))));
+        proxy.setWsdl(wsdl.toUri().toString());
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        return authorizationSeenBy(otherPort, credentialOrigins);
+    }
+
+    private String authorizationSeenBy(int otherPort, List<String> credentialOrigins, APIProxy... wsdlServer) throws Exception {
+        final var authorization = new AtomicReference<String>();
+        final var otherOriginCalled = new AtomicReference<>(false);
+
+        metadataRouter = new DefaultRouter();
+        for (final var server : wsdlServer)
+            metadataRouter.add(server);
+        metadataRouter.add(metadataServer(otherPort, null, false, authorization, otherOriginCalled));
+        metadataRouter.start();
+
+        proxy.setCredentialOrigins(credentialOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
+        router.add(proxy);
+        router.start();
+
+        assertTrue(proxy.isActive(), proxy.getErrorState());
+        assertTrue(otherOriginCalled.get(), "The schema on the other origin was not fetched.");
+        return authorization.get();
+    }
+
+    /**
+     * Loads a WSDL and its schemas from two HTTPS servers that ask for a client certificate.
+     *
+     * @param credentialOrigins {@code %d} is replaced by the port of the other origin.
+     * @return for each path whether the client sent a certificate.
+     */
+    private Map<String, Boolean> clientCertificatesSeen(List<String> credentialOrigins) throws Exception {
+        final var seen = synchronizedMap(new HashMap<String, Boolean>());
+        final var other = httpsServer(seen, schema(1));
+        final var otherPort = other.getAddress().getPort();
+        final var wsdlServer = httpsServer(seen, wsdl(2, IMPORT.formatted(1, "https://localhost:%d/other.xsd".formatted(otherPort))));
+        try {
+            final var config = new HttpClientConfiguration();
+            config.setBaseLocation("");
+            config.setSslParser(clientTls());
+            proxy.setWsdl("https://localhost:%d/service.wsdl".formatted(wsdlServer.getAddress().getPort()));
+            proxy.setWsdlHttpClientConfig(config);
+            proxy.setCredentialOrigins(credentialOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
+            router.add(proxy);
+            router.start();
+            assertTrue(proxy.isActive(), proxy.getErrorState());
+            return Map.copyOf(seen);
+        } finally {
+            wsdlServer.stop(0);
+            other.stop(0);
+        }
+    }
+
+    private static SSLParser clientTls() {
+        final var keyStore = new KeyStore();
+        keyStore.setLocation("classpath:/ssl-rsa.keystore");
+        keyStore.setKeyPassword("secret");
+        final var trustStore = new TrustStore();
+        trustStore.setLocation("classpath:/ssl-rsa-pub.keystore");
+        trustStore.setPassword("secret");
+        final var tls = new SSLParser();
+        tls.setKeyStore(keyStore);
+        tls.setTrustStore(trustStore);
+        tls.setEndpointIdentificationAlgorithm("");
+        return tls;
+    }
+
+    /**
+     * Serves {@code document} at /service.wsdl and /other.xsd and a schema at every other path.
+     */
+    private static HttpsServer httpsServer(Map<String, Boolean> clientCertificates, String document) throws Exception {
+        final var keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(loadKeyStore("/ssl-rsa.keystore"), "secret".toCharArray());
+        final var trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trust.init(loadKeyStore("/ssl-rsa-pub.keystore"));
+        final var context = SSLContext.getInstance("TLS");
+        context.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
+
+        final var server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.setHttpsConfigurator(new HttpsConfigurator(context) {
+            @Override
+            public void configure(HttpsParameters params) {
+                final var parameters = getSSLContext().getDefaultSSLParameters();
+                parameters.setWantClientAuth(true);
+                params.setSSLParameters(parameters);
+            }
+        });
+        server.createContext("/", exchange -> {
+            final var path = exchange.getRequestURI().getPath();
+            clientCertificates.put(path, hasClientCertificate((HttpsExchange) exchange));
+            respond(exchange, path.equals("/same.xsd") ? schema(2) : document);
+        });
+        server.start();
+        return server;
+    }
+
+    private static boolean hasClientCertificate(HttpsExchange exchange) {
+        try {
+            return exchange.getSSLSession().getPeerCertificates().length > 0;
+        } catch (SSLPeerUnverifiedException e) {
+            return false;
+        }
+    }
+
+    private static java.security.KeyStore loadKeyStore(String resource) throws Exception {
+        try (final var in = SOAPProxyTest.class.getResourceAsStream(resource)) {
+            final var keyStore = java.security.KeyStore.getInstance("PKCS12");
+            keyStore.load(in, "secret".toCharArray());
+            return keyStore;
+        }
+    }
+
+    private static void respond(HttpExchange exchange, String body) throws IOException {
+        final var bytes = body.getBytes(UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", TEXT_XML);
+        exchange.sendResponseHeaders(200, bytes.length);
+        try (final var out = exchange.getResponseBody()) {
+            out.write(bytes);
         }
     }
 
@@ -433,17 +655,18 @@ public class SOAPProxyTest {
     }
 
     /**
-     * Imports one schema from its own origin and one from {@code otherPort}.
+     * @param sameOrigin number in the namespace of same.xsd, which is loaded from the origin of the WSDL.
+     * @param reference  a further xsd:import or xsd:include.
      */
-    private static String protectedWsdl(int wsdlPort, int otherPort) {
+    private static String wsdl(int sameOrigin, String reference) {
         return """
                 <wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
                                   xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://example.com/service"
                                   targetNamespace="http://example.com/service">
                     <wsdl:types>
                         <xsd:schema targetNamespace="http://example.com/service">
-                            <xsd:import namespace="http://example.com/%2$d" schemaLocation="same.xsd"/>
-                            <xsd:import namespace="http://example.com/%1$d" schemaLocation="http://localhost:%1$d/other.xsd"/>
+                            <xsd:import namespace="http://example.com/%d" schemaLocation="same.xsd"/>
+                            %s
                         </xsd:schema>
                     </wsdl:types>
                     <wsdl:portType name="PortType"/>
@@ -452,11 +675,11 @@ public class SOAPProxyTest {
                     </wsdl:binding>
                     <wsdl:service name="Service">
                         <wsdl:port name="Port" binding="tns:Binding">
-                            <soap:address location="http://localhost:%1$d/service"/>
+                            <soap:address location="http://localhost:9999/service"/>
                         </wsdl:port>
                     </wsdl:service>
                 </wsdl:definitions>
-                """.formatted(otherPort, wsdlPort);
+                """.formatted(sameOrigin, reference);
     }
 
     private static HttpClientConfiguration clientConfigWithCredentials() {

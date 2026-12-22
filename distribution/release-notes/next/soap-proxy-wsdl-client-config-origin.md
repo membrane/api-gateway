@@ -2,4 +2,4 @@
 type: fix
 area: WSDL and SOAP
 ---
-- `soapProxy`: the `httpClientConfig` for the WSDL (e.g. credentials or a client certificate) is used only for documents on the WSDL's own scheme, host and port, and on the origins listed in the new `importOrigins`. Imported WSDLs and schemas from other hosts or ports, or over plain HTTP when the WSDL itself is loaded over HTTPS, are loaded with the default HTTP client.
+- `soapProxy`: when loading the WSDL and the WSDLs and schemas it references, credentials and the client certificate from `httpClientConfig` are sent only to the WSDL's own scheme, host and port, and to the origins listed in the new `credentialOrigins`. All other settings, e.g. proxy, trust store and timeouts, apply to every origin as before.

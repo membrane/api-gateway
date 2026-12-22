@@ -30,6 +30,7 @@ import com.predic8.membrane.core.resolver.HTTPSchemaResolver;
 import com.predic8.membrane.core.resolver.OriginScopedSchemaResolver;
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
+import com.predic8.membrane.core.resolver.SchemaResolver;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.wsdl.parser.Address;
@@ -78,6 +79,11 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
  *   httpClientConfig:
  *     connection:
  *       timeout: 5000
+ *     authentication:
+ *       username: alice
+ *       password: secret
+ *   credentialOrigins:
+ *     - https://schemas.example.com
  *   flow:
  *     - wsdlRewriter:
  *         host: api.example.com
@@ -94,7 +100,7 @@ public class SOAPProxy extends AbstractServiceProxy {
     protected String resolvedWsdl;
     protected String portName;
     protected HttpClientConfiguration httpClientConfig;
-    protected List<String> importOrigins = List.of();
+    protected List<String> credentialOrigins = List.of();
     protected String serviceName;
 
     // set during initialization
@@ -122,24 +128,28 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     /**
-     * The client from {@code httpClientConfig} may send credentials or a client certificate. It is used only for the
-     * origin of the WSDL and for {@code importOrigins}. Imports from other origins, including plain HTTP on the WSDL's
-     * host, use the router's client.
+     * Loads the WSDL and the documents it references with {@code httpClientConfig}, or with the router's
+     * configuration if there is none. Basic Authentication credentials and the client certificate are sent only to the
+     * origin of the WSDL and to {@code credentialOrigins}, because the documents decide what else is loaded.
      */
     private ResolverMap createResolverMap() {
-        final var routerResolverMap = router.getResolverMap();
-        if (httpClientConfig == null) {
-            if (!importOrigins.isEmpty())
-                throw new ConfigurationException("importOrigins only takes effect with an httpClientConfig. Add one or remove importOrigins.");
-            return routerResolverMap;
-        }
-        final var scoped = OriginScopedSchemaResolver.create(resolveWsdlLocation(), importOrigins,
-                new HTTPSchemaResolver(router.getHttpClientFactory().createClient(httpClientConfig)),
-                routerResolverMap.getHTTPSchemaResolver());
-        if (scoped.isEmpty())
-            return routerResolverMap;
-        final var map = routerResolverMap.clone();
-        map.addSchemaResolver(scoped.get());
+        final var config = httpClientConfig != null ? httpClientConfig : router.getHttpClientConfig();
+        if (config != null && config.hasCredentials())
+            return routerResolverMapWith(OriginScopedSchemaResolver.create(resolveWsdlLocation(), credentialOrigins,
+                    createHttpResolver(config), createHttpResolver(config.withoutCredentials())));
+
+        if (!credentialOrigins.isEmpty())
+            throw new ConfigurationException("credentialOrigins needs an httpClientConfig with authentication or a client certificate, in the soapProxy or in the global configuration. Add one or remove credentialOrigins.");
+        return httpClientConfig != null ? routerResolverMapWith(createHttpResolver(httpClientConfig)) : router.getResolverMap();
+    }
+
+    private HTTPSchemaResolver createHttpResolver(HttpClientConfiguration config) {
+        return new HTTPSchemaResolver(router.getHttpClientFactory().createClient(config));
+    }
+
+    private ResolverMap routerResolverMapWith(SchemaResolver httpResolver) {
+        final var map = router.getResolverMap().clone();
+        map.addSchemaResolver(httpResolver);
         return map;
     }
 
@@ -338,11 +348,11 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     /**
-     * @description HTTP client settings used when fetching the WSDL document. Use this to configure
-     * timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
-     * The settings apply only to the origin (scheme, host and port) of the WSDL and to <code>importOrigins</code>.
-     * Imported WSDLs and schemas on other origins, including plain HTTP on the same host, are fetched with
-     * the default HTTP client, without these settings.
+     * @description HTTP client settings used when fetching the WSDL and the WSDLs and schemas it references. Use this to
+     * configure timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
+     * Credentials and the client certificate are sent only to the origin (scheme, host and port) of the WSDL and to
+     * <code>credentialOrigins</code>. The other settings apply to all origins.
+     * When omitted, the global <code>httpClientConfig</code> is used in the same way.
      * See tutorials/soap/80-Secured-WSDL.yaml.
      */
     @MCChildElement
@@ -350,30 +360,31 @@ public class SOAPProxy extends AbstractServiceProxy {
         this.httpClientConfig = httpClientConfig;
     }
 
-    public List<String> getImportOrigins() {
-        return importOrigins;
+    public List<String> getCredentialOrigins() {
+        return credentialOrigins;
     }
 
     /**
-     * @description Further origins (scheme, host and optional port) from which imported WSDLs and schemas are
-     * loaded with <code>httpClientConfig</code>, e.g. when the schemas are on a server of their own that needs the
-     * same credentials. The origin of the WSDL itself is always included. An origin has no path, and
-     * <code>https://example.com</code> does not include <code>http://example.com</code>.
-     * Needs <code>httpClientConfig</code>.
+     * @description Further origins (scheme, host and optional port) that receive the credentials and the client
+     * certificate from <code>httpClientConfig</code> when WSDLs and schemas referenced by the WSDL, e.g. imports and
+     * includes, are loaded from them. The origin of the WSDL always receives them. Documents on all other origins are
+     * loaded without credentials. An origin has no path, and <code>https://example.com</code> does not include
+     * <code>http://example.com</code>. Needs an <code>httpClientConfig</code> with credentials or a client certificate,
+     * in the <code>soapProxy</code> or in the global <code>configuration</code>.
      * @default (only the origin of the WSDL)
      * @example [https://schemas.example.com, https://wsdl.example.com:8443]
      */
     @MCChildElement(allowForeign = true, order = 1)
-    public void setImportOrigins(List<String> importOrigins) {
-        final var origins = importOrigins != null ? importOrigins : List.<String>of();
+    public void setCredentialOrigins(List<String> credentialOrigins) {
+        final var origins = credentialOrigins != null ? credentialOrigins : List.<String>of();
         for (final var origin : origins) {
             try {
                 OriginScopedSchemaResolver.parseOrigin(origin);
             } catch (IllegalArgumentException e) {
-                throw new ConfigurationException("Invalid entry in importOrigins: " + e.getMessage());
+                throw new ConfigurationException("Invalid entry in credentialOrigins: " + e.getMessage());
             }
         }
-        this.importOrigins = List.copyOf(origins);
+        this.credentialOrigins = List.copyOf(origins);
     }
 
     public String getServiceName() {
