@@ -17,7 +17,10 @@ package com.predic8.membrane.core.router;
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.core.proxies.Proxy;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
 import java.io.IOException;
@@ -30,6 +33,7 @@ import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 
 class YamlRouterBootstrapTest {
 
@@ -139,6 +143,20 @@ class YamlRouterBootstrapTest {
         assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore(KEYSTORE_IN_WORKING_DIRECTORY), 0));
     }
 
+    /**
+     * As a URI reference, "client#production.p12" and "client?production.p12" are just "client". The file with the
+     * shorter name must not be loaded instead.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"client#production.p12", "client?production.p12", "client[1].p12", "client:1.p12", "client+a b.p12"})
+    @DisabledOnOs(value = WINDOWS, disabledReason = "? and : are not allowed in file names")
+    void proxyKeystoreNameIsTakenLiterally(String name) throws Exception {
+        copyKeystore(tempDir, name);
+        Files.writeString(tempDir.resolve("client"), "not a keystore");
+
+        assertStarts(proxyWithKeystore("'%s'".formatted(name)), 0);
+    }
+
     @Test
     void missingProxyKeystoreIsReportedRelativeToConfiguration() {
         final var e = assertThrows(RuntimeException.class, () -> assertStarts(proxyWithKeystore("missing.p12"), 0));
@@ -179,8 +197,12 @@ class YamlRouterBootstrapTest {
     }
 
     private static void copyKeystore(Path directory) throws IOException {
+        copyKeystore(directory, "client.p12");
+    }
+
+    private static void copyKeystore(Path directory, String name) throws IOException {
         try (final var keystore = YamlRouterBootstrapTest.class.getResourceAsStream("/alias-keystore.p12")) {
-            Files.copy(requireNonNull(keystore), directory.resolve("client.p12"));
+            Files.copy(requireNonNull(keystore), directory.resolve(name));
         }
     }
 

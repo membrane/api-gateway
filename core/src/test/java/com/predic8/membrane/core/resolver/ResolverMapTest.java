@@ -14,9 +14,12 @@
 
 package com.predic8.membrane.core.resolver;
 
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -29,6 +32,8 @@ import static com.predic8.membrane.core.util.ThreadTestUtil.assertNoTimerThreadS
 import static com.predic8.membrane.core.util.ThreadTestUtil.liveTimerThreads;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -101,6 +106,49 @@ class ResolverMapTest {
                 assertEquals("plus", new String(in.readAllBytes(), UTF_8), base);
             }
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"client#1.p12", "client[1].p12", "a b+c.p12"})
+    void combineFileTakesNamesLiterally(String name, @TempDir Path dir) throws Exception {
+        final var conf = Files.createDirectory(dir.resolve("conf#1"));
+        Files.writeString(conf.resolve(name), "expected");
+        final var config = conf.resolve("apis.yaml").toString();
+
+        for (final var location : List.of(name, "../conf#1/" + name, conf.resolve(name).toString())) {
+            try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(config, location))) {
+                assertEquals("expected", new String(in.readAllBytes(), UTF_8), location);
+            }
+        }
+    }
+
+    @Test
+    void combineFileDecodesEscapesOnce(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("a#b.p12"), "expected");
+
+        try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(dir.resolve("apis.yaml").toString(), "a%23b.p12"))) {
+            assertEquals("expected", new String(in.readAllBytes(), UTF_8));
+        }
+    }
+
+    @Test
+    void combineFileNamesPathWithMalformedEscape() {
+        final var e = assertThrows(ConfigurationException.class, () -> ResolverMap.combineFile("/conf/apis.yaml", "%zz.p12"));
+        assertTrue(e.getMessage().contains("/conf/apis.yaml"));
+        assertTrue(e.getMessage().contains("%zz.p12"));
+        assertTrue(e.getMessage().contains("%25"));
+    }
+
+    @Test
+    void combineFileKeepsLocationWithScheme() {
+        assertEquals("classpath:/a.p12", ResolverMap.combineFile("/conf/apis.yaml", "classpath:/a.p12"));
+        assertEquals("kubernetes:secret:default/tls/key", ResolverMap.combineFile("/conf/apis.yaml", "kubernetes:secret:default/tls/key"));
+    }
+
+    @Test
+    void combineFileWithoutAbsoluteBaseIsLikeCombine() {
+        assertEquals("client#1.p12", ResolverMap.combineFile(null, "client#1.p12"));
+        assertEquals("classpath:/a/c.p12", ResolverMap.combineFile("classpath:/a/b.xml", "c.p12"));
     }
 
     /**
