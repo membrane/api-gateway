@@ -409,6 +409,16 @@ public class SOAPProxyTest {
         assertNull(authorizationSeenWithWsdlFromFile(dir, List.of()));
     }
 
+    @Test
+    void aSchemaOfTheValidatorOnAnotherOriginIsLoadedWithoutCredentials() throws Exception {
+        assertNull(authorizationSeenForSchemaOfValidator(List.of()));
+    }
+
+    @Test
+    void aSchemaOfTheValidatorIsLoadedWithCredentialsFromCredentialOrigins() throws Exception {
+        assertEquals(ALICE, authorizationSeenForSchemaOfValidator(List.of("http://localhost:%d")));
+    }
+
     /**
      * The hosts don't exist, so every document must come through the proxy of the httpClientConfig.
      */
@@ -499,6 +509,19 @@ public class SOAPProxyTest {
         proxy.setWsdl(wsdl.toUri().toString());
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
         return authorizationSeenBy(otherPort, credentialOrigins);
+    }
+
+    /**
+     * The WSDL does not reference the other origin, only the validator in the flow of the soapProxy does.
+     */
+    private String authorizationSeenForSchemaOfValidator(List<String> credentialOrigins) throws Exception {
+        final var ports = freePorts(2);
+        final var validator = new ValidatorInterceptor();
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        proxy.getFlow().add(validator);
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
     }
 
     private String authorizationSeenBy(int otherPort, List<String> credentialOrigins, APIProxy... wsdlServer) throws Exception {
