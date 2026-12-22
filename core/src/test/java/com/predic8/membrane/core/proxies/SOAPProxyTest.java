@@ -23,6 +23,7 @@ import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.authentication.BasicAuthenticationInterceptor;
 import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider;
+import com.predic8.membrane.core.interceptor.flow.IfInterceptor;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.interceptor.schemavalidation.ValidatorInterceptor;
 import com.predic8.membrane.core.interceptor.server.WebServerInterceptor;
@@ -430,6 +431,20 @@ public class SOAPProxyTest {
         assertEquals(ALICE, authorizationSeenForSchemaOfValidator(List.of("http://localhost:%d")));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSchemaOfAValidatorNestedInIfIsLoadedWithoutGlobalCredentials(boolean inElse) throws Exception {
+        router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
+        assertNull(authorizationSeenForSchemaOfNestedValidator(inElse, List.of()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aSchemaOfAValidatorNestedInIfIsLoadedWithCredentialsFromCredentialOrigins(boolean inElse) throws Exception {
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        assertEquals(ALICE, authorizationSeenForSchemaOfNestedValidator(inElse, List.of("http://localhost:%d")));
+    }
+
     @Test
     void aSchematronSchemaOnAnotherOriginIsLoadedWithoutGlobalCredentials() throws Exception {
         router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
@@ -544,6 +559,21 @@ public class SOAPProxyTest {
         proxy.getFlow().add(validator);
         proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+    }
+
+    private String authorizationSeenForSchemaOfNestedValidator(boolean inElse, List<String> credentialOrigins) throws Exception {
+        final var ports = freePorts(2);
+        final var validator = new ValidatorInterceptor();
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        final var ifInterceptor = new IfInterceptor();
+        ifInterceptor.setTest("true");
+        if (inElse)
+            ifInterceptor.setElse(List.of(validator));
+        else
+            ifInterceptor.setFlow(List.of(validator));
+        proxy.getFlow().add(ifInterceptor);
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
         return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
     }
 

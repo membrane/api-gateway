@@ -123,6 +123,9 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     @Override
     public void init() {
         super.init();
+        // SOAPProxy calls setSoapProxy only on its direct children, not on validators nested in e.g. if
+        if (soapProxy == null && proxy instanceof SOAPProxy enclosing)
+            soapProxy = enclosing;
         resourceResolver = soapProxy != null ? soapProxy.getResolverMap() : router.getResolverMap();
         try {
             validator = getMessageValidator();
