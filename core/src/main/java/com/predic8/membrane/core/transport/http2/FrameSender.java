@@ -25,7 +25,9 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.SequencedSet;
 import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -40,6 +42,8 @@ import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERR
 public class FrameSender implements Runnable {
     private static final Logger log = LoggerFactory.getLogger(FrameSender.class.getName());
     private static final int TYPE_STOP = -1;
+    /** How many of the streams we reset are remembered, see {@link #wasResetByUs(int)}. */
+    static final int MAX_REMEMBERED_RESETS = 128;
 
     private final OutputStream out;
     private final Encoder encoder;
@@ -63,6 +67,11 @@ public class FrameSender implements Runnable {
      * Sender thread only.
      */
     private StreamInfo resetAfterEndStream;
+    /**
+     * Ids of the streams we closed with RST_STREAM, the most recent last. Bounded, as the peer can make us reset any
+     * number of streams.
+     */
+    private final SequencedSet<Integer> resetStreamIds = new LinkedHashSet<>();
 
     public FrameSender(OutputStream out, Encoder encoder, Settings peerSettings, Map<Integer, StreamInfo> streams, String remoteAddr) {
         this.out = out;
@@ -180,12 +189,33 @@ public class FrameSender implements Runnable {
      * wakes a writer waiting for buffer space.
      */
     void streamClosed(StreamInfo streamInfo) {
+        // Before the stream is removed: whoever does not find it anymore finds its id here.
+        if (streamInfo.isClosedByOurReset())
+            rememberReset(streamInfo.getStreamId());
         streams.remove(streamInfo.getStreamId(), streamInfo);
         Frame frame;
         while ((frame = streamInfo.getDataFramesToBeSent().poll()) != null) {
             streamInfo.getBufferedDataFrames().release();
             totalBufferedFrames.decrementAndGet();
             dropped(frame);
+        }
+    }
+
+    private void rememberReset(int streamId) {
+        synchronized (resetStreamIds) {
+            resetStreamIds.add(streamId);
+            if (resetStreamIds.size() > MAX_REMEMBERED_RESETS)
+                resetStreamIds.removeFirst();
+        }
+    }
+
+    /**
+     * Whether we closed the stream with RST_STREAM, among the last {@link #MAX_REMEMBERED_RESETS} streams we reset.
+     * The peer may have sent frames for it before it received the reset; they are ignored (RFC 9113 §5.1).
+     */
+    boolean wasResetByUs(int streamId) {
+        synchronized (resetStreamIds) {
+            return resetStreamIds.contains(streamId);
         }
     }
 

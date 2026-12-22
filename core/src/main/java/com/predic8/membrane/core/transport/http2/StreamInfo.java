@@ -317,6 +317,11 @@ public class StreamInfo {
      * is not read, so the stream would stay open, keep its DATA and count against the concurrent stream limit
      * (RFC 9113 §8.1).
      */
+    /** Whether we closed the stream with RST_STREAM, see {@link FrameSender#wasResetByUs(int)}. */
+    synchronized boolean isClosedByOurReset() {
+        return closedByOurReset;
+    }
+
     void resetPeerAfterEndStream() {
         resetPeerAfterEndStream = true;
     }

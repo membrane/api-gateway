@@ -555,6 +555,10 @@ public class Http2Logic {
             if (streamId1 % 2 == 0)
                 throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
             if (isClosed(streamId1)) {
+                // A stream that closed normally, or an id the peer skipped, which is an unexpected stream
+                // identifier (RFC 9113 §5.1.1)
+                if (!sender.wasResetByUs(streamId1))
+                    throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
                 // Still in flight when we reset the stream, e.g. request trailers after an early response, or a
                 // response to a call we cancelled. Ignored (RFC 9113 §5.1).
                 ignoreHeaderBlock(headers, streamId1);
@@ -897,6 +901,7 @@ public class Http2Logic {
     private void rejectBody(StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         log.info("Rejecting body on stream {}: its length differs from its content-length (RFC 9113 §8.1.1).", streamId);
+        streamInfo.resetForStreamError();
         sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_PROTOCOL_ERROR)));
         streamInfo.abortReceiving(new IOException("HTTP/2 stream %d carries a body that differs from its content-length.".formatted(streamId)));
     }

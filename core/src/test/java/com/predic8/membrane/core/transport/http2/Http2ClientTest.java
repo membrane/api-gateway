@@ -933,11 +933,12 @@ class Http2ClientTest {
     }
 
     /**
-     * HEADERS for a stream that is closed, e.g. a response to a call that was cancelled, are ignored (RFC 9113 §5.1)
-     * rather than closing the connection, which other calls may share.
+     * HEADERS for a stream we reset, here a trailer of a call that was cancelled because its body failed, are ignored
+     * (RFC 9113 §5.1): the backend may have sent them before it received the reset. They do not close the connection,
+     * which other calls may share.
      */
     @Test
-    void headersOnClosedStreamAreIgnored() throws Exception {
+    void headersOnStreamWeResetAreIgnored() throws Exception {
         final var router = new DefaultRouter();
         try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             backend.setSoTimeout(2000);
@@ -947,10 +948,15 @@ class Http2ClientTest {
                 final var client = new Http2Client(connection, false);
                 final var first = callAsync(client);
                 readUntilRequestHeaders(peer);
-                peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200);
+                peer.getOutputStream().write(DATA_1_AB);
                 peer.getOutputStream().flush();
-                assertEquals(200, first.get(2, TimeUnit.SECONDS).getStatusCode());
-                awaitIdle(client);
+                final var response = first.get(2, TimeUnit.SECONDS);
+                assertThrows(ReadingBodyException.class, () -> {
+                    response.getBody().readUpTo(1);
+                    response.getBody().getContent();
+                });
+                assertEquals(ERROR_CANCEL, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
 
                 peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
                 peer.getOutputStream().flush();

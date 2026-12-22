@@ -157,6 +157,27 @@ class Http2LogicTest {
         assertArrayEquals(new byte[]{0, 0, 0, 1, 0, 0, 0, 0x6}, goaway, "Last stream id 1, FRAME_SIZE_ERROR.");
     }
 
+    /**
+     * A stream id the client skipped was never opened: HEADERS for it are an unexpected stream identifier, a connection
+     * error of type PROTOCOL_ERROR (RFC 9113 §5.1.1), not frames still in flight for a stream we closed.
+     */
+    @Test
+    void headersOnSkippedStreamIdAreProtocolError() throws Exception {
+        final var encoder = new Encoder(4096);
+        final var in = new ByteArrayOutputStream();
+        in.write(headersFrame(3, true, encoder, withGet()));
+        in.write(headersFrame(1, true, encoder, withGet()));
+        final var out = new ByteArrayOutputStream();
+        final var logic = new Http2Logic(EXECUTOR, new Socket(), new ByteArrayInputStream(in.toByteArray()), new BufferedOutputStream(out), false, new RecordingHandler());
+        logic.init();
+
+        assertThrows(FatalConnectionException.class, logic::handle);
+
+        final var goaway = firstFrame(out.toByteArray(), 0x7);
+        assertNotNull(goaway, "GOAWAY is sent.");
+        assertArrayEquals(new byte[]{0, 0, 0, 3, 0, 0, 0, 0x1}, goaway, "Last stream id 3, PROTOCOL_ERROR.");
+    }
+
     /** The payload of the first frame of the given type in the output, or null. */
     private static byte[] firstFrame(byte[] output, int type) {
         for (int i = 0; i + 9 <= output.length; ) {
