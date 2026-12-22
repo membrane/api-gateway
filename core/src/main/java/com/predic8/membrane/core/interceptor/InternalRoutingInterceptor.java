@@ -158,6 +158,8 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         Proxy proxy = router.getRuleManager().getRuleByIdOrName(getAuthority(exchange.getDestinations().getFirst()), Proxy.class);
         if (proxy == null)
             throw new RuntimeException("No api found for destination " + exchange.getDestinations().getFirst());
+        if (!proxy.isActive())
+            throw new RuntimeException("API %s is not active. Its initialization failed.".formatted(proxy.getName()));
         if (proxy instanceof AbstractServiceProxy sp)
             return sp;
         throw new RuntimeException("Not a service proxy: " + proxy.getClass().getSimpleName());
