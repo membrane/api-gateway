@@ -2,7 +2,7 @@
 
 Explore how to secure your APIs with these ready-to-run examples:
 
-* [SSL and TLS](ssl-tls)
+* [SSL and TLS](../../tutorials/ssl-tls)
   Encrypt traffic and ensure secure communication.
 * [OAuth2, OIDC and JWT](oauth2)
   * Use different OAuth2 flows with APIs
