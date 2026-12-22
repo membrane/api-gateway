@@ -351,7 +351,8 @@ public class SOAPProxy extends AbstractServiceProxy {
      * @description HTTP client settings used when fetching the WSDL and the WSDLs and schemas it references. Use this to
      * configure timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
      * Credentials and the client certificate are sent only to the origin (scheme, host and port) of the WSDL and to
-     * <code>credentialOrigins</code>. The other settings apply to all origins.
+     * <code>credentialOrigins</code>. The other settings apply to all origins. A schema configured on a
+     * <code>validator</code> in the <code>soapProxy</code> is loaded in the same way.
      * When omitted, the global <code>httpClientConfig</code> is used in the same way.
      * See tutorials/soap/80-Secured-WSDL.yaml.
      */
@@ -367,10 +368,10 @@ public class SOAPProxy extends AbstractServiceProxy {
     /**
      * @description Further origins (scheme, host and optional port) that receive the credentials and the client
      * certificate from <code>httpClientConfig</code> when WSDLs and schemas referenced by the WSDL, e.g. imports and
-     * includes, are loaded from them. The origin of the WSDL always receives them. Documents on all other origins are
-     * loaded without credentials. An origin has no path, and <code>https://example.com</code> does not include
-     * <code>http://example.com</code>. Needs an <code>httpClientConfig</code> with credentials or a client certificate,
-     * in the <code>soapProxy</code> or in the global <code>configuration</code>.
+     * includes, or a schema configured on a <code>validator</code> in the <code>soapProxy</code> are loaded from them.
+     * The origin of the WSDL always receives them. Documents on all other origins are loaded without credentials.
+     * An origin has no path, and <code>https://example.com</code> does not include <code>http://example.com</code>.
+     * Needs an <code>httpClientConfig</code> with credentials or a client certificate, in the <code>soapProxy</code> or in the global <code>configuration</code>.
      * @default (only the origin of the WSDL)
      * @example [https://schemas.example.com, https://wsdl.example.com:8443]
      */

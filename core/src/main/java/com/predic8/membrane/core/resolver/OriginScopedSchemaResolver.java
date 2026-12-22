@@ -27,15 +27,17 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import static com.predic8.membrane.core.util.URIValidationUtil.isValidHostFieldValue;
+import static com.predic8.membrane.core.util.URLUtil.getSchemeAndAuthority;
 import static java.util.Locale.ROOT;
 
 /**
  * Resolves HTTP(S) URLs on a set of origins (scheme, host and port) with a resolver of its own, for example one that
  * sends credentials, and every other HTTP(S) URL with a fallback resolver.
  * <p>
- * Origins are compared as {@link com.predic8.membrane.core.transport.http.HttpClient} parses its destination, so a
- * URL counts as one of the origins exactly when the client would connect to it. Plain HTTP is a different origin than
- * HTTPS on the same host.
+ * Origins are compared as {@link com.predic8.membrane.core.transport.http.HttpClient} parses its destination. A URL
+ * with anything else than host and port in its authority, e.g. user info, has no origin: a proxy gets the complete URL
+ * and may read another host from it than the client. Plain HTTP is a different origin than HTTPS on the same host.
  */
 public class OriginScopedSchemaResolver implements SchemaResolver {
 
@@ -115,6 +117,9 @@ public class OriginScopedSchemaResolver implements SchemaResolver {
             return Optional.empty();
         try {
             final var hcp = HostColonPort.parse(url);
+            final var schemeAndAuthority = getSchemeAndAuthority(url);
+            if (!isValidHostFieldValue(schemeAndAuthority.substring(schemeAndAuthority.indexOf("://") + 3)))
+                return Optional.empty();
             return Optional.of(new HostColonPort(hcp.useSSL(), hcp.host().toLowerCase(ROOT), hcp.port()));
         } catch (MalformedURLException | NumberFormatException e) {
             return Optional.empty();

@@ -66,6 +66,19 @@ class OriginScopedSchemaResolverTest {
         assertSame(OTHER, httpResolver.resolverFor("https://wsdl.example.com/a.xsd"));
     }
 
+    /**
+     * A plain HTTP proxy gets the complete URL and may connect to another host than the one in front of the port.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://wsdl.example.com:80@other.example.org/types.xsd",
+            "http://wsdl.example.com:80\\@other.example.org/types.xsd",
+            "http://wsdl.example.com:80.other.example.org/types.xsd",
+    })
+    void textAfterThePortIsNotTheOrigin(String url) {
+        assertSame(OTHER, OriginScopedSchemaResolver.create("http://wsdl.example.com/service?wsdl", List.of(), ORIGIN, OTHER).resolverFor(url));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"classpath:/service.wsdl", "file:/service.wsdl", "service.wsdl", "internal://api/service.wsdl"})
     void noOriginForNonHttpLocations(String location) {
