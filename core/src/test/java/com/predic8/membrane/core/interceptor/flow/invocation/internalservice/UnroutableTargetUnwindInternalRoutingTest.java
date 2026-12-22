@@ -1,0 +1,98 @@
+/*
+ *  Copyright 2026 predic8 GmbH, www.predic8.com
+ *
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
+
+import com.predic8.membrane.core.interceptor.*;
+import com.predic8.membrane.core.proxies.*;
+import com.predic8.membrane.core.util.*;
+import org.junit.jupiter.api.*;
+
+import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
+import static io.restassured.RestAssured.*;
+import static org.hamcrest.Matchers.*;
+
+/**
+ * When a later hop can't be routed to, all APIs entered before must be unwound with their abort handlers.
+ */
+class UnroutableTargetUnwindInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
+
+    @Override
+    protected void configure() throws Exception {
+        router.getConfiguration().setRetryInit(true);
+
+        chain("inactive");
+        chain("unknown");
+
+        internal(api -> {
+            api.setName("inactive");
+            api.add(new FailingInitInterceptor(), RETURN);
+        });
+    }
+
+    /**
+     * Routes /target over two internal APIs to internal://target
+     */
+    private void chain(String target) throws Exception {
+        api(api -> {
+            api.setKey(new ServiceProxyKey("*", "*", "/" + target, 2000));
+            api.add(A);
+            api.getTarget().setUrl("internal://b-" + target);
+        });
+
+        internal(api -> {
+            api.setName("b-" + target);
+            api.add(B);
+            api.getTarget().setUrl("internal://c-" + target);
+        });
+
+        internal(api -> {
+            api.setName("c-" + target);
+            api.add(C);
+            api.getTarget().setUrl("internal://" + target);
+        });
+    }
+
+    @Test
+    void inactiveTarget() {
+        assertUnwound("/inactive", "API inactive is not active");
+    }
+
+    @Test
+    void unknownTarget() {
+        assertUnwound("/unknown", "No api found for destination internal://unknown");
+    }
+
+    /**
+     * The body is the problem details document followed by one entry for each abort handler that ran.
+     */
+    private static void assertUnwound(String path, String message) {
+        given()
+                .post("http://localhost:2000" + path)
+        .then()
+                .statusCode(500)
+                .body(containsString(message))
+                .body(endsWith("}?c?b?a"));
+    }
+
+    private static class FailingInitInterceptor extends AbstractInterceptor {
+        @Override
+        public void init() {
+            super.init();
+            throw new ConfigurationException("Initialization failed on purpose.");
+        }
+    }
+}

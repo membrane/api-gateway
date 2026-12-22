@@ -68,6 +68,8 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                     .detail(detail)
                     .exception(e)
                     .buildAndSetResponse(exchange);
+            handleAbort(exchange); // Unwind the services entered before the failure
+            exchange.setProxy(currentProxy); // So that the abort handlers of the calling rule are invoked
             return ABORT;
         }
 
