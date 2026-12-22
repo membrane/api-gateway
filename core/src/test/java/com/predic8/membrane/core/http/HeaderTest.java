@@ -312,6 +312,21 @@ class HeaderTest {
         assertEquals("abc", h.getFirstCookie("SESSION"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"$Version; SESSION=abc", "$Version, SESSION=abc"})
+    void versionWithoutValueIsIgnored(String cookie) {
+        final var h = new Header();
+        h.add(COOKIE, cookie);
+        assertEquals("abc", h.getFirstCookie("SESSION"));
+    }
+
+    @Test
+    void onlyVersionWithoutValue() {
+        final var h = new Header();
+        h.add(COOKIE, "$Version");
+        assertNull(h.getFirstCookie("SESSION"));
+    }
+
     @Test
     void missingCookie() {
         assertNull(new Header().getFirstCookie("MISSING"));

@@ -103,6 +103,84 @@ class WebServerInterceptorTest {
     }
 
     @Test
+    void generatedIndexLinksIgnoreQuery(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectories(dir.resolve("www").resolve("dir"));
+        Files.writeString(www.resolve("child.txt"), "child");
+        ws.setDocBase(dir.resolve("www").toUri().toString());
+        ws.setGenerateIndex(true);
+
+        final var response = request("/dir?/javascript:alert(1);x=1").getResponse();
+
+        assertEquals(200, response.getStatusCode());
+        final var body = response.getBodyAsStringDecoded();
+        assertTrue(body.contains("<a href=\"./dir/child.txt\">child.txt</a>"), body);
+        assertFalse(body.contains("javascript"), body);
+    }
+
+    /**
+     * A file name is encoded as a relative path in the link and escaped as HTML in both the link and its text.
+     * Windows does not allow {@code :}, {@code "}, {@code <} or {@code >} in a file name.
+     */
+    @Test
+    void generatedIndexEscapesFileNames(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectory(dir.resolve("www"));
+        final var links = new HashMap<>(Map.of(
+                "a&b.txt", "<a href=\"./a&amp;b.txt\">a&amp;b.txt</a>",
+                "a b'c.txt", "<a href=\"./a%20b'c.txt\">a b'c.txt</a>"));
+        if (!WINDOWS.isCurrentOs()) {
+            links.put("javascript:alert(1)", "<a href=\"./javascript:alert(1)\">javascript:alert(1)</a>");
+            links.put("<b>\".txt", "<a href=\"./%3Cb%3E%22.txt\">&lt;b&gt;&quot;.txt</a>");
+        }
+        for (final var name : links.keySet())
+            Files.writeString(www.resolve(name), name);
+        ws.setDocBase(www.toUri().toString());
+        ws.setGenerateIndex(true);
+
+        final var body = request("/").getResponse().getBodyAsStringDecoded();
+
+        assertAll(links.values().stream().map(link -> () -> assertTrue(body.contains(link), body)));
+    }
+
+    @Test
+    void generatedIndexLinksForDirectoryWithTrailingSlash(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectories(dir.resolve("www").resolve("dir"));
+        Files.writeString(www.resolve("child.txt"), "child");
+        ws.setDocBase(dir.resolve("www").toUri().toString());
+        ws.setGenerateIndex(true);
+
+        final var body = request("/dir/").getResponse().getBodyAsStringDecoded();
+
+        assertTrue(body.contains("<a href=\"./child.txt\">child.txt</a>"), body);
+    }
+
+    /**
+     * The browser resolves the links against the path it requested, not against a rewritten destination.
+     */
+    @Test
+    void generatedIndexLinksUseRequestedPathAfterRewrite(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectories(dir.resolve("www").resolve("internal").resolve("dir"));
+        Files.writeString(www.resolve("child.txt"), "child");
+        ws.setDocBase(dir.resolve("www").toUri().toString());
+        ws.setGenerateIndex(true);
+
+        final var body = request("/public", "/internal/dir").getResponse().getBodyAsStringDecoded();
+
+        assertTrue(body.contains("<a href=\"./public/child.txt\">child.txt</a>"), body);
+    }
+
+    @Test
+    void generatedIndexLinksKeepEncodedSlash(@TempDir Path dir) throws Exception {
+        final var www = Files.createDirectories(dir.resolve("www").resolve("a").resolve("b"));
+        Files.writeString(www.resolve("child.txt"), "child");
+        ws.setDocBase(dir.resolve("www").toUri().toString());
+        ws.setGenerateIndex(true);
+
+        final var body = request("/a%2Fb").getResponse().getBodyAsStringDecoded();
+
+        assertTrue(body.contains("<a href=\"./a%2Fb/child.txt\">child.txt</a>"), body);
+    }
+
+    @Test
     void schemeLikePathOutsideDocBaseRejected() {
         final var resolved = new CopyOnWriteArrayList<String>();
         r.getResolverMap().addSchemaResolver(new RecordingResolver("kubernetes", resolved));
@@ -569,9 +647,13 @@ class WebServerInterceptorTest {
     }
 
     private Exchange request(String path) {
+        return request(path, path);
+    }
+
+    private Exchange request(String originalRequestUri, String destination) {
         final var exchange = new Exchange(null);
-        exchange.setOriginalRequestUri(path);
-        exchange.setDestinations(new ArrayList<>(List.of(path)));
+        exchange.setOriginalRequestUri(originalRequestUri);
+        exchange.setDestinations(new ArrayList<>(List.of(destination)));
         ws.handleRequest(exchange);
         return exchange;
     }
