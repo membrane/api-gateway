@@ -59,6 +59,7 @@ class InactiveApiInternalRoutingTest extends AbstractInternalServiceRoutingInter
     private static class FailingInitInterceptor extends AbstractInterceptor {
         @Override
         public void init() {
+            super.init();
             throw new ConfigurationException("Initialization failed on purpose.");
         }
     }
