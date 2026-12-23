@@ -66,7 +66,7 @@ public final class MCPUtil {
 
         var request = new LinkedHashMap<String, Object>();
         request.put("method", exchange.getRequest().getMethod());
-        request.put("path", exchange.getRequest().getUri());
+        request.put("path", payloadSanitizer.sanitizePath(exchange.getRequest().getUri()));
         request.put("headers", payloadSanitizer.sanitizeHeaders(exchange.getRequest().getHeader()));
         if (includeBodies) {
             request.put("body", payloadSanitizer.sanitizeBody(exchange.getRequest()));

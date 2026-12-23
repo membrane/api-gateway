@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.interceptor.schemavalidation;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.TestRouter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,7 @@ import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SchematronValidatorTest {
@@ -111,9 +113,51 @@ class SchematronValidatorTest {
         assertEquals(400, exc.getResponse().getStatusCode());
     }
 
+    /**
+     * There is no Spring application context with a YAML configuration.
+     */
+    @Test
+    void yamlConfiguration(@TempDir Path dir) throws Exception {
+        Files.copy(Path.of(SCHEMATRON), dir.resolve("order.sch"));
+        final var config = Files.writeString(dir.resolve("apis.yaml"), """
+                api:
+                  port: 2000
+                  flow:
+                    - validator:
+                        schematron: order.sch
+                """);
+
+        final var router = new DefaultRouter();
+        try {
+            loadIntoRouter(router, config.toString());
+            final var interceptor = assertInstanceOf(ValidatorInterceptor.class,
+                    router.getRuleManager().getRules().getFirst().getFlow().getFirst());
+            interceptor.init(router);
+
+            assertEquals(CONTINUE, interceptor.handleRequest(post("/foo").body(ORDER_WITH_ITEM).buildExchange()));
+
+            final var invalid = post("/foo").body(ORDER_WITHOUT_ITEM).buildExchange();
+            assertEquals(ABORT, interceptor.handleRequest(invalid));
+            assertEquals(400, invalid.getResponse().getStatusCode());
+        } finally {
+            router.stop();
+        }
+    }
+
+    @Test
+    void applicationContextWithoutTransformerFactory() throws Exception {
+        final var validator = createValidator(ErrorDetailsPolicy.FULL, new DefaultListableBeanFactory());
+        assertEquals(CONTINUE, validator.validateMessage(post("/foo").body(ORDER_WITH_ITEM).buildExchange(), REQUEST));
+        assertEquals(ABORT, validator.validateMessage(post("/foo").body(ORDER_WITHOUT_ITEM).buildExchange(), REQUEST));
+    }
+
     private static SchematronValidator createValidator(ErrorDetailsPolicy policy) throws Exception {
+        return createValidator(policy, transformerFactoryBean());
+    }
+
+    private static SchematronValidator createValidator(ErrorDetailsPolicy policy, BeanFactory beanFactory) throws Exception {
         return new SchematronValidator(SCHEMATRON, ValidatorInterceptor.FailureHandler.VOID,
-                new TestRouter(), transformerFactoryBean(), policy);
+                new TestRouter(), beanFactory, policy);
     }
 
     private static BeanFactory transformerFactoryBean() {
