@@ -117,6 +117,16 @@ public class FlowController {
     }
 
     /**
+     * Keeps the cause of an abort in the {@link #ABORTION_REASON} property. For interceptors that turn an exception
+     * into an error response themselves and return {@link Outcome#ABORT}. A reason that is already set is kept, so an
+     * error while handling the abort does not hide the original cause.
+     */
+    public static void recordAbortionReason(Exchange exchange, Throwable reason) {
+        if (exchange.getProperty(ABORTION_REASON) == null)
+            exchange.setProperty(ABORTION_REASON, reason);
+    }
+
+    /**
      * Sets the error response for an exception the given component threw, without unwinding.
      */
     public void setErrorResponse(Exchange exchange, String component, Flow flow, Exception e) {

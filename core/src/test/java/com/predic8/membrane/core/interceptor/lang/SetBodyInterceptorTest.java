@@ -24,6 +24,8 @@ import org.junit.jupiter.api.*;
 
 import java.net.*;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.http.Request.post;
@@ -203,5 +205,13 @@ class SetBodyInterceptorTest {
         sbi.init(new DefaultRouter());
         sbi.handleResponse(exc);
         assertEquals("SC: 501", exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void failedExpressionIsTheAbortionReason() {
+        sbi.setValue("${1/0}");
+        sbi.init(new DefaultRouter());
+        assertEquals(ABORT, sbi.handleRequest(exc));
+        assertInstanceOf(ArithmeticException.class, exc.getProperty(ABORTION_REASON));
     }
 }

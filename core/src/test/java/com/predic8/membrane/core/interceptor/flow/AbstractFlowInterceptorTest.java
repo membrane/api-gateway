@@ -36,6 +36,7 @@ import java.util.concurrent.Callable;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.router.DummyTestRouter.productionRouter;
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +67,16 @@ class AbstractFlowInterceptorTest {
         assertFalse(json.has(MESSAGE));
         assertFalse(json.has(ATTENTION));
         assertTrue(json.get(DETAIL).asText().contains("key"));
+    }
+
+    @Test
+    void nestedExceptionIsTheAbortionReason() throws Exception {
+        final var exc = get("/foo").buildExchange();
+        final var failure = new RuntimeException("boom");
+
+        requestFlowThrowing(new DummyTestRouter(), failure).handleRequest(exc);
+
+        assertSame(failure, exc.getProperty(ABORTION_REASON));
     }
 
     @Test
