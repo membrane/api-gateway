@@ -169,6 +169,11 @@ features added in OpenAPI 3.2, such as the QUERY method.
 Publish all APIs deployed on the gateway as an APIs.json catalog, with links to their OpenAPI
 documents, and select the listed APIs by tag.
 
+
+## [Miscellaneous](misc)
+
+Topics that don't fit elsewhere, e.g. testing how robust API clients are with greasing.
+
 ---
 
 ## Start Membrane with Docker
