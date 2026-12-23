@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.charset.StandardCharsets;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static com.predic8.membrane.core.interceptor.grease.GreaseInterceptor.X_GREASE;
 import static java.time.Duration.ofSeconds;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -109,6 +110,63 @@ public class JsonGreaseTest {
         final var node = (ObjectNode) objectMapper.readTree(json);
         assertTimeoutPreemptively(ofSeconds(2), () -> JsonGrease.processJson(node, JsonGrease::shuffleNodeFields));
         assertEquals(json, node.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[]",
+            "[1, [2]]",
+            "42",
+            "\"Mango\"",
+            "null",
+            "",
+            "{ invalid"
+    })
+    void leavesJsonWithoutObjectsUnchanged(String body) {
+        assertUnchanged(body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[{\"id\":7}]",
+            "[[{\"id\":7}]]",
+            "{\"rows\":[[{\"id\":7}]]}"
+    })
+    void greasesObjectsInArrays(String body) {
+        jsonGrease.setShuffleFields(false);
+        msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
+        msg.getHeader().setContentType(APPLICATION_JSON);
+        final var result = jsonGrease.apply(msg);
+        assertTrue(result.getBodyAsStringDecoded().contains("{\"id\":7,\"grease\":"));
+        assertEquals("Added random JSON fields", result.getHeader().getFirstValue(X_GREASE));
+    }
+
+    @Test
+    void noHeaderWhenShuffleHasNothingToChange() {
+        jsonGrease.setAdditionalProperties(false);
+        assertUnchanged("{ \"id\": 7 }");
+    }
+
+    @Test
+    void noHeaderWhenNothingIsEnabled() {
+        jsonGrease.setAdditionalProperties(false);
+        jsonGrease.setShuffleFields(false);
+        assertUnchanged("{ \"id\": 7, \"name\": \"Mango\" }");
+    }
+
+    @Test
+    void headerWhenObjectIsChanged() {
+        msg.setBody(new Body(getJsonBytes()));
+        msg.getHeader().setContentType(APPLICATION_JSON);
+        assertEquals("JSON fields shuffled, Added random JSON fields", jsonGrease.apply(msg).getHeader().getFirstValue(X_GREASE));
+    }
+
+    private void assertUnchanged(String body) {
+        msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
+        msg.getHeader().setContentType(APPLICATION_JSON);
+        final var result = jsonGrease.apply(msg);
+        assertEquals(body, result.getBodyAsStringDecoded());
+        assertNull(result.getHeader().getFirstValue(X_GREASE));
     }
 
     private byte @NotNull [] getJsonBytes() {

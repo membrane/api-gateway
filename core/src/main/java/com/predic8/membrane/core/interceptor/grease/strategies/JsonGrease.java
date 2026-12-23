@@ -37,21 +37,27 @@ public class JsonGrease extends Greaser {
     boolean additionalProperties = true;
 
     @Override
-    protected Message process(Message msg) {
+    protected boolean process(Message msg) {
         try {
-            ObjectNode json = (ObjectNode) om.get().readTree(msg.getBody().getContentAsStream());
+            final var json = om.get().readTree(msg.getBody().getContentAsStream());
+
+            // ObjectNode.equals() ignores the field order, so compare the serialized JSON
+            final var original = om.get().writeValueAsBytes(json);
             if (additionalProperties) {
                 processJson(json, JsonGrease::injectField);
             }
             if (shuffleFields) {
                 processJson(json, JsonGrease::shuffleNodeFields);
             }
-            msg.setBodyContent(om.get().writeValueAsBytes(json));
+            final var greased = om.get().writeValueAsBytes(json);
+            if (Arrays.equals(original, greased))
+                return false;
 
-            return msg;
+            msg.setBodyContent(greased);
+            return true;
         } catch (IOException e) {
             log.info("Failed to read JSON body ", e);
-            return msg;
+            return false;
         }
     }
 
@@ -71,21 +77,13 @@ public class JsonGrease extends Greaser {
         node.put("grease", "Field added by Membrane's Grease plugin");
     }
 
-    static void processJson(ObjectNode jsonNode, Consumer<ObjectNode> action) {
-        action.accept(jsonNode);
-        jsonNode.fieldNames().forEachRemaining(fieldName -> {
-            JsonNode childNode = jsonNode.get(fieldName);
-            if (childNode.isObject()) {
-                processJson((ObjectNode) childNode, action);
-            } else if (childNode.isArray()) {
-                ArrayNode arrayNode = (ArrayNode) childNode;
-                arrayNode.forEach(arrayElement -> {
-                    if (arrayElement.isObject()) {
-                        processJson((ObjectNode) arrayElement, action);
-                    }
-                });
-            }
-        });
+    /**
+     * Applies the action to every object in the JSON, including objects in arrays.
+     */
+    static void processJson(JsonNode node, Consumer<ObjectNode> action) {
+        if (node instanceof ObjectNode object)
+            action.accept(object);
+        node.forEach(child -> processJson(child, action));
     }
 
     static void shuffleNodeFields(ObjectNode objectNode) {

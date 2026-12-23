@@ -22,15 +22,20 @@ public abstract class Greaser {
 
     public Message apply(Message msg) {
         if(!isApplicable(msg)) return msg;
-        msg.getHeader().add(X_GREASE, getGreaseChanges());
-        return process(msg);
+        if (process(msg)) {
+            msg.getHeader().add(X_GREASE, getGreaseChanges());
+        }
+        return msg;
     }
 
     protected abstract boolean isApplicable(Message msg);
 
     protected abstract String getGreaseChanges();
 
-    // Internal logic of the Greaser
-    protected abstract Message process(Message msg);
+    /**
+     * Internal logic of the Greaser
+     * @return true if the message was changed
+     */
+    protected abstract boolean process(Message msg);
 
 }
