@@ -26,6 +26,7 @@ import java.util.function.*;
 
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static com.predic8.membrane.core.http.MimeType.isJson;
+import static com.predic8.membrane.core.util.json.JsonUtil.readJson;
 
 @MCElement(name = "greaseJson", component = false)
 public class JsonGrease extends Greaser {
@@ -39,7 +40,7 @@ public class JsonGrease extends Greaser {
     @Override
     protected boolean process(Message msg) {
         try {
-            final var json = om.get().readTree(msg.getBody().getContentAsStream());
+            final var json = readJson(msg);
 
             // ObjectNode.equals() ignores the field order, so compare the serialized JSON
             final var original = om.get().writeValueAsBytes(json);

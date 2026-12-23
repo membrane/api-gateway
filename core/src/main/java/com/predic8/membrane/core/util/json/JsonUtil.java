@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.CharConversionException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -129,19 +130,23 @@ public class JsonUtil {
      */
     public static JsonNode readSingleValue(String json) throws InvalidJsonException {
         try (final var parser = om.get().createParser(json)) {
-            final var node = readValue(parser);
-            if (node == null)
-                return MissingNode.getInstance();
-            final var after = locationOfInputAfterValue(parser);
-            if (after != null)
-                throw invalidJson("input after the JSON value", after, null);
-            return node;
+            return readSingleValue(parser);
         } catch (InvalidJsonException e) {
             throw e;
         } catch (IOException e) {
             // A parser over a String has no I/O that could fail.
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static JsonNode readSingleValue(JsonParser parser) throws IOException {
+        final var node = readValue(parser);
+        if (node == null)
+            return MissingNode.getInstance();
+        final var after = locationOfInputAfterValue(parser);
+        if (after != null)
+            throw invalidJson("input after the JSON value", after, null);
+        return node;
     }
 
     private static JsonNode readValue(JsonParser parser) throws IOException {
@@ -219,6 +224,33 @@ public class JsonUtil {
             return charset.newDecoder().decode(ByteBuffer.wrap(bytes, start, bytes.length - start)).toString();
         } catch (CharacterCodingException e) {
             throw new InvalidJsonException("Invalid JSON: malformed %s".formatted(charset.name()), e);
+        }
+    }
+
+    /**
+     * Reads the decoded body of a message as exactly one JSON value, with the same errors as
+     * {@link #readSingleValue(String)}. The body is parsed from the stream, without a copy as text, and again on
+     * every call. The encoding (UTF-8, UTF-16 or UTF-32) is detected from the content.
+     * <p>
+     * The Content-Type is not checked; callers that depend on it use {@link Message#isJSON()} first.
+     * <p>
+     * Malformed UTF-16 may be replaced with U+FFFD instead of being rejected. Code that checks a body before it is
+     * forwarded should parse {@link #getJsonText(Message)} instead.
+     *
+     * @return the value, or a {@link MissingNode} if the body is empty or only whitespace
+     * @throws InvalidJsonException if the body is not valid JSON or holds more than one value
+     * @throws ReadingBodyException if the body cannot be read or decoded
+     */
+    public static JsonNode readJson(Message msg) throws InvalidJsonException {
+        try (final var parser = om.get().createParser(msg.getBodyAsStreamDecoded())) {
+            return readSingleValue(parser);
+        } catch (InvalidJsonException e) {
+            throw e;
+        } catch (CharConversionException e) {
+            // Jackson reports malformed UTF-32 this way, not as a JsonProcessingException
+            throw new InvalidJsonException("Invalid JSON: malformed encoding", e);
+        } catch (IOException e) {
+            throw new ReadingBodyException(e, msg);
         }
     }
 

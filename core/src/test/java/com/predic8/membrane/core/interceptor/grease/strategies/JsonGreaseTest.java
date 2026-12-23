@@ -120,7 +120,8 @@ public class JsonGreaseTest {
             "\"Mango\"",
             "null",
             "",
-            "{ invalid"
+            "{ invalid",
+            "{\"id\":7} {\"id\":8}"
     })
     void leavesJsonWithoutObjectsUnchanged(String body) {
         assertUnchanged(body);
