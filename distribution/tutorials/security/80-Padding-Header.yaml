@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Padding Header
+#
+# Encryption hides the content of a message, but not its size. The BREACH attack uses
+# small size differences of compressed HTTPS responses to guess secrets in the body.
+# A header with random length makes the size harder to interpret.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 80-Padding-Header.yaml
+#       Windows:
+#         run-docker.cmd -c 80-Padding-Header.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 80-Padding-Header.yaml
+#       Windows:
+#         membrane.cmd -c 80-Padding-Header.yaml
+#
+# 2.) Call the API several times:
+#     curl -i localhost:2000
+#
+#     X-Padding: p,@7;#G=:}vbx`#Rd{wqtA0W;FxM1
+#
+#     The body stays the same, but the value and the length of X-Padding change.
+
+api:
+  port: 2000
+  flow:
+    # Only responses: without it, requests to the backend are padded too.
+    - response:
+        - paddingHeader:
+            # Fills the estimated message size up to a multiple of 20
+            roundUp: 20
+            # Always adds 5 characters
+            constant: 5
+            # Adds 0 to 9 random characters
+            random: 10
+    - static:
+        src: Same body every time
+    - return:
+        status: 200
+
+# NOTE:
+#   - The example uses plain HTTP to make the header easy to see. Padding is only useful with
+#     HTTPS, see ../ssl-tls/10-TLS-Termination.yaml.
+#   - Padding slows an attacker down, but does not rule out BREACH: with enough requests, the
+#     random part averages out. To prevent it, do not compress responses that contain both a
+#     secret and input from the request.

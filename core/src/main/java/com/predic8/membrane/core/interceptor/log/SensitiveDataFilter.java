@@ -99,7 +99,28 @@ public class SensitiveDataFilter {
         }
     }
 
+    /**
+     * Whether the value of a header field with this name is masked.
+     */
+    public boolean isSensitive(HeaderName name) {
+        return sensitiveHeaderNames.contains(name);
+    }
+
+    /**
+     * Masks the values of query parameters that usually carry secrets, like {@code access_token} or
+     * {@code api_key}, in a request URI or start line. Only the part from the first {@code ?} on is masked, so an
+     * {@code &} in the path is left alone.
+     */
+    public String maskQueryParameters(String uri) {
+        final var queryStart = uri.indexOf('?');
+        if (queryStart < 0)
+            return uri;
+        return uri.substring(0, queryStart) + SENSITIVE_QUERY_PARAM.matcher(uri.substring(queryStart)).replaceAll("$1********");
+    }
+
     String maskStartLine(Message msg) {
-        return SENSITIVE_QUERY_PARAM.matcher(msg.getStartLine()).replaceAll("$1********");
+        if (msg instanceof Response)
+            return msg.getStartLine();
+        return maskQueryParameters(msg.getStartLine());
     }
 }
