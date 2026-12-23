@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: SOAP Faults
+#
+# Some SOAP services send faults with status 200, so the status code is not enough to detect
+# an error. This tutorial looks for a Fault element with XPath and returns status 500 instead.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 60-SOAP-Faults.yaml
+#     Windows:
+#       membrane.cmd -c 60-SOAP-Faults.yaml
+#
+# 2.) Request a city the service does not know:
+#     curl -i -d @unknown-city.soap.xml -H "Content-Type: text/xml" localhost:2000
+#
+#     HTTP/1.1 500 Internal Server Error
+#
+#     <error>Not Found</error>
+#
+# 3.) Request a known city:
+#     curl -d @city.soap.xml -H "Content-Type: text/xml" localhost:2000
+
+api:
+  port: 2000
+  flow:
+    - response:
+        - if:
+            test: /s11:Envelope/s11:Body/s11:Fault
+            language: xpath
+            xmlConfig:
+              namespaces:
+                - prefix: s11
+                  uri: http://schemas.xmlsoap.org/soap/envelope/
+            flow:
+              - template:
+                  contentType: application/xml
+                  src: <error>${xpath('//faultstring/text()')}</error>
+              - groovy:
+                  src: |
+                    exc.response.statusCode = 500
+                    exc.response.statusMessage = "Internal Server Error"
+                    CONTINUE
+    - sampleSoapService: {}
+
+# See also:
+#  - ../soap-rest-converter/50-SOAP-Fault-Groovy.yaml to convert faults to JSON with Groovy
+#  - ../wsdl-to-openapi/40-WSDL-Faults.yaml for faults as problem details
