@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -534,6 +535,23 @@ class UtilsTest {
         assertTrue(relativeJsonPointerPattern.matcher("1/id").matches());
         assertTrue(relativeJsonPointerPattern.matcher("2/~0").matches());
         assertFalse(relativeJsonPointerPattern.matcher("1/~2").matches());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "/", "~0", "~1", "/a~1b"})
+    void longJsonPointer(String part) {
+        final var pointer = "/" + part.repeat(100_000);
+        assertTrue(isValidJsonPointer(pointer));
+        assertFalse(isValidJsonPointer(pointer + "~"));
+        assertTrue(isValidRelativeJsonPointer("1" + pointer));
+        assertFalse(isValidRelativeJsonPointer("1" + pointer + "~"));
+    }
+
+    @Test
+    void longBCP47() {
+        final var tag = "de" + "-a1".repeat(100_000);
+        assertTrue(isValidBCP47(tag));
+        assertFalse(isValidBCP47(tag + "-"));
     }
 
     @Test
