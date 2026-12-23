@@ -47,7 +47,7 @@ public class ApiKeyToJwtTutorialTest extends AbstractJwtTutorialTest {
 
         final var claims = new JsonPath(new String(getUrlDecoder().decode(token.split("\\.")[1]), UTF_8));
         assertEquals("finance-app", claims.getString("sub"));
-        assertEquals("order", claims.getString("aud"));
+        assertEquals("demo-resource", claims.getString("aud"));
         assertEquals(List.of("finance"), claims.getList("scope"));
     }
 

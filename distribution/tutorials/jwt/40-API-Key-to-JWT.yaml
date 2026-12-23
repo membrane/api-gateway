@@ -43,7 +43,7 @@ api:
             src: |
               {
                 "sub": "finance-app",
-                "aud": "order",
+                "aud": "demo-resource",
                 "scope": ${scopes()}
               }
         - jwtSign:
