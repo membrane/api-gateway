@@ -20,10 +20,13 @@ import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static java.time.Duration.ofSeconds;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class JsonGreaseTest {
@@ -93,6 +96,19 @@ public class JsonGreaseTest {
         ObjectNode json = (ObjectNode) objectMapper.readTree(applied.getBodyAsStringDecoded());
         assertEquals("New York", json.get("city").asText());
         assertEquals(31415, json.get("country").get("population").asInt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{}",
+            "{\"id\":7}",
+            "{\"address\":{}}",
+            "{\"items\":[{}]}"
+    })
+    void shuffleKeepsObjectsWithFewerThanTwoFields(String json) throws Exception {
+        final var node = (ObjectNode) objectMapper.readTree(json);
+        assertTimeoutPreemptively(ofSeconds(2), () -> JsonGrease.processJson(node, JsonGrease::shuffleNodeFields));
+        assertEquals(json, node.toString());
     }
 
     private byte @NotNull [] getJsonBytes() {

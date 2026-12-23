@@ -89,6 +89,9 @@ public class JsonGrease extends Greaser {
     }
 
     static void shuffleNodeFields(ObjectNode objectNode) {
+        // With fewer than two fields there is no other order
+        if (objectNode.size() < 2)
+            return;
         List<String> fieldsOrdered = new ArrayList<>();
         objectNode.fieldNames().forEachRemaining(fieldsOrdered::add);
         List<String> fields = new ArrayList<>(fieldsOrdered);
