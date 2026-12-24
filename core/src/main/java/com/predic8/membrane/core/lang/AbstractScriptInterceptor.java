@@ -133,6 +133,7 @@ public abstract class AbstractScriptInterceptor extends AbstractInterceptor {
             try {
                 msg.setBodyContent(om.writeValueAsBytes(res));
             } catch (JsonProcessingException e) {
+                recordAbortionReason(exc, e);
                 log.error("", e);
                 internal(router.getConfiguration().isProduction(), getDisplayName())
                         .addSubSee("json-processing-1")
