@@ -125,19 +125,6 @@ public final class ClamAvScanner implements ContentScanner {
     }
 
     /**
-     * Whether only the type of the first Content-Type field is read, as its parameters do not parse, while
-     * another field may declare multipart, which a recipient that keeps the last field splits.
-     */
-    private static boolean readsTypeOfOneOfSeveralFields(Message message) {
-        try {
-            message.getHeader().getContentTypeObject();
-            return false;
-        } catch (ParseException e) {
-            return message.getHeader().isContentTypeAmbiguous();
-        }
-    }
-
-    /**
      * Fully decodes every multipart part without scanning it.
      *
      * @return whether the body is multipart
@@ -146,10 +133,11 @@ public final class ClamAvScanner implements ContentScanner {
     private boolean validateContent(Message message) throws InvalidScanContentException {
         // The type decides, so parameters that do not parse, e.g. an unquoted SOAP 1.2 action, don't
         // fail the scan. A multipart body needs its parameters: if they don't parse, it is not parsable.
-        final var contentType = message.getHeader().getContentType();
-        if (contentType != null && (!MimeType.isParsable(contentType) || readsTypeOfOneOfSeveralFields(message)))
+        // Several fields are rejected even if the first parses: a recipient that keeps the last field may
+        // split the body as multipart.
+        if (message.getHeader().isContentTypeAmbiguous())
             throw new InvalidScanContentException("Invalid content for virus scan", null);
-        if (!MimeType.isMultipart(contentType))
+        if (!MimeType.isMultipart(message.getHeader().getContentType()))
             return false;
         try {
             // Validate every part before contacting ClamAV: an unavailable scanner must not

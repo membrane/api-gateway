@@ -30,14 +30,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 
 import static com.predic8.membrane.annot.Constants.USERAGENT;
 import static com.predic8.membrane.core.http.Header.ACCEPT;
+import static com.predic8.membrane.core.http.Header.AUTHORIZATION;
+import static com.predic8.membrane.core.http.Header.SET_COOKIE;
 import static com.predic8.membrane.core.http.Header.USER_AGENT;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_X_WWW_FORM_URLENCODED;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Tests that arbitrary user attributes ("aud", "scopes") configured on a
@@ -45,6 +52,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * issued by the password grant, and survive a refresh.
  */
 public class PasswordFlowClaimsTest {
+
+    private static final String PASSWORD_REQUEST = "grant_type=password&username=pickle&password=qwertz"
+                                                   + "&client_id=demo-client&client_secret=demo-secret";
 
     private TestRouter router;
     private OAuth2AuthorizationServerInterceptor oasi;
@@ -148,6 +158,49 @@ public class PasswordFlowClaimsTest {
         assertEquals(List.of("demo-resource"), claims.getAudience());
     }
 
+    @Test
+    void userinfoIgnoresIdentityFromTokenRequest() throws Exception {
+        final var exc = tokenRequest(PASSWORD_REQUEST + "&scope=profile&sub=alice&email=alice@example.com");
+        assertEquals(200, exc.getResponse().getStatusCode());
+
+        final var userinfo = send(new Request.Builder().get("/oauth2/userinfo")
+                .header(AUTHORIZATION, "Bearer " + Util.parseSimpleJSONResponse(exc.getResponse()).get("access_token")));
+        assertEquals(200, userinfo.getResponse().getStatusCode());
+        final var body = userinfo.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("\"username\":\"pickle\""), body);
+        assertFalse(body.contains("alice"), body);
+    }
+
+    @Test
+    void idTokenFromRefreshIgnoresClaimValuesFromTokenRequest() throws Exception {
+        final var exc = tokenRequest(PASSWORD_REQUEST + "&scope=openid&email=alice@example.com"
+                                     + "&claims=%7B%22id_token%22%3A%7B%22email%22%3Anull%2C%22username%22%3Anull%7D%7D");
+        assertEquals(200, exc.getResponse().getStatusCode());
+
+        final var refreshExc = tokenRequest("grant_type=refresh_token&scope=openid&refresh_token="
+                                            + Util.parseSimpleJSONResponse(exc.getResponse()).get("refresh_token")
+                                            + "&client_id=demo-client&client_secret=demo-secret");
+        assertEquals(200, refreshExc.getResponse().getStatusCode());
+        final var idToken = Util.parseSimpleJSONResponse(refreshExc.getResponse()).get("id_token");
+        final var payload = new String(Base64.getUrlDecoder().decode(idToken.split("\\.")[1]), UTF_8);
+        assertTrue(payload.contains("\"username\":\"pickle\""), payload);
+        assertFalse(payload.contains("alice"), payload);
+    }
+
+    @Test
+    void passwordGrantSetsNoSessionCookie() throws Exception {
+        final var exc = tokenRequest(PASSWORD_REQUEST);
+        assertEquals(200, exc.getResponse().getStatusCode());
+        assertNull(exc.getResponse().getHeader().getFirstValue(SET_COOKIE));
+    }
+
+    private Exchange send(Request.Builder builder) throws Exception {
+        final var exc = builder.header(USER_AGENT, USERAGENT).buildExchange();
+        OAuth2TestUtil.makeExchangeValid(exc);
+        oasi.handleRequest(exc);
+        return exc;
+    }
+
     private Exchange tokenRequest(String body) throws Exception {
         Exchange exc = new Request.Builder()
                 .post("/oauth2/token")
@@ -187,7 +240,7 @@ public class PasswordFlowClaimsTest {
         ClaimList cl = new ClaimList();
         cl.setValue("username email sub");
         ArrayList<ClaimList.Scope> scopes = new ArrayList<>();
-        scopes.add(new ClaimList.Scope("profile", "username email"));
+        scopes.add(new ClaimList.Scope("profile", "username email sub"));
         cl.setScopes(scopes);
         oasi.setClaimList(cl);
     }

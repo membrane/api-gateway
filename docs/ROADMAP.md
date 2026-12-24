@@ -48,6 +48,31 @@
   - When: the Docker images ship a fixed JDK (`eclipse-temurin:25-jdk` in `distribution/docker/Dockerfile`, `amazoncorretto-21` in `Dockerfile`), and fixed builds of all Java versions Membrane supports have been out long enough to be widely installed.
   - Undo #3814: the flag in `distribution/scripts/start_router.sh` and `start_router.cmd` (including their comments), the `java` arguments on the Windows service page of membrane-api.io (`src/deployment/windows-service/index.html`), and the `java` calls in `distribution/examples/security/oauth2/{github,google}/service-proxySSL.{sh,ps1}`.
   - Add a release note saying the flag was removed, and that operators on an unpatched JDK can keep it with `-XX:-UseBASE64Intrinsics` in `JAVA_OPTS`.
+- Tutorial: production and security configuration in `distribution/tutorials/operation/` (#3526)
+  - Story: there is no tutorial on how to configure Membrane for production. The removed examples `examples/configuration` and `examples/extending-membrane/configuration-properties` had parts of it (method validation, outbound proxy, offline sample, properties and environment variables, includes); these should end up here or in another tutorial.
+  - Existing step: `operation/70-Production-Settings.yaml` covers `rateLimiter`, `jsonProtection`, a security header, Prometheus metrics and a health probe, and ends with a checklist. Decide whether to extend it or add a step next to it. Fix it either way:
+    - It points to a repo-root `PRODUCTION.md` that does not exist.
+    - Its number `70-` collides with `70-Record-Messages-In-Loki.yaml`.
+  - Candidate content:
+    - `configuration:` block:
+      - `production: true`: less detail in error messages sent to clients
+      - `hotDeploy: false`: no watching and reloading of the configuration file
+      - `retryInit` / `retryInitInterval`: whether startup continues when an API fails to initialize (e.g. a WSDL that cannot be downloaded)
+    - Exchange store: `forgetfulExchangeStore` instead of the default `limitedMemoryExchangeStore`, so bodies are not kept in memory (memory, sensitive data)
+    - Request validation and hardening:
+      - `methodValidator` (`uppercaseMethodValidator`, `knownMethodValidator`, `rfc9110MethodValidator`, `defaultMethodValidator`): `maxLength`, `allowTrace: false` → 501
+      - Limit the size of requests and responses; transport limits (header and body sizes, timeouts)
+      - `jsonProtection` before `openapi`: `maxKeyLength` (default 256) rejects long JSON body keys before `patternProperties` regexes run against them. This limits ReDoS but doesn't rule it out, and it does not cover query parameter, form or multipart field names; decide whether those need a limit too.
+      - `..` in the `rewriter`
+    - Configuration management:
+      - Properties and environment variables (`${env.X}`), secrets not in the file
+      - Splitting the configuration with includes
+      - Outbound HTTP proxy (`httpClientConfig`)
+    - Operations:
+      - Admin console and admin API only on an internal interface, or turned off
+      - Production `log4j2.xml`: `INFO` level, rotation, no secrets
+      - JVM memory settings (`JAVA_OPTS`), running as non-root
+  - Related: "API gateway best practice document" (Priority 1), "Make ForgetFulExchangeStore the default" (Membrane 8.0.0).
 
 ## Priority 3
 - OpenAPI: validate `in: cookie` parameters
@@ -151,6 +176,10 @@
   - Related: if this is decided, close #3826 and PR #3867.
 - Remove Interceptors:
   - StatisticsCSVInterceptor, StatisticsJDBCInterceptor: They are obsolete; use Prometheus metrics or the access log instead.
+  - CacheInterceptor (`cache`, with `inMemoryStore` and `fileStore`): deprecated in 7.x. It is no valid HTTP cache.
+    - Alternatives: an HTTP cache in front of or behind Membrane (Varnish, nginx, a CDN), or a package or registry mirror (apt-cacher-ng, a Docker registry mirror).
+    - Remove `CacheInterceptor`, `Node`, `PositiveNode`, `NegativeNode` and `CacheInterceptorTest`. `URIUtil.toLocalPath` stays (`login` uses it); drop `cache` from the location notes ("One form for resource locations").
+    - **Breaking**: configurations that contain `cache` fail at startup. Add a migration-guide entry.
 - change all maven packages to membrane-api.io
   - Needs changes at maven central
 - global:

@@ -17,13 +17,19 @@ import com.predic8.membrane.core.config.Path;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.authentication.BasicAuthenticationInterceptor;
+import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
+import com.predic8.membrane.core.interceptor.schemavalidation.ValidatorInterceptor;
+import com.predic8.membrane.core.interceptor.server.WebServerInterceptor;
 import com.predic8.membrane.core.interceptor.templating.StaticInterceptor;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxyKey;
 import com.predic8.membrane.core.openapi.util.OpenAPITestUtils;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.transport.http.client.AuthenticationConfiguration;
+import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +42,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
@@ -43,6 +51,7 @@ import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
 import static io.restassured.filter.log.LogDetail.ALL;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -50,18 +59,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class SOAPProxyTest {
 
     Router router;
+    Router metadataRouter;
 
     SOAPProxy proxy;
-    int port, backendPort;
+    int port, backendPort, metadataPort;
 
     final AtomicReference<String> backendUri = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
         router = new DefaultRouter();
-        int[] ports = freePorts(2);
+        int[] ports = freePorts(3);
         port = ports[0];
         backendPort = ports[1];
+        metadataPort = ports[2];
         proxy = new SOAPProxy();
         proxy.setPort(port);
 
@@ -85,6 +96,8 @@ public class SOAPProxyTest {
     @AfterEach
     void shutDown() {
         router.stop();
+        if (metadataRouter != null)
+            metadataRouter.stop();
     }
 
     @Test
@@ -226,5 +239,107 @@ public class SOAPProxyTest {
             assertEquals(200, response.statusCode(), response.body());
         }
         assertEquals(expectedBackendPath, backendUri.get());
+    }
+
+    @Test
+    void protectedWsdlIsPublished() throws Exception {
+        startProxyForProtectedWsdl();
+
+        // @formatter:off
+        given()
+            .get("http://localhost:%d/material/ArticleService?wsdl".formatted(port))
+        .then()
+            .log().ifValidationFails(ALL)
+            .statusCode(200)
+            .body("definitions.@targetNamespace", equalTo("http://predic8.com/wsdl/material/ArticleService/1/"));
+        // @formatter:on
+    }
+
+    @Test
+    void schemasImportedByAProtectedWsdlArePublished() throws Exception {
+        startProxyForProtectedWsdl();
+
+        // @formatter:off
+        given()
+            .get("http://localhost:%d/material/ArticleService?wsdl".formatted(port))
+        .then()
+            .statusCode(200);
+
+        given()
+            .get("http://localhost:%d/material/ArticleService?xsd=1".formatted(port))
+        .then()
+            .log().ifValidationFails(ALL)
+            .statusCode(200)
+            .body("schema.@targetNamespace", equalTo("http://predic8.com/material/1/"));
+        // @formatter:on
+    }
+
+    @Test
+    void theExplorerShowsAProtectedWsdl() throws Exception {
+        startProxyForProtectedWsdl();
+
+        // @formatter:off
+        given()
+            .get("http://localhost:%d/material/ArticleService".formatted(port))
+        .then()
+            .log().ifValidationFails(ALL)
+            .statusCode(200)
+            .body(containsString("ArticleService"));
+        // @formatter:on
+    }
+
+    @Test
+    void theValidatorLoadsAProtectedWsdl() throws Exception {
+        proxy.getFlow().add(new ValidatorInterceptor());
+        startProxyForProtectedWsdl();
+        assertTrue(proxy.isActive(), proxy.getErrorState());
+    }
+
+    @Test
+    void theMetadataServerRequiresAuthentication() throws Exception {
+        startMetadataServer();
+
+        // @formatter:off
+        given()
+            .get("http://localhost:%d/validation/ArticleService.wsdl".formatted(metadataPort))
+        .then()
+            .statusCode(401);
+        // @formatter:on
+    }
+
+    private void startProxyForProtectedWsdl() throws Exception {
+        startMetadataServer();
+        proxy.setWsdl("http://localhost:%d/validation/ArticleService.wsdl".formatted(metadataPort));
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        router.add(proxy);
+        router.start();
+    }
+
+    private void startMetadataServer() throws IOException {
+        var user = new StaticUserDataProvider.UserConfig();
+        user.setUsername("alice");
+        user.setPassword("secret");
+        var basicAuth = new BasicAuthenticationInterceptor();
+        basicAuth.setUsers(List.of(user));
+
+        var webServer = new WebServerInterceptor();
+        webServer.setDocBase(Objects.requireNonNull(getClass().getResource("/")).toString());
+
+        var metadata = new APIProxy();
+        metadata.setKey(new APIProxyKey(metadataPort));
+        metadata.getFlow().add(basicAuth);
+        metadata.getFlow().add(webServer);
+        metadataRouter = new DefaultRouter();
+        metadataRouter.add(metadata);
+        metadataRouter.start();
+    }
+
+    private static HttpClientConfiguration clientConfigWithCredentials() {
+        var authentication = new AuthenticationConfiguration();
+        authentication.setUsername("alice");
+        authentication.setPassword("secret");
+        var config = new HttpClientConfiguration();
+        config.setAuthentication(authentication);
+        return config;
     }
 }

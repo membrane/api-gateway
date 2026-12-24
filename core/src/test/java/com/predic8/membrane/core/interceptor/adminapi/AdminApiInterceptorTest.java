@@ -181,9 +181,35 @@ class AdminApiInterceptorTest {
 
     @Test
     void webSocket() throws Exception {
+        assertWebSocketStreamsMetrics(null);
+    }
+
+    @Test
+    void webSocketFromSameOrigin() throws Exception {
+        assertWebSocketStreamsMetrics("same-origin");
+    }
+
+    @Test
+    void webSocketFromAnotherSiteRejected() throws Exception {
+        final var exc = get("/admin/ws").header(SEC_FETCH_SITE, "cross-site").buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(403, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void webSocketFromAnotherOriginRejected() throws Exception {
+        final var exc = get("/admin/ws")
+                .header(HOST, "localhost:3065")
+                .header(ORIGIN, "https://www.example.com")
+                .buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(403, exc.getResponse().getStatusCode());
+    }
+
+    private static void assertWebSocketStreamsMetrics(String secFetchSite) throws Exception {
         try (HttpClient client = new HttpClient()) {
             var testHandler = new TestHandler();
-            var exc = createWSRequest(testHandler);
+            var exc = createWSRequest(testHandler, secFetchSite);
             exc.setProxy(new NullProxy());
             exc.setProperty(ALLOW_WEBSOCKET, Boolean.TRUE);
 
@@ -216,13 +242,15 @@ class AdminApiInterceptorTest {
         assertTrue(receivedMemoryStats.get());
     }
 
-    private static Exchange createWSRequest(TestHandler testHandler) throws URISyntaxException {
-        return Request.get("http://localhost:3065/ws/")
+    private static Exchange createWSRequest(TestHandler testHandler, String secFetchSite) throws URISyntaxException {
+        final var builder = Request.get("http://localhost:3065/ws/")
                 .header(SEC_WEBSOCKET_KEY, "0KhkDyGsK+qtDANJAp3lgQ==")
                 .header("Connection", "upgrade")
                 .header("Sec-WebSocket-Version", "13")
-                .header("Upgrade", "websocket")
-                .buildExchange(testHandler);
+                .header("Upgrade", "websocket");
+        if (secFetchSite != null)
+            builder.header(SEC_FETCH_SITE, secFetchSite);
+        return builder.buildExchange(testHandler);
     }
 
     /**

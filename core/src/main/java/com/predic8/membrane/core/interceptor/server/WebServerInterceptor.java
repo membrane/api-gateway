@@ -57,6 +57,7 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static java.lang.System.currentTimeMillis;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.commons.text.StringEscapeUtils.escapeHtml4;
 
 /**
  * @description Serves static files from a directory, a classpath location, or a URL, based on
@@ -362,28 +363,38 @@ public class WebServerInterceptor extends AbstractInterceptor {
             return null;
         }
         Collections.sort(children);
-        exc.setResponse(ok().contentType(TEXT_HTML).body(generateHtmlContent(children, determineBaseUri(exc, uri))).build());
+        exc.setResponse(ok().contentType(TEXT_HTML).body(generateHtmlContent(children, determineBaseUri(exc.getOriginalRelativeURI()))).build());
         return RETURN;
     }
 
-    private String determineBaseUri(Exchange exc, String uri) {
-        if (uri.endsWith("/")) {
-            return "";
-        }
+    /**
+     * The links in the index are relative to the directory the browser requested. Without a trailing slash, the
+     * browser resolves them against the parent, so the directory's last segment is repeated. It is taken from the
+     * original request path, without query and fragment, because a rewritten or decoded destination can name a
+     * different segment. That path is already encoded. The leading {@code ./} keeps a segment like {@code a:b}
+     * from being read as a scheme.
+     */
+    private static String determineBaseUri(String originalRelativeUri) {
+        final var end = indexOfQueryOrFragment(originalRelativeUri);
+        final var path = originalRelativeUri.substring(0, end);
+        final var lastSegment = path.substring(path.lastIndexOf('/') + 1);
+        return lastSegment.isEmpty() ? "./" : "./" + lastSegment + "/";
+    }
 
-        String base = exc.getOriginalRelativeURI();
-        int lastSlashPos = base.lastIndexOf('/');
-        if (lastSlashPos != -1) {
-            base = base.substring(lastSlashPos + 1);
+    private static int indexOfQueryOrFragment(String uri) {
+        for (var i = 0; i < uri.length(); i++) {
+            final var c = uri.charAt(i);
+            if (c == '?' || c == '#')
+                return i;
         }
-        return (base.isEmpty() ? "." : base) + "/";
+        return uri.length();
     }
 
     private String generateHtmlContent(List<String> children, String baseUri) {
         StringBuilder sb = new StringBuilder();
         sb.append("<html><body><tt>");
         for (String child : children) {
-            sb.append(String.format("<a href=\"%s%s\">%s</a><br/>", baseUri, child, child));
+            sb.append("<a href=\"%s\">%s</a><br/>".formatted(escapeHtml4(baseUri + toLocation(child)), escapeHtml4(child)));
         }
         sb.append("</tt></body></html>");
         return sb.toString();
