@@ -102,6 +102,53 @@ class FlowControllerTest {
     }
 
     @Test
+    void laterExceptionKeepsFirstAbortionReason() {
+        final var first = new RuntimeException("first");
+        exchange.setProperty(ABORTION_REASON, first);
+
+        // E.g. an if inside an abort block runs its children with the FlowController
+        assertEquals(ABORT, controller().invokeResponseHandlers(exchange,
+                List.of(throwingInResponse("a", new RuntimeException("second")))));
+
+        assertSame(first, exchange.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void requestAbortWithoutCauseNamesInterceptorAsReason() {
+        assertEquals(ABORT, controller().invokeRequestHandlers(exchange, List.of(probe("a"), abortingInRequest("b"))));
+
+        assertEquals("b aborted the REQUEST flow.", abortionReasonMessage());
+    }
+
+    @Test
+    void responseAbortWithoutCauseNamesInterceptorAsReason() {
+        assertEquals(ABORT, controller().invokeResponseHandlers(exchange, List.of(probe("a"), abortingInResponse("b"))));
+
+        assertEquals("b aborted the RESPONSE flow.", abortionReasonMessage());
+    }
+
+    @Test
+    void abortKeepsReasonSetByInterceptor() {
+        final var cause = new RuntimeException("cause");
+        exchange.setProperty(ABORTION_REASON, cause);
+
+        assertEquals(ABORT, controller().invokeRequestHandlers(exchange, List.of(abortingInRequest("a"))));
+
+        assertSame(cause, exchange.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void returnSetsNoAbortionReason() {
+        assertEquals(RETURN, controller().invokeRequestHandlers(exchange, List.of(probe("a"), returningInRequest("b"))));
+
+        assertNull(exchange.getProperty(ABORTION_REASON));
+    }
+
+    private String abortionReasonMessage() {
+        return assertInstanceOf(FlowAbortedException.class, exchange.getProperty(ABORTION_REASON)).getMessage();
+    }
+
+    @Test
     void abortHandlerFailureDoesNotStopUnwinding() {
         List<Interceptor> chain = List.of(probe("a"), failingInAbort("b"), abortingInResponse("c"));
 
@@ -385,6 +432,10 @@ class FlowControllerTest {
 
     private Probe returningInRequest(String name) {
         return new Probe(name).requestOutcome(RETURN);
+    }
+
+    private Probe abortingInRequest(String name) {
+        return new Probe(name).requestOutcome(ABORT);
     }
 
     private Probe abortingInResponse(String name) {

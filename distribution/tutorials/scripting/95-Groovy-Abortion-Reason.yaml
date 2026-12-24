@@ -39,5 +39,6 @@ api:
         src: |
           throw new RuntimeException("Something went wrong")
 
-# NOTE: abortionReason is only set when an exception caused the abort. A script
-#       that returns ABORT leaves it empty, see 90-Groovy-Abort.yaml.
+# NOTE: When a script returns ABORT without an exception, abortionReason names
+#       the plugin instead: "groovy aborted the REQUEST flow."
+#       See 90-Groovy-Abort.yaml.
