@@ -31,6 +31,8 @@ import com.predic8.membrane.core.openapi.util.PathDoesNotMatchException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import com.predic8.membrane.core.proxies.Proxy;
 import com.predic8.membrane.core.transport.ws.WebSocketConnectionCollection;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.StringWriter;
@@ -51,6 +53,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.openapi.util.UriTemplateMatcher.matchTemplate;
 import static com.predic8.membrane.core.openapi.util.UriUtil.trimQueryString;
 import static com.predic8.membrane.core.transport.http2.Http2ServerHandler.HTTP2_SERVER;
+import static com.predic8.membrane.core.util.HttpUtil.isCrossOrigin;
 import static java.net.URLDecoder.decode;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -63,6 +66,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 @MCElement(name = "adminApi", excludeFromFlow = true)
 public class AdminApiInterceptor extends AbstractInterceptor {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminApiInterceptor.class);
 
     static final DateTimeFormatter isoFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
 
@@ -95,7 +100,7 @@ public class AdminApiInterceptor extends AbstractInterceptor {
             } else if (path.matches(".*/calls/?")) {
                 return handleCalls(exc);
             } else if (path.matches(".*/ws/?")) {
-                return new AdminApiObserver().handle(exc, connections);
+                return handleWebSocket(exc);
             } else if (path.matches(".*/api/[^/]+/?")) {
                 Map<String, String> params = matchTemplate(".*/api/{name}/?", uri);
                 return handleApiDetails(exc, params.get("name"));
@@ -110,6 +115,19 @@ public class AdminApiInterceptor extends AbstractInterceptor {
             return Outcome.ABORT;
         }
         return CONTINUE;
+    }
+
+    /**
+     * The WebSocket streams every exchange. A browser opens a WebSocket to any origin and sends its stored
+     * credentials along, so a connection from a page of another origin is refused.
+     */
+    private Outcome handleWebSocket(Exchange exc) {
+        if (isCrossOrigin(exc)) {
+            log.info("Rejected cross-origin WebSocket request to the admin API");
+            exc.setResponse(Response.forbidden("Cross-origin WebSocket connections are not allowed.").build());
+            return RETURN;
+        }
+        return new AdminApiObserver().handle(exc, connections);
     }
 
     private Outcome handleFilterSuggestions(Exchange exc, String field) {

@@ -125,10 +125,22 @@ public abstract class ParameterizedRequest {
         }
     }
 
-    protected SessionManager.Session createSessionForAuthorizedUserWithParams() {
-        SessionManager.Session session = authServer.getSessionManager().createSession(exc);
+    /**
+     * Creates the session behind the tokens of a user whose credentials the client sent to the token endpoint. No
+     * cookie is set, as the user didn't log in with a browser. Besides the attributes from the user data provider, only
+     * the parameters read later are stored, so the request's other parameters cannot pose as user attributes.
+     */
+    protected SessionManager.Session createSessionForAuthorizedUser(Map<String, String> userAttributes) {
+        final var session = authServer.getSessionManager().createSessionWithoutCookie();
+        final var attributes = new HashMap<String, String>();
+        attributes.put(ParamNames.CLIENT_ID, getClientId());
+        if (getScope() != null)
+            attributes.put(ParamNames.SCOPE, getScope());
+        if (getClaims() != null)
+            attributes.put(ParamNames.CLAIMS, getClaims());
+        attributes.putAll(userAttributes);
         synchronized(session) {
-            session.preAuthorize(getUsername(), params);
+            session.preAuthorize(getUsername(), attributes);
             session.authorize();
         }
         return session;

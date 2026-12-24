@@ -26,7 +26,6 @@ import org.apache.commons.text.StringEscapeUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanFactory;
-import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.xml.sax.InputSource;
 
 import javax.xml.stream.XMLEventReader;
@@ -70,14 +69,7 @@ public class SchematronValidator extends AbstractMessageValidator {
 		this.failureHandler = failureHandler;
 		this.errorDetailsPolicy = errorDetailsPolicy;
 
-		//works as standalone "com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl"
-		TransformerFactory fac;
-		try {
-			fac = beanFactory.getBean("transformerFactory", TransformerFactory.class);
-		} catch (NoSuchBeanDefinitionException e) {
-			throw new RuntimeException("Please define a bean called 'transformerFactory' in monitor-beans.xml, e.g. with " +
-					"<spring:bean id=\"transformerFactory\" class=\"com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl\" />", e);
-		}
+		final var fac = getTransformerFactory(beanFactory);
 		fac.setURIResolver((href, base) -> new StreamSource(SchematronValidator.class.getResourceAsStream(href)));
 		Transformer t = fac.newTransformer(new StreamSource(SchematronValidator.class.getResourceAsStream("conformance1-5.xsl")));
 
@@ -93,6 +85,16 @@ public class SchematronValidator extends AbstractMessageValidator {
 		xmlInputFactory = XMLInputFactory.newInstance();
 		xmlInputFactory.setProperty(IS_REPLACING_ENTITY_REFERENCES, false);
 		xmlInputFactory.setProperty(IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+	}
+
+	/**
+	 * @param beanFactory may define a bean called transformerFactory to replace the one of the JDK.
+	 *                    Null without Spring, e.g. with a YAML configuration.
+	 */
+	private static TransformerFactory getTransformerFactory(BeanFactory beanFactory) {
+		if (beanFactory == null || !beanFactory.containsBean("transformerFactory"))
+			return TransformerFactory.newDefaultInstance();
+		return beanFactory.getBean("transformerFactory", TransformerFactory.class);
 	}
 
 	private static Transformer newTransformer(Templates templates) {
