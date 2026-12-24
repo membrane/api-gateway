@@ -138,7 +138,21 @@ public class CorsInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
+        // Whether Access-Control-Allow-Origin is set depends on Origin, also when the request has none
+        addVaryOrigin(exc.getResponse().getHeader());
         return responseHandler.handle(exc);
+    }
+
+    /**
+     * Error responses of aborted flows, e.g. a 502 when the backend is unreachable, get the same headers as other
+     * responses, so that the browser can read them.
+     */
+    @Override
+    public void handleAbort(Exchange exc) {
+        // The response may not be set yet on this path (see Interceptor.handleAbort)
+        if (exc.getResponse() == null)
+            return;
+        handleResponse(exc);
     }
 
     private boolean isWildcardOriginAllowed() {
