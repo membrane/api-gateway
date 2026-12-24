@@ -109,7 +109,10 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     private SchemaMappings schemaMappings;
 
-    private SOAPProxy soapProxy;
+    /**
+     * Location of the WSDL taken from the enclosing soapProxy, null if a schema is configured.
+     */
+    private String wsdlOfSoapProxy;
 
     public ValidatorInterceptor() {
         name = "validator";
@@ -123,10 +126,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     @Override
     public void init() {
         super.init();
-        // SOAPProxy calls setSoapProxy only on its direct children, not on validators nested in e.g. if
-        if (soapProxy == null && proxy instanceof SOAPProxy enclosing)
-            soapProxy = enclosing;
-        resourceResolver = soapProxy != null ? soapProxy.getResolverMap() : router.getResolverMap();
+        resourceResolver = proxy instanceof SOAPProxy soapProxy ? soapProxy.getResolverMap() : router.getResolverMap();
         try {
             validator = getMessageValidator();
             validator.init();
@@ -136,12 +136,16 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
             throw new ConfigurationException("Cannot create message validator: %s".formatted(e.getMessage()), e);
         }
         name = validator.getName();
-        if (skipFaults && wsdl == null)
+        if (skipFaults && !validatesAgainstWsdl())
             throw new ConfigurationException("validator/@skipFaults only makes sense with validator/@wsdl.");
-        if (headers != HeaderValidation.NONE && wsdl == null)
+        if (headers != HeaderValidation.NONE && !validatesAgainstWsdl())
             throw new ConfigurationException("validator/@headers only makes sense with validator/@wsdl.");
-        if (requireBoundHeaders && wsdl == null)
+        if (requireBoundHeaders && !validatesAgainstWsdl())
             throw new ConfigurationException("validator/@requireBoundHeaders only makes sense with validator/@wsdl.");
+    }
+
+    private boolean validatesAgainstWsdl() {
+        return wsdl != null || wsdlOfSoapProxy != null;
     }
 
     private MessageValidator getMessageValidator() throws Exception {
@@ -197,10 +201,16 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     }
 
     private @Nullable WSDLValidator getWsdlValidatorFromSOAPProxy() {
-        if(soapProxy == null) return null;
-        wsdl = soapProxy.getResolvedWsdl();
+        if (!(proxy instanceof SOAPProxy soapProxy)) return null;
+        final var location = combine(router.getConfiguration().getUriFactory(), resolveBaseLocation(soapProxy, router), soapProxy.getResolvedWsdl());
+        // Reinitializing a proxy calls init() again with the same WSDL
+        if (wsdlOfSoapProxy != null && !wsdlOfSoapProxy.equals(location))
+            throw new ConfigurationException("""
+                    A validator without a schema is shared by soapProxies with different WSDLs: %s and %s. \
+                    It can validate against one WSDL only. Use a separate validator for each soapProxy.""".formatted(wsdlOfSoapProxy, location));
+        wsdlOfSoapProxy = location;
         name = "soap validator";
-        return new WSDLValidator(resourceResolver, combine(router.getConfiguration().getUriFactory(), resolveBaseLocation(soapProxy, router), wsdl), serviceName, createFailureHandler(), skipFaults, errorDetailsPolicy(), headers, requireBoundHeaders);
+        return new WSDLValidator(resourceResolver, location, serviceName, createFailureHandler(), skipFaults, errorDetailsPolicy(), headers, requireBoundHeaders);
     }
 
     private ErrorDetailsPolicy errorDetailsPolicy() {
@@ -437,9 +447,9 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         StringBuilder sb = new StringBuilder(getShortDescription());
         sb.deleteCharAt(sb.length() - 1);
         sb.append(" according to ");
-        if (wsdl != null) {
+        if (validatesAgainstWsdl()) {
             sb.append("the WSDL at <br/>");
-            sb.append(linkURL(wsdl));
+            sb.append(linkURL(wsdl != null ? wsdl : wsdlOfSoapProxy));
         }
         if (schema != null) {
             sb.append("the XML Schema at <br/>");
@@ -483,11 +493,6 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     public SchemaMappings getReferenceSchemas() {
         return schemaMappings;
-    }
-
-
-    public void setSoapProxy(SOAPProxy soapProxy) {
-        this.soapProxy = soapProxy;
     }
 
 }

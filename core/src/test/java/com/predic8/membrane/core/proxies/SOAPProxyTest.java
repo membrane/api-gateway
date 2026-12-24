@@ -24,6 +24,7 @@ import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.SpringInterceptor;
 import com.predic8.membrane.core.interceptor.authentication.BasicAuthenticationInterceptor;
 import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider;
+import com.predic8.membrane.core.interceptor.chain.ChainInterceptor;
 import com.predic8.membrane.core.interceptor.flow.IfInterceptor;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.interceptor.schemavalidation.ValidatorInterceptor;
@@ -386,6 +387,43 @@ public class SOAPProxyTest {
     }
 
     @Test
+    void aValidatorWithoutASchemaSharedByProxiesWithDifferentWsdlsIsAConfigurationError() {
+        final var exception = assertThrows(ConfigurationException.class,
+                () -> startTwoProxiesSharingAValidator("classpath:/ws/cities.wsdl", "classpath:/ws/cities-2-services.wsdl"));
+        assertTrue(exception.getMessage().contains("cities-2-services.wsdl"), exception.getMessage());
+    }
+
+    @Test
+    void aValidatorWithoutASchemaCanBeSharedByProxiesWithTheSameWsdl() throws Exception {
+        final var second = startTwoProxiesSharingAValidator("classpath:/ws/cities.wsdl", "classpath:/ws/cities.wsdl");
+        assertTrue(proxy.isActive(), proxy.getErrorState());
+        assertTrue(second.isActive(), second.getErrorState());
+    }
+
+    private SOAPProxy startTwoProxiesSharingAValidator(String firstWsdl, String secondWsdl) throws Exception {
+        final var shared = chainWith(new ValidatorInterceptor());
+        proxy.setWsdl(firstWsdl);
+        proxy.getFlow().add(shared);
+        final var second = new SOAPProxy();
+        second.setPort(metadataPort);
+        second.setWsdl(secondWsdl);
+        second.getFlow().add(shared);
+        router.add(proxy);
+        router.add(second);
+        router.start();
+        return second;
+    }
+
+    /**
+     * Like a chain in the components, which all APIs that reference it share.
+     */
+    private static ChainInterceptor chainWith(ValidatorInterceptor validator) {
+        final var chain = new ChainInterceptor();
+        chain.setFlow(List.of(validator));
+        return chain;
+    }
+
+    @Test
     void theMetadataServerRequiresAuthentication() throws Exception {
         startMetadataServer();
 
@@ -503,6 +541,36 @@ public class SOAPProxyTest {
     void aSchemaOfAValidatorReferencedByRefidIsLoadedWithCredentialsFromCredentialOrigins() throws Exception {
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
         assertEquals(ALICE, authorizationSeenForSchemaOfReferencedValidator(List.of("http://localhost:%d")));
+    }
+
+    @Test
+    void theSchemaOfASharedValidatorIsLoadedWithTheSettingsOfEachApi() throws Exception {
+        final var ports = freePorts(2);
+        final var authorization = new AtomicReference<String>();
+        metadataRouter = new DefaultRouter();
+        metadataRouter.add(metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+        metadataRouter.add(metadataServer(ports[1], null, false, authorization, null));
+        metadataRouter.start();
+
+        final var validator = new ValidatorInterceptor();
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        final var shared = chainWith(validator);
+
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        proxy.setCredentialOrigins(List.of("http://localhost:%d".formatted(ports[1])));
+        proxy.getFlow().add(shared);
+        router.add(proxy);
+        router.start();
+        assertEquals(ALICE, authorization.get());
+
+        final var api = new APIProxy();
+        api.setKey(new APIProxyKey(metadataPort));
+        api.getFlow().add(shared);
+        authorization.set("The api has not loaded the schema.");
+        router.add(api);
+        assertTrue(api.isActive(), api.getErrorState());
+        assertNull(authorization.get());
     }
 
     @Test

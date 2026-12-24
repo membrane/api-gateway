@@ -22,7 +22,6 @@ import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.interceptor.WSDLInterceptor;
 import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor;
 import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Mapping;
-import com.predic8.membrane.core.interceptor.schemavalidation.ValidatorInterceptor;
 import com.predic8.membrane.core.interceptor.server.WSDLPublisherInterceptor;
 import com.predic8.membrane.core.interceptor.soap.WebServiceExplorerInterceptor;
 import com.predic8.membrane.core.openapi.util.UriUtil;
@@ -119,8 +118,6 @@ public class SOAPProxy extends AbstractServiceProxy {
         for (var interceptor : interceptors) {
             if (interceptor instanceof WSDLPublisherInterceptor wpi) {
                 wpi.setSoapProxy(this);
-            } else if (interceptor instanceof ValidatorInterceptor vi) {
-                vi.setSoapProxy(this);
             } else if (interceptor instanceof WebServiceExplorerInterceptor wse) {
                 wse.setSoapProxy(this);
             }
