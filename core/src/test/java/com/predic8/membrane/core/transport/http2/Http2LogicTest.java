@@ -30,6 +30,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -176,6 +177,31 @@ class Http2LogicTest {
         final var goaway = firstFrame(out.toByteArray(), 0x7);
         assertNotNull(goaway, "GOAWAY is sent.");
         assertArrayEquals(new byte[]{0, 0, 0, 3, 0, 0, 0, 0x1}, goaway, "Last stream id 3, PROTOCOL_ERROR.");
+    }
+
+    /**
+     * The END_STREAM of a request without a body is processed before the exchange starts. Otherwise a fast response
+     * finds the client's side still open, and the stream is reset with NO_ERROR although the request is complete.
+     */
+    @Test
+    void endStreamIsProcessedBeforeTheExchangeStarts() throws Exception {
+        final var states = new ArrayList<StreamState>();
+        final var resets = new ArrayList<Boolean>();
+        final var logic = createLogic(headersFrame(true, new Encoder(4096), withGet()), new RecordingHandler() {
+            @Override
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+                states.add(streamInfo.getState());
+                // The response is written completely before handleExchange() returns
+                streamInfo.resetPeerAfterEndStream();
+                streamInfo.sendEndStream();
+                resets.add(streamInfo.closeForResetAfterEndStream());
+            }
+        });
+
+        assertThrows(EndOfStreamException.class, logic::handle);
+
+        assertEquals(List.of(StreamState.HALF_CLOSED_REMOTE), states);
+        assertEquals(List.of(false), resets, "No RST_STREAM(NO_ERROR) for a complete request.");
     }
 
     /** The payload of the first frame of the given type in the output, or null. */

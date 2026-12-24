@@ -311,17 +311,17 @@ public class StreamInfo {
             setState(StreamState.HALF_CLOSED_REMOTE);
     }
 
+    /** Whether we closed the stream with RST_STREAM, see {@link FrameSender#wasResetByUs(int)}. */
+    synchronized boolean isClosedByOurReset() {
+        return closedByOurReset;
+    }
+
     /**
      * Has the frame sender end the peer's side with RST_STREAM(NO_ERROR) once it has written our END_STREAM, if the
      * peer is still sending then. Used for a response that is complete before the request: the rest of the request
      * is not read, so the stream would stay open, keep its DATA and count against the concurrent stream limit
      * (RFC 9113 §8.1).
      */
-    /** Whether we closed the stream with RST_STREAM, see {@link FrameSender#wasResetByUs(int)}. */
-    synchronized boolean isClosedByOurReset() {
-        return closedByOurReset;
-    }
-
     void resetPeerAfterEndStream() {
         resetPeerAfterEndStream = true;
     }

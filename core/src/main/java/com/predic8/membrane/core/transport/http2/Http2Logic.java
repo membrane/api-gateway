@@ -769,6 +769,13 @@ public class Http2Logic {
         } else {
             if (!headers.isEndStream())
                 request.setBody(streamInfo.createBody());
+            else if (request instanceof Request) {
+                // Before the exchange starts: a fast response would otherwise find the client's side still open and
+                // reset it. Not for a response, as this may close its stream before the call has got it.
+                streamInfo.receivedEndStream(false);
+                messageHandler.handleExchange(streamInfo, request, showSSLExceptions, remoteAddr);
+                return;
+            }
 
             messageHandler.handleExchange(streamInfo, request, showSSLExceptions, remoteAddr);
         }
