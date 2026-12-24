@@ -57,6 +57,11 @@ class FlowControllerTest {
     private final List<String> calls = new ArrayList<>();
 
     /**
+     * The abortion reason at the time the last abort handler ran.
+     */
+    private Object reasonSeenByAbortHandler;
+
+    /**
      * Released by the gateway just before it reads the backend's body, so it has received the headers.
      */
     private final CountDownLatch gatewayReadsBody = new CountDownLatch(1);
@@ -117,14 +122,14 @@ class FlowControllerTest {
     void requestAbortWithoutCauseNamesInterceptorAsReason() {
         assertEquals(ABORT, controller().invokeRequestHandlers(exchange, List.of(probe("a"), abortingInRequest("b"))));
 
-        assertEquals("b aborted the REQUEST flow.", abortionReasonMessage());
+        assertEquals("b aborted the REQUEST flow.", reasonMessageSeenByAbortHandler());
     }
 
     @Test
     void responseAbortWithoutCauseNamesInterceptorAsReason() {
         assertEquals(ABORT, controller().invokeResponseHandlers(exchange, List.of(probe("a"), abortingInResponse("b"))));
 
-        assertEquals("b aborted the RESPONSE flow.", abortionReasonMessage());
+        assertEquals("b aborted the RESPONSE flow.", reasonMessageSeenByAbortHandler());
     }
 
     @Test
@@ -144,8 +149,8 @@ class FlowControllerTest {
         assertNull(exchange.getProperty(ABORTION_REASON));
     }
 
-    private String abortionReasonMessage() {
-        return assertInstanceOf(FlowAbortedException.class, exchange.getProperty(ABORTION_REASON)).getMessage();
+    private String reasonMessageSeenByAbortHandler() {
+        return assertInstanceOf(FlowAbortedException.class, reasonSeenByAbortHandler).getMessage();
     }
 
     @Test
@@ -501,6 +506,7 @@ class FlowControllerTest {
         @Override
         public void handleAbort(Exchange exc) {
             calls.add(getDisplayName() + ":abort");
+            reasonSeenByAbortHandler = exc.getProperty(ABORTION_REASON);
             if (failInAbort)
                 throw new RuntimeException("fail in abort");
         }

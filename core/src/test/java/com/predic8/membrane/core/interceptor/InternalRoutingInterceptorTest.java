@@ -17,6 +17,7 @@ package com.predic8.membrane.core.interceptor;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.proxies.InternalProxy;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.router.Router;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -48,6 +49,14 @@ class InternalRoutingInterceptorTest {
         assertSame(failure, exc.getProperty(ABORTION_REASON));
     }
 
+    @Test
+    void unknownInternalApiIsTheAbortionReason() throws Exception {
+        final var exc = route(new DummyTestRouter(), "internal://unknown");
+
+        assertEquals("No api found for destination internal://unknown",
+                assertInstanceOf(RuntimeException.class, exc.getProperty(ABORTION_REASON)).getMessage());
+    }
+
     private static Exchange callInternalApi(Supplier<Outcome> behavior) throws Exception {
         final var plugin = new AbstractInterceptor() {
             @Override
@@ -62,13 +71,16 @@ class InternalRoutingInterceptorTest {
         internal.setFlow(List.of(plugin));
         final var router = new DummyTestRouter();
         router.add(internal);
+        return route(router, "internal://a");
+    }
 
+    private static Exchange route(Router router, String destination) throws Exception {
         final var routing = new InternalRoutingInterceptor();
         routing.init(router);
 
         final var exc = get("/foo").buildExchange();
         exc.getDestinations().clear();
-        exc.getDestinations().add("internal://a");
+        exc.getDestinations().add(destination);
         assertEquals(ABORT, routing.handleRequest(exc));
         return exc;
     }
