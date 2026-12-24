@@ -129,7 +129,7 @@ public class StringValidator implements JsonSchemaValidator {
                 break;
             }
             case "idn-email": {
-                if (!isValidEMail(value))
+                if (!isValidIdnEMail(value))
                     return ValidationErrors.error(ctx, mask -> format("The string '%s' is not a valid E-Mail address.", v(value, mask)));
                 break;
             }
