@@ -116,6 +116,8 @@ public class SOAPProxy extends AbstractServiceProxy {
                 wpi.setSoapProxy(this);
             } else if (interceptor instanceof ValidatorInterceptor vi) {
                 vi.setSoapProxy(this);
+            } else if (interceptor instanceof WebServiceExplorerInterceptor wse) {
+                wse.setSoapProxy(this);
             }
         }
     }
@@ -262,6 +264,7 @@ public class SOAPProxy extends AbstractServiceProxy {
 
         var wp = new WSDLPublisherInterceptor();
         wp.setWsdl(getResolvedWsdl());
+        wp.setSoapProxy(this);
         wp.init(router);
         interceptors.addFirst(wp);
     }
@@ -272,6 +275,14 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     public String getWsdl() {
         return wsdl;
+    }
+
+    /**
+     * Resolver for the WSDL and its imported documents. Uses the settings of {@link #getWsdlHttpClientConfig()} when
+     * configured. Available after {@link #init()}.
+     */
+    public ResolverMap getResolverMap() {
+        return resolverMap;
     }
 
     public String getResolvedWsdl() {

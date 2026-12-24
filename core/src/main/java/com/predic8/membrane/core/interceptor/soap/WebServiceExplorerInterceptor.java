@@ -24,6 +24,8 @@ import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.administration.Mapping;
 import com.predic8.membrane.core.interceptor.rest.QueryParameter;
 import com.predic8.membrane.core.interceptor.rest.RESTInterceptor;
+import com.predic8.membrane.core.proxies.SOAPProxy;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.util.wsdl.parser.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,8 +57,21 @@ public class WebServiceExplorerInterceptor extends RESTInterceptor {
 	private String wsdl;
 	private String portName;
 
+	private SOAPProxy soapProxy;
+
+	/**
+	 * Within a soapProxy, the proxy's resolver, so the WSDL is fetched with its WSDL HTTP client settings.
+	 */
+	private ResolverMap resolverMap;
+
 	public WebServiceExplorerInterceptor() {
 		name = "web service explorer";
+	}
+
+	@Override
+	public void init() {
+		super.init();
+		resolverMap = soapProxy != null ? soapProxy.getResolverMap() : router.getResolverMap();
 	}
 
 	@Override
@@ -99,6 +114,10 @@ public class WebServiceExplorerInterceptor extends RESTInterceptor {
 		this.portName = portName;
 	}
 
+	public void setSoapProxy(SOAPProxy soapProxy) {
+		this.soapProxy = soapProxy;
+	}
+
 	private String getClientURL(Exchange exc) {
 		// TODO: move this to some central location
 		try {
@@ -123,7 +142,7 @@ public class WebServiceExplorerInterceptor extends RESTInterceptor {
 	@Mapping("(?!.*operation)([^?]*)")
 	public Response createSOAPUIResponse(QueryParameter params, final String relativeRootPath, final Exchange exc) throws Exception {
 		try {
-			var definitions = Definitions.parse(router.getResolverMap(), wsdl);
+			var definitions = Definitions.parse(resolverMap, wsdl);
 
 			var service = definitions.getServices().getFirst(); // TODO display all services
 			var port = service.getPorts().getFirst();

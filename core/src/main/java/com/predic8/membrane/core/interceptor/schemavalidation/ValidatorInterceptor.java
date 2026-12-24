@@ -123,7 +123,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     @Override
     public void init() {
         super.init();
-        resourceResolver = router.getResolverMap();
+        resourceResolver = soapProxy != null ? soapProxy.getResolverMap() : router.getResolverMap();
         try {
             validator = getMessageValidator();
             validator.init();
