@@ -57,7 +57,9 @@ import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
  * soapProxy the WSDL is taken from the proxy automatically. With a WSDL, SOAP header blocks can be validated as well. An
  * empty body passes; an invalid body is rejected with an
  * error response that lists what was wrong. Set <code>validationDetails</code> to <code>false</code> to reject with a
- * bare error instead, and <code>failureHandler</code> to control where the failure is logged. See
+ * bare error instead, and <code>failureHandler</code> to control where the failure is logged. A validator shared by
+ * several APIs uses one schema for all of them. If the APIs need different credentials to load it, give each API its own
+ * validator. See
  * distribution/tutorials/xml/50-XSD-Schema-validation.yaml and
  * distribution/tutorials/soap/40-WSDL-Message-Validation.yaml.
  * <pre>
@@ -128,8 +130,10 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         super.init();
         resourceResolver = proxy instanceof SOAPProxy soapProxy ? soapProxy.getResolverMap() : router.getResolverMap();
         try {
-            validator = getMessageValidator();
-            validator.init();
+            final var newValidator = getMessageValidator();
+            newValidator.init();
+            // Assigned last: if loading the schema fails, APIs sharing this validator keep the working one
+            validator = newValidator;
         } catch (ConfigurationException e) {
             throw e;
         } catch (Exception e) {

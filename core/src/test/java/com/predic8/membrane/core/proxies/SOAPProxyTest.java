@@ -83,6 +83,7 @@ import static java.util.Collections.synchronizedMap;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -571,6 +572,55 @@ public class SOAPProxyTest {
         router.add(api);
         assertTrue(api.isActive(), api.getErrorState());
         assertNull(authorization.get());
+    }
+
+    /**
+     * With {@code retryInit}, the router keeps running when an API cannot be initialized.
+     */
+    @Test
+    void aSharedValidatorKeepsWorkingWhenAnotherApiCannotLoadTheSchema() throws Exception {
+        final var schemaPort = freePorts(1)[0];
+        metadataRouter = new DefaultRouter();
+        metadataRouter.add(metadataServer(schemaPort, wsdl(schemaPort, ""), true, null, null));
+        metadataRouter.start();
+
+        final var validator = new ValidatorInterceptor();
+        validator.setSchema("http://localhost:%d/same.xsd".formatted(schemaPort));
+        final var shared = chainWith(validator);
+
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(schemaPort));
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        proxy.getFlow().add(shared);
+        proxy.getFlow().add(new ReturnInterceptor());
+        router.getConfiguration().setRetryInit(true);
+        router.add(proxy);
+        router.start();
+        assertTrue(proxy.isActive(), proxy.getErrorState());
+
+        final var withoutCredentials = new APIProxy();
+        withoutCredentials.setKey(new APIProxyKey(metadataPort));
+        withoutCredentials.getFlow().add(shared);
+        router.add(withoutCredentials);
+        assertFalse(withoutCredentials.isActive());
+
+        // @formatter:off
+        given()
+            .contentType(TEXT_XML)
+            .body("<e%d xmlns='http://example.com/%d'>1</e%d>".formatted(schemaPort, schemaPort, schemaPort))
+        .when()
+            .post("http://localhost:%d/service".formatted(port))
+        .then()
+            .statusCode(200);
+
+        given()
+            .contentType(TEXT_XML)
+            .body("<unknown/>")
+        .when()
+            .post("http://localhost:%d/service".formatted(port))
+        .then()
+            .statusCode(400)
+            .body(containsString("validation"));
+        // @formatter:on
     }
 
     @Test
