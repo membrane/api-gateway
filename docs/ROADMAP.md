@@ -151,15 +151,10 @@
   - Related: if this is decided, close #3826 and PR #3867.
 - Remove Interceptors:
   - StatisticsCSVInterceptor, StatisticsJDBCInterceptor: They are obsolete; use Prometheus metrics or the access log instead.
-  - CacheInterceptor (`cache`, with `inMemoryStore` and `fileStore`): deprecated in 7.x. An experimental cache from 2015 for mirroring Debian/Ubuntu repositories and a Docker registry offline; its docs already say "Don't use". It is no valid HTTP cache:
-    - The key is only the destination URL. Responses to requests with `Authorization`, and responses with `Set-Cookie`, are cached (the `force` flag is hard-coded to `true`) and served to every later request for the same URL.
-    - The method is ignored: a POST, PUT or DELETE to a cached URL gets the cached response and never reaches the backend.
-    - Nothing expires or is revalidated; `Cache-Control` and `Expires` are ignored and removed. 401 and 404 are cached as well.
-    - `inMemoryStore` is an unsynchronized `HashMap`; `fileStore` reads entries back with Java deserialization.
-    - `PositiveNode.canSatisfy` throws a `NullPointerException` when the cached request had no `Accept` field.
-  - Alternatives: an HTTP cache in front of or behind Membrane (Varnish, nginx, a CDN), or a package or registry mirror (apt-cacher-ng, a Docker registry mirror).
-  - Remove `CacheInterceptor`, `Node`, `PositiveNode`, `NegativeNode` and `CacheInterceptorTest`. `URIUtil.toLocalPath` stays (`login` uses it); drop `cache` from the location notes ("One form for resource locations").
-  - **Breaking**: configurations that contain `cache` fail at startup. Add a migration-guide entry.
+  - CacheInterceptor (`cache`, with `inMemoryStore` and `fileStore`): deprecated in 7.x. It is no valid HTTP cache.
+    - Alternatives: an HTTP cache in front of or behind Membrane (Varnish, nginx, a CDN), or a package or registry mirror (apt-cacher-ng, a Docker registry mirror).
+    - Remove `CacheInterceptor`, `Node`, `PositiveNode`, `NegativeNode` and `CacheInterceptorTest`. `URIUtil.toLocalPath` stays (`login` uses it); drop `cache` from the location notes ("One form for resource locations").
+    - **Breaking**: configurations that contain `cache` fail at startup. Add a migration-guide entry.
 - change all maven packages to membrane-api.io
   - Needs changes at maven central
 - global:
