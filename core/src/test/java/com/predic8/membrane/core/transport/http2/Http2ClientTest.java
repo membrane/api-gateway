@@ -841,7 +841,7 @@ class Http2ClientTest {
      */
     @ParameterizedTest(name = "{0}: {1}")
     @CsvSource({"transfer-encoding, gzip", "transfer-encoding, chunked", "connection, close", "keep-alive, timeout=5",
-            "proxy-connection, keep-alive", "upgrade, h2c", "te, gzip"})
+            "proxy-connection, keep-alive", "upgrade, h2c", "te, gzip", "te, trailers"})
     void connectionSpecificResponseFieldFailsOnlyItsCall(String name, String value) throws Exception {
         malformedResponseFailsOnlyItsCall(":status", "200", name, value);
     }

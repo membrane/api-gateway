@@ -689,7 +689,7 @@ public class Http2Logic {
                 }
             } else {
                 regularFieldReceived[0] = true;
-                if (isConnectionSpecific(key, val)) {
+                if (isConnectionSpecific(request, key, val)) {
                     malformedField[0] = true;
                     return;
                 }
@@ -845,10 +845,11 @@ public class Http2Logic {
 
     /**
      * Whether the field is connection-specific, which HTTP/2 does not allow (RFC 9113 §8.2.2). TE is allowed
-     * with the value "trailers" only.
+     * in requests only, with the value "trailers".
      */
-    private static boolean isConnectionSpecific(String name, String value) {
-        return CONNECTION_SPECIFIC_FIELDS.contains(name) || ("te".equals(name) && !"trailers".equalsIgnoreCase(value));
+    private static boolean isConnectionSpecific(Message message, String name, String value) {
+        return CONNECTION_SPECIFIC_FIELDS.contains(name)
+                || ("te".equals(name) && !(message instanceof Request && "trailers".equalsIgnoreCase(value)));
     }
 
     /**
