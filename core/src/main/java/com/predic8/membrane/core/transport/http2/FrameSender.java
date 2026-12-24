@@ -25,9 +25,9 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.SequencedSet;
+import java.util.SequencedMap;
 import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -68,10 +68,10 @@ public class FrameSender implements Runnable {
      */
     private StreamInfo resetAfterEndStream;
     /**
-     * Ids of the streams we closed with RST_STREAM, the most recent last. Bounded, as the peer can make us reset any
-     * number of streams.
+     * Ids of the streams we closed with RST_STREAM, the most recent last, with the number of header blocks received
+     * since. Bounded, as the peer can make us reset any number of streams.
      */
-    private final SequencedSet<Integer> resetStreamIds = new LinkedHashSet<>();
+    private final SequencedMap<Integer, Integer> resetStreamIds = new LinkedHashMap<>();
 
     public FrameSender(OutputStream out, Encoder encoder, Settings peerSettings, Map<Integer, StreamInfo> streams, String remoteAddr) {
         this.out = out;
@@ -203,9 +203,26 @@ public class FrameSender implements Runnable {
 
     private void rememberReset(int streamId) {
         synchronized (resetStreamIds) {
-            resetStreamIds.add(streamId);
+            resetStreamIds.put(streamId, 0);
             if (resetStreamIds.size() > MAX_REMEMBERED_RESETS)
-                resetStreamIds.removeFirst();
+                resetStreamIds.pollFirstEntry();
+        }
+    }
+
+    /**
+     * Counts a header block that arrived on a stream after we reset it. One with END_STREAM is the last the peer may
+     * send, so the stream is forgotten then, and further ones are a connection error.
+     *
+     * @return how many header blocks have arrived on the stream since its reset
+     */
+    int countLateHeaderBlock(int streamId, boolean endStream) {
+        synchronized (resetStreamIds) {
+            final var count = resetStreamIds.getOrDefault(streamId, 0) + 1;
+            if (endStream)
+                resetStreamIds.remove(streamId);
+            else
+                resetStreamIds.replace(streamId, count);
+            return count;
         }
     }
 
@@ -215,7 +232,7 @@ public class FrameSender implements Runnable {
      */
     boolean wasResetByUs(int streamId) {
         synchronized (resetStreamIds) {
-            return resetStreamIds.contains(streamId);
+            return resetStreamIds.containsKey(streamId);
         }
     }
 

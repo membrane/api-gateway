@@ -73,6 +73,12 @@ public class Http2Logic {
     static final int MAX_HEADER_BLOCK_FRAMES = 64;
 
     /**
+     * How many header blocks may arrive on a stream after we reset it: interim responses, the response and a trailer
+     * can still be in flight. More of them close the connection.
+     */
+    static final int MAX_LATE_HEADER_BLOCKS = 16;
+
+    /**
      * How many streams the peer may make end in a reset within {@link #RESET_WINDOW_NANOS}, by resetting them or
      * by opening them beyond the concurrent stream limit, before the connection is closed (CVE-2023-44487).
      */
@@ -765,7 +771,7 @@ public class Http2Logic {
                 rejectBody(streamInfo);
                 return;
             }
-            request.getBody().setTrailer(header);
+            streamInfo.receivedTrailer(request, header);
         } else {
             if (!headers.isEndStream())
                 request.setBody(streamInfo.createBody());
@@ -784,9 +790,17 @@ public class Http2Logic {
             streamInfo.receivedEndStream(false);
     }
 
-    /** Reads and decodes a header block for a closed stream, to keep the HPACK dynamic table in sync, and drops it. */
+    /**
+     * Reads and decodes a header block for a stream closed by our reset, to keep the HPACK dynamic table in sync, and
+     * drops it. Only a few blocks can still be in flight: a peer that keeps sending them would occupy the receiver.
+     */
     private void ignoreHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
         log.debug("Ignoring HEADERS for closed stream {}.", streamId1);
+        if (sender.countLateHeaderBlock(streamId1, headers.isEndStream()) > MAX_LATE_HEADER_BLOCKS) {
+            log.info("Closing HTTP/2 connection from {}: more than {} header blocks arrived on stream {} after its reset.",
+                    remoteAddr, MAX_LATE_HEADER_BLOCKS, streamId1);
+            throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
+        }
         decoder.decode(getPackedHeaderStream(readHeaderBlock(headers, streamId1)), (name, value, sensitive) -> {});
         decoder.endHeaderBlock();
     }

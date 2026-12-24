@@ -204,6 +204,38 @@ class Http2LogicTest {
         assertEquals(List.of(false), resets, "No RST_STREAM(NO_ERROR) for a complete request.");
     }
 
+    /** A peer that keeps sending header blocks on a stream we reset would occupy the receiver. */
+    @Test
+    void tooManyHeaderBlocksOnAStreamWeResetCloseTheConnection() throws Exception {
+        assertThrows(FatalConnectionException.class, () -> headersAfterOurReset(Http2Logic.MAX_LATE_HEADER_BLOCKS + 1, false).handle());
+    }
+
+    @Test
+    void headerBlocksOnAStreamWeResetUpToTheLimitAreIgnored() throws Exception {
+        assertThrows(EndOfStreamException.class, () -> headersAfterOurReset(Http2Logic.MAX_LATE_HEADER_BLOCKS, false).handle());
+    }
+
+    @Test
+    void headersAfterEndStreamOnAStreamWeResetAreAConnectionError() throws Exception {
+        assertThrows(EndOfStreamException.class, () -> headersAfterOurReset(1, true).handle());
+        assertThrows(FatalConnectionException.class, () -> headersAfterOurReset(2, true).handle());
+    }
+
+    /** A request whose stream we reset at once, followed by header blocks on that stream. */
+    private static Http2Logic headersAfterOurReset(int blocks, boolean endStream) throws IOException {
+        final var encoder = new Encoder(4096);
+        final var in = new ByteArrayOutputStream();
+        in.write(headersFrame(1, false, encoder, withGet()));
+        for (var i = 0; i < blocks; i++)
+            in.write(headersFrame(1, endStream, encoder, "x-late", "a"));
+        return createLogic(in.toByteArray(), new RecordingHandler() {
+            @Override
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+                streamInfo.sendRstStream();
+            }
+        });
+    }
+
     /** The payload of the first frame of the given type in the output, or null. */
     private static byte[] firstFrame(byte[] output, int type) {
         for (int i = 0; i + 9 <= output.length; ) {

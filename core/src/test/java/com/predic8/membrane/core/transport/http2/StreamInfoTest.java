@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.transport.http2;
 
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.transport.http2.frame.DataFrame;
 import com.predic8.membrane.core.transport.http2.frame.FatalConnectionException;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.twitter.hpack.Encoder;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static com.predic8.membrane.core.http.BodyCollectingMessageObserver.Strategy.ERROR;
@@ -243,6 +245,71 @@ class StreamInfoTest {
         stream.sendRstStream();
 
         assertFalse(stream.receivedHeaders());
+    }
+
+    /**
+     * The END_STREAM of the last DATA frame is recorded before the body reader gets the frame. Otherwise a fast response
+     * finds the client's side still open, and the stream is reset with NO_ERROR although the request is complete.
+     */
+    @Test
+    void endStreamIsRecordedBeforeTheLastDataIsAvailable() throws Exception {
+        final var stream = openStreamWithSender();
+        final var receiver = new Thread(() -> {
+            try {
+                stream.receivedDataFrame(data("ab", true));
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        });
+        // Recording END_STREAM needs the monitor, so the receiver stops there
+        synchronized (stream) {
+            receiver.start();
+            final var deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (receiver.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline)
+                Thread.sleep(5);
+            assertEquals(Thread.State.BLOCKED, receiver.getState());
+            assertEquals(0, stream.getReceivedDataFramesQueued(), "The last DATA is not available yet.");
+        }
+        receiver.join(10_000);
+
+        assertEquals(1, stream.getReceivedDataFramesQueued());
+        assertEquals(StreamState.HALF_CLOSED_REMOTE, stream.getState());
+    }
+
+    /**
+     * The stream closed by our reset is forgotten, so not even closing the connection would wake a reader of the rest of
+     * the request body: the reset has to end the body.
+     */
+    @Test
+    void resetAfterEndStreamFailsBodyReadAfterReceivedData() throws Exception {
+        final var stream = openStreamWithSender();
+        final var body = stream.createBody();
+        stream.receivedDataFrame(data("ab", false));
+        stream.resetPeerAfterEndStream();
+        stream.sendEndStream();
+        assertTrue(stream.closeForResetAfterEndStream());
+
+        assertEquals("ab", new String(stream.removeDataFrame().getContent(), UTF_8), "DATA received before stays readable.");
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(ReadingBodyException.class, body::read));
+    }
+
+    /** The receiver may have got the message just before the frame sender closed the stream with RST_STREAM. */
+    @Test
+    void trailerAfterOurResetIsIgnored() throws Exception {
+        final var stream = openStreamWithSender();
+        final var request = new Request();
+        request.setBody(stream.createBody());
+        stream.sendRstStream();
+
+        stream.receivedTrailer(request, new Header());
+
+        assertFalse(request.getBody().hasTrailer());
+    }
+
+    private static DataFrame data(String content, boolean endStream) {
+        final var frame = new Frame();
+        frame.fill(TYPE_DATA, endStream ? FLAG_END_STREAM : 0, 1, content.getBytes(UTF_8), 0, content.length());
+        return frame.asData();
     }
 
     /** On a stream closed by both END_STREAMs, HEADERS stay a connection error. */
