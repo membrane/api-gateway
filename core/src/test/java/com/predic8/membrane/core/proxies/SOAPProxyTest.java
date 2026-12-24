@@ -21,6 +21,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.SpringInterceptor;
 import com.predic8.membrane.core.interceptor.authentication.BasicAuthenticationInterceptor;
 import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider;
 import com.predic8.membrane.core.interceptor.flow.IfInterceptor;
@@ -493,6 +494,18 @@ public class SOAPProxyTest {
     }
 
     @Test
+    void aSchemaOfAValidatorReferencedByRefidIsLoadedWithoutGlobalCredentials() throws Exception {
+        router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
+        assertNull(authorizationSeenForSchemaOfReferencedValidator(List.of()));
+    }
+
+    @Test
+    void aSchemaOfAValidatorReferencedByRefidIsLoadedWithCredentialsFromCredentialOrigins() throws Exception {
+        proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
+        assertEquals(ALICE, authorizationSeenForSchemaOfReferencedValidator(List.of("http://localhost:%d")));
+    }
+
+    @Test
     void aSchematronSchemaOnAnotherOriginIsLoadedWithoutGlobalCredentials() throws Exception {
         router.getConfiguration().setHttpClientConfig(clientConfigWithCredentials());
         assertNull(authorizationSeenForSchematronSchema(List.of()));
@@ -614,6 +627,26 @@ public class SOAPProxyTest {
         final var validator = new ValidatorInterceptor();
         validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
         proxy.getFlow().add(ifWith(validator, inElse));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
+        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+    }
+
+    /**
+     * The validator is a Spring bean, referenced with {@code <interceptor refid="..."/>}.
+     */
+    private String authorizationSeenForSchemaOfReferencedValidator(List<String> credentialOrigins) throws Exception {
+        final var ports = freePorts(2);
+        final var validator = new ValidatorInterceptor();
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+
+        final var applicationContext = new GenericApplicationContext();
+        applicationContext.getBeanFactory().registerSingleton("sharedValidator", validator);
+        applicationContext.refresh();
+        final var reference = new SpringInterceptor();
+        reference.setRefId("sharedValidator");
+        reference.setApplicationContext(applicationContext);
+
+        proxy.getFlow().add(reference);
         proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
         return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
     }
