@@ -101,6 +101,7 @@ public class SOAPProxyTest {
                 </pattern>
             </schema>
             """;
+    static final String TWO_SERVICES = "classpath:/ws/two-separated-services.wsdl";
     static final String ALICE = "Basic YWxpY2U6c2VjcmV0";
 
     Router router;
@@ -377,6 +378,52 @@ public class SOAPProxyTest {
         // @formatter:on
     }
 
+    /**
+     * ServiceA is the first service in the WSDL. Its body element is a, that of ServiceB is b.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "        ,         , a, a, 200",
+            "        ,         , a, b, 500",
+            "ServiceA,         , a, a, 200",
+            "ServiceA,         , a, b, 500",
+            "ServiceB,         , b, b, 200",
+            "ServiceB,         , b, a, 500",
+            "ServiceA, ServiceB, a, b, 200",
+            "ServiceA, ServiceB, a, a, 500",
+    })
+    void aValidatorWithoutASchemaValidatesAgainstTheServiceOfTheProxy(String serviceOfProxy, String serviceOfValidator, String path, String element, int expectedStatus) throws Exception {
+        final var validator = new ValidatorInterceptor();
+        validator.setServiceName(serviceOfValidator);
+        proxy.getFlow().add(validator);
+        proxy.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                exc.setResponse(Response.ok().build());
+                return RETURN;
+            }
+        });
+        proxy.setWsdl(TWO_SERVICES);
+        proxy.setServiceName(serviceOfProxy);
+        router.add(proxy);
+        router.start();
+
+        // @formatter:off
+        given()
+            .contentType(TEXT_XML)
+            .body("""
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                    <s:Body>
+                        <%1$s xmlns="https://predic8.de/">1</%1$s>
+                    </s:Body>
+                </s:Envelope>""".formatted(element))
+            .post("http://localhost:%d/services/%s".formatted(port, path))
+        .then()
+            .log().ifValidationFails(ALL)
+            .statusCode(expectedStatus);
+        // @formatter:on
+    }
+
     private static IfInterceptor ifWith(ValidatorInterceptor validator, boolean inElse) {
         final var ifInterceptor = new IfInterceptor();
         ifInterceptor.setTest(inElse ? "false" : "true");
@@ -401,8 +448,31 @@ public class SOAPProxyTest {
         assertTrue(second.isActive(), second.getErrorState());
     }
 
+    @Test
+    void aValidatorWithoutASchemaSharedByProxiesWithDifferentServicesIsAConfigurationError() {
+        proxy.setServiceName("ServiceB");
+        final var exception = assertThrows(ConfigurationException.class,
+                () -> startTwoProxiesSharingAValidator(TWO_SERVICES, TWO_SERVICES));
+        assertTrue(exception.getMessage().contains("ServiceA"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("ServiceB"), exception.getMessage());
+    }
+
+    @Test
+    void aValidatorWithAServiceNameCanBeSharedByProxiesWithDifferentServices() throws Exception {
+        final var validator = new ValidatorInterceptor();
+        validator.setServiceName("ServiceA");
+        proxy.setServiceName("ServiceB");
+        final var second = startTwoProxiesSharing(validator, TWO_SERVICES, TWO_SERVICES);
+        assertTrue(proxy.isActive(), proxy.getErrorState());
+        assertTrue(second.isActive(), second.getErrorState());
+    }
+
     private SOAPProxy startTwoProxiesSharingAValidator(String firstWsdl, String secondWsdl) throws Exception {
-        final var shared = chainWith(new ValidatorInterceptor());
+        return startTwoProxiesSharing(new ValidatorInterceptor(), firstWsdl, secondWsdl);
+    }
+
+    private SOAPProxy startTwoProxiesSharing(ValidatorInterceptor validator, String firstWsdl, String secondWsdl) throws Exception {
+        final var shared = chainWith(validator);
         proxy.setWsdl(firstWsdl);
         proxy.getFlow().add(shared);
         final var second = new SOAPProxy();

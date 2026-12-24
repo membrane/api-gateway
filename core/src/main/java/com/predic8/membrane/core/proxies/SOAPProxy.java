@@ -104,6 +104,7 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     // set during initialization
     protected ResolverMap resolverMap;
+    private String selectedServiceName;
 
     public SOAPProxy() {
         this.key = new ServiceProxyKey(80);
@@ -153,6 +154,7 @@ public class SOAPProxy extends AbstractServiceProxy {
     protected void configureFromWSDL() {
         var defs = parseWSDL();
         var service = getService(defs);
+        selectedServiceName = service.getName();
         setProxyName(service, defs);
         var location = getLocation(service);
 
@@ -388,6 +390,14 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     public String getServiceName() {
         return serviceName;
+    }
+
+    /**
+     * Name of the WSDL service this proxy exposes: the configured one, or else the first one in the WSDL. Available
+     * after {@link #init()}.
+     */
+    public String getSelectedServiceName() {
+        return selectedServiceName;
     }
 
     /**
