@@ -467,6 +467,27 @@ public class SOAPProxyTest {
         assertTrue(second.isActive(), second.getErrorState());
     }
 
+    /**
+     * The first WSDL is good enough for the soapProxy, but not for the validator.
+     */
+    @Test
+    void aValidatorWithoutASchemaCanBeReusedWithAnotherWsdlAfterAFailedInit() throws Exception {
+        final var shared = chainWith(new ValidatorInterceptor());
+        router.start();
+
+        proxy.setWsdl("classpath:/ws/fault-message-without-part.wsdl");
+        proxy.getFlow().add(shared);
+        final var exception = assertThrows(ConfigurationException.class, () -> router.add(proxy));
+        assertTrue(exception.getMessage().contains("has no part"), exception.getMessage());
+
+        final var replacement = new SOAPProxy();
+        replacement.setPort(metadataPort);
+        replacement.setWsdl("classpath:/ws/cities.wsdl");
+        replacement.getFlow().add(shared);
+        router.add(replacement);
+        assertTrue(replacement.isActive(), replacement.getErrorState());
+    }
+
     private SOAPProxy startTwoProxiesSharingAValidator(String firstWsdl, String secondWsdl) throws Exception {
         return startTwoProxiesSharing(new ValidatorInterceptor(), firstWsdl, secondWsdl);
     }
