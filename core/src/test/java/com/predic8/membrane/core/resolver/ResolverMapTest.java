@@ -18,6 +18,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,7 @@ import java.util.Set;
 import static com.predic8.membrane.core.resolver.HTTPSchemaResolverTest.clientAnswering;
 import static com.predic8.membrane.core.util.ThreadTestUtil.assertNoTimerThreadStartedSince;
 import static com.predic8.membrane.core.util.ThreadTestUtil.liveTimerThreads;
+import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.never;
@@ -158,6 +160,29 @@ class ResolverMapTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    /**
+     * In {@code file://C:/schemas/2.xsd} the drive is formally the host of the URI. An import relative to it must
+     * stay on the drive.
+     */
+    @Test
+    void schemaImportRelativeToWindowsDriveUri() {
+        assertEquals("C:\\schemas\\1.xsd", pathOfImport("file://C:/schemas/2.xsd", "1.xsd"));
+        assertEquals("C:\\common\\1.xsd", pathOfImport("file://C:/schemas/2.xsd", "../common/1.xsd"));
+        assertEquals("C:\\schemas\\1.xsd", pathOfImport("file:///C:/schemas/2.xsd", "1.xsd"));
+    }
+
+    private static String pathOfImport(String baseUri, String schemaLocation) {
+        final var resolverMap = new ResolverMap();
+        resolverMap.addSchemaResolver(new FileSchemaResolver() {
+            @Override
+            public InputStream resolve(String fileUrl) {
+                return InputStream.nullInputStream();
+            }
+        });
+        return pathFromFileURI(resolverMap.toLSResourceResolver()
+                .resolveResource(null, null, null, schemaLocation, baseUri).getSystemId());
     }
 
     @Test
