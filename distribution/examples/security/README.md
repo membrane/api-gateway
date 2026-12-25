@@ -18,5 +18,5 @@ Explore how to secure your APIs with these ready-to-run examples:
   Restrict access based on IP address or hostname.
 * [Form based login](login)
   Add user login functionality with HTML forms.
-* [NTLM authentication](ntlm)
+* [NTLM Backend Authentication](../../tutorials/security/80-NTLM-Backend-Authentication.yaml)
   Support legacy Microsoft authentication protocols.

@@ -1,0 +1,71 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: NTLM Backend Authentication
+#
+# Some legacy backends, e.g. on Microsoft IIS, require NTLM authentication. Membrane
+# performs the NTLM handshake, so clients can call the backend without supporting NTLM.
+#
+# The backend in this tutorial is an Apache web server in a Docker container. Its only
+# user is alice, see ntlm/users.txt.
+#
+# 1.) Build and start the backend:
+#     docker build -t ntlm-backend ntlm
+#     docker run --name ntlm --rm -d -p 8111:80 ntlm-backend
+#
+# 2.) Start Membrane:
+#       Linux/Mac:
+#         ./membrane.sh -c 80-NTLM-Backend-Authentication.yaml
+#       Windows:
+#         membrane.cmd -c 80-NTLM-Backend-Authentication.yaml
+#
+#     Membrane runs with Java here, not in Docker: it connects to the backend on localhost.
+#
+# 3.) Call the backend directly. It asks for NTLM:
+#     curl -i localhost:8111
+#
+#     HTTP/1.1 401 Unauthorized
+#     WWW-Authenticate: NTLM
+#     ...
+#
+# 4.) Call it through Membrane, with the credentials in two headers:
+#     curl -i -H "X-Username: alice" -H "X-Password: secret" localhost:2000
+#
+#     HTTP/1.1 200 OK
+#     ...
+#     You're in!
+#
+# 5.) Try a wrong password:
+#     curl -i -H "X-Username: alice" -H "X-Password: wrong" localhost:2000
+#
+#     HTTP/1.1 401 Unauthorized
+#
+# 6.) Without credentials, Membrane does not start the handshake:
+#     curl -i localhost:2000
+#
+#     HTTP/1.1 401 Unauthorized
+#
+# 7.) Stop the backend:
+#     docker stop ntlm
+
+api:
+  port: 2000
+  flow:
+    - ntlm:
+        # Names of the request headers with the credentials
+        user: X-Username
+        pass: X-Password
+  target:
+    url: http://localhost:8111
+
+# NOTE: For your own backend, e.g. IIS, change the target url. If it needs a Windows
+#       domain or a workstation, name the headers for them with domain and workstation.
+#
+#       Use TLS for the API and the target: the headers contain the password, and
+#       Membrane forwards them to the backend.
+#
+#       Use this for GET and HEAD requests only: after the handshake, any other request
+#       is sent to the backend as a GET without a body.
+#
+# See also:
+#  - 10-Basic-Authentication.yaml for authenticating clients at the gateway
+#  - ../ssl-tls for TLS

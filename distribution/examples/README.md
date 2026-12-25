@@ -24,7 +24,7 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 * SSL/TLS
 * IP and host-based **Access Control Lists**
 * Form login
-* NTLM
+* [NTLM](../tutorials/security/80-NTLM-Backend-Authentication.yaml)
 * [Rate limiting](../tutorials/rate-limiting)
 
 ### [Message Validation](validation#message-validation)
