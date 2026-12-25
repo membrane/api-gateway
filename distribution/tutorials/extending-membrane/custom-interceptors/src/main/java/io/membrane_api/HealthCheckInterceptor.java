@@ -25,7 +25,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.TimerTask;
 
-import static com.predic8.membrane.core.http.Request.METHOD_HEAD;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
@@ -36,8 +35,9 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
  * <p>
  * This is only an example of how to use the internal components of Membrane. Before you use it in
  * production, consider how to protect it against a server that blocks the timer thread, e.g. by
- * sending its response very slowly. The timeouts below limit only the connect and each single read,
- * not the whole check. You could run the check in a thread of its own and limit its total time.
+ * sending a response that does not end. The timeouts below limit only the connect and each single
+ * read, not the whole check. You could run the check in a thread of its own and limit its total
+ * time.
  */
 public class HealthCheckInterceptor extends AbstractInterceptor {
 
@@ -89,9 +89,9 @@ public class HealthCheckInterceptor extends AbstractInterceptor {
     private boolean isUp() {
         // An exception must not leave the task, it would stop the timer
         try {
-            // The status is enough. The response to a HEAD request has no body that must be read.
-            var exc = get(url).method(METHOD_HEAD).buildExchange();
+            var exc = get(url).buildExchange();
             client.call(exc);
+            exc.getResponse().discardBody(); // Makes the connection available for the next check
             return exc.getResponse().isOk();
         } catch (Exception e) {
             log.debug("Health check of {} failed.", url, e);
