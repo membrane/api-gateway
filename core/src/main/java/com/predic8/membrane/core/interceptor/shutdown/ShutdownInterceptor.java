@@ -18,29 +18,59 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import static com.predic8.membrane.core.exceptions.ProblemDetails.security;
+import static com.predic8.membrane.core.exceptions.ProblemDetails.problemDetails;
+import static com.predic8.membrane.core.http.Header.ALLOW;
+import static com.predic8.membrane.core.http.Request.METHOD_POST;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.util.HttpUtil.isCrossOrigin;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 /**
- * @description Shutdown interceptor.
- * @explanation <p>
- *                  Adds the ability to shutdown main router thread via an HTTP request.
- *                  Don't forget to setup security for this interceptor.
- *              </p>
- *              <p>
- *                  Has undefined behavior when Membrane is <b>not</b> started from command line
- *                  (=via the RouterCLI class, which <tt>membrane.cmd</tt>/<tt>membrane.sh</tt>
- *                  do use).
- *              </p>
- *              <p>
- *                  Only actually terminates the running JVM, when used in the first
- *                  <tt>&lt;router&gt;</tt> bean (which implicitly stands for
- *                  <tt>&lt;router id="router"&gt;</tt>) called "router".
- *              </p>
+ * @description Stops the router when it receives a POST request, e.g. to take one instance of a cluster out of
+ * service. It answers 202 Accepted and starts the shutdown 100 ms later, so that the response can still be sent.
+ * Running exchanges are given time to finish before their connections are closed.
+ * <p>
+ * Other methods are answered with 405 and cross-origin requests from a browser with 403. Only the first request
+ * starts a shutdown: later ones, and requests while the router is not running, are answered with 503.
+ * </p>
+ * <p>
+ * The JVM exits only when Membrane was started from the command line, e.g. by <code>membrane.sh</code>,
+ * <code>membrane.cmd</code> or the container image. The plugin has no access control of its own: put authentication
+ * in front of it, e.g. <code>basicAuthentication</code>.
+ * </p>
+ * @yaml
+ * <pre><code>
+ * api:
+ *   port: 2000
+ *   path:
+ *     uri: /admin/shutdown
+ *   flow:
+ *     - basicAuthentication:
+ *         users:
+ *           - username: admin
+ *             password: secret
+ *     - shutdown: {}
+ * </code></pre>
  * @topic 9. Misc
  */
 @MCElement(name="shutdown")
 public class ShutdownInterceptor extends AbstractInterceptor {
+
+    private static final Logger log = LoggerFactory.getLogger(ShutdownInterceptor.class);
+
+    private static final long DELAY_MILLIS = 100;
+
+    /**
+     * Set by the first request that starts a shutdown, so that a second one does not stop the router again while
+     * the first stop is still running.
+     */
+    private final AtomicBoolean shutdownStarted = new AtomicBoolean();
 
     public ShutdownInterceptor() {
         name = "shutdown interceptor";
@@ -48,20 +78,71 @@ public class ShutdownInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
-        if (getRouter().isRunning()) {
-            exc.setResponse(Response.ok("Router shutdown procedure was started.").build());
-            new Thread(() -> {
-                try {
-                    Thread.sleep(100); // Wait a moment to finish this request.
-                } catch (InterruptedException e) {
-                    // DONOTHING
-                }
-                getRouter().stop(); // stop the router
-            }).start();
-        } else {
-            exc.setResponse(Response.serviceUnavailable("Router is not started.").build());
+        if (!exc.getRequest().isPOSTRequest()) {
+            exc.setResponse(Response.methodNotAllowed().header(ALLOW, METHOD_POST).build());
+            return RETURN;
         }
+        if (isCrossOrigin(exc)) {
+            log.info("Rejected cross-origin shutdown request from {}.", escapeControlCharsForLog(exc.getRemoteAddrIp()));
+            security(isProduction(), getDisplayName())
+                    .status(403)
+                    .title("Cross-origin requests may not shut down the router.")
+                    .buildAndSetResponse(exc);
+            return RETURN;
+        }
+        if (!shutdownStarted.compareAndSet(false, true)) {
+            serviceUnavailable(exc, "Router shutdown is already in progress.");
+            return RETURN;
+        }
+        // Checked while holding the trigger: a stop that finished before it was taken has already cleared the
+        // running state, so this request cannot stop the router a second time.
+        if (!getRouter().isRunning()) {
+            shutdownStarted.set(false);
+            serviceUnavailable(exc, "Router is not running.");
+            return RETURN;
+        }
+
+        log.info("Router shutdown requested by {}.", escapeControlCharsForLog(exc.getRemoteAddrIp()));
+        try {
+            Thread.ofPlatform().name("membrane-shutdown").start(this::stopRouterDelayed);
+        } catch (Throwable t) {
+            shutdownStarted.set(false); // No worker owns the trigger, so a later request may try again.
+            throw t;
+        }
+        exc.setResponse(Response.accepted().body("Router shutdown procedure was started.").build());
         return RETURN;
+    }
+
+    private void stopRouterDelayed() {
+        var interrupted = false;
+        try {
+            Thread.sleep(DELAY_MILLIS); // Give the response to the shutdown request time to be sent.
+        } catch (InterruptedException e) {
+            interrupted = true;
+        }
+        // Stop with the interrupt flag cleared: a set flag would cut short the wait for running exchanges.
+        try {
+            getRouter().stop();
+        } catch (RuntimeException e) {
+            log.error("Router shutdown failed.", e);
+        } finally {
+            // Released only after stop() has returned or thrown, so a retry can't overlap with this stop.
+            shutdownStarted.set(false);
+        }
+        if (interrupted)
+            Thread.currentThread().interrupt();
+    }
+
+    private void serviceUnavailable(Exchange exc, String title) {
+        problemDetails("shutdown", isProduction())
+                .status(503)
+                .title(title)
+                .component(getDisplayName())
+                .buildAndSetResponse(exc);
+    }
+
+    private boolean isProduction() {
+        return getRouter().getConfiguration().isProduction();
     }
 
     @Override
@@ -71,8 +152,9 @@ public class ShutdownInterceptor extends AbstractInterceptor {
 
     @Override
     public String getLongDescription() {
-        return "Triggers Membrane to initiate a shutdown.<br/>" +
+        return "Triggers Membrane to initiate a shutdown on a POST request.<br/>" +
                 "Note that the shutdown is triggered asynchronously after 100ms to allow the shutdown HTTP request to be completed successfully.<br/>" +
-                "Also note that the shutdown is not immediate, but pending HTTP Exchanges are given a grace period to complete.";
+                "Also note that the shutdown is not immediate, but pending HTTP Exchanges are given a grace period to complete " +
+                "(see the <code>forceSocketCloseOnHotDeployAfter</code> setting of the transport).";
     }
 }
