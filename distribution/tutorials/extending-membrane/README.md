@@ -8,7 +8,7 @@ Before you start, make sure you have completed the
 
 ## Write your own interceptors
 
-Start with step 10, which also builds the interceptors for the other two. The Java code is in
+Start with step 10, which also builds the interceptors for the others. The Java code is in
 [custom-interceptors](custom-interceptors).
 
 - [10-Hello-World-Interceptor.yaml](10-Hello-World-Interceptor.yaml): change a message and
@@ -17,6 +17,8 @@ Start with step 10, which also builds the interceptors for the other two. The Ja
   response of a call
 - [12-Status-Page-Interceptor.yaml](12-Status-Page-Interceptor.yaml): initialize an interceptor,
   use a component of the router and answer a request directly
+- [13-Health-Check-Interceptor.yaml](13-Health-Check-Interceptor.yaml): access other
+  resources with an HTTP client and schedule a task with a timer
 
 If a short script is enough, see the [Scripting](../scripting) tutorial instead.
 

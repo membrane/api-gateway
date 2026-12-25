@@ -45,6 +45,8 @@ public class StatusPageInterceptor extends AbstractInterceptor {
         super.init();
         started = nanoTime();
         // The router gives access to the components of Membrane. The RuleManager knows all APIs.
+        // For all components see:
+        // https://github.com/membrane/api-gateway/blob/master/core/src/main/java/com/predic8/membrane/core/router/MainComponents.java
         ruleManager = getRouter().getRuleManager();
         log.info("Status page is served by '{}'.", getProxy().getName());
     }

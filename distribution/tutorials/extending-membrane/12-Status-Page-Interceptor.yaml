@@ -18,6 +18,8 @@
 #     curl -i localhost:2000/status
 #
 #     {"uptimeSeconds":7,"apis":["Status API","Shop API"]}
+#
+# 4.) Continue with file 13-Health-Check-Interceptor.yaml
 
 components:
   statusPage:
