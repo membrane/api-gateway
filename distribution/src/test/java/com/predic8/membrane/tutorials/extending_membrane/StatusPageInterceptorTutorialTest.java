@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
-import static org.hamcrest.Matchers.matchesPattern;
 
 class StatusPageInterceptorTutorialTest extends AbstractExtendingMembraneTutorialTest {
 
@@ -37,7 +36,8 @@ class StatusPageInterceptorTutorialTest extends AbstractExtendingMembraneTutoria
         .then()
             .statusCode(200)
             .contentType("application/json")
-            .header("X-Duration", matchesPattern("\\d+ ms"))
+            .header("X-Hello", "Hello from the status page!")
+            .header("Pragma", "no-cache")
             .body("uptimeSeconds", greaterThanOrEqualTo(0))
             .body("apis", contains("Status API", "Shop API"));
         // @formatter:on

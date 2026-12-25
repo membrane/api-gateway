@@ -17,14 +17,9 @@
 # 3.) Get the status:
 #     curl -i localhost:2000/status
 #
-#     X-Duration: 0 ms
-#     ...
 #     {"uptimeSeconds":7,"apis":["Status API","Shop API"]}
 
 components:
-  stopwatch:
-    bean:
-      class: io.membrane_api.StopwatchInterceptor
   statusPage:
     bean:
       class: io.membrane_api.StatusPageInterceptor
@@ -36,7 +31,6 @@ api:
   path:
     uri: /status
   flow:
-    - $ref: '#/components/stopwatch'
     - $ref: '#/components/statusPage'
 
 ---
@@ -45,6 +39,3 @@ api:
   port: 2000
   target:
     url: https://api.predic8.de
-
-# NOTE: After RETURN the response still passes the interceptors before the status page. That is
-#       why it has the X-Duration header.

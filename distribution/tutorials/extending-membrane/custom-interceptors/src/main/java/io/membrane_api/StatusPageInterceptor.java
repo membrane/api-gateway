@@ -51,7 +51,13 @@ public class StatusPageInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
-        exc.setResponse(Response.ok().json(createStatus()).build());
+        // See ResponseBuilder for more methods, e.g. for other status codes and body types:
+        // https://github.com/membrane/api-gateway/blob/master/core/src/main/java/com/predic8/membrane/core/http/Response.java
+        exc.setResponse(Response.ok()
+                .header("X-Hello", "Hello from the status page!")
+                .dontCache()
+                .json(createStatus())
+                .build());
         return RETURN; // Skips the rest of the flow and the backend
     }
 

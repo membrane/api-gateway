@@ -28,6 +28,7 @@
 components:
   hello:
     bean:
+      # This could be your own class
       class: io.membrane_api.HelloWorldInterceptor
       properties:
         - name: greeting
