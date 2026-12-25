@@ -17,18 +17,18 @@
 #     Windows:
 #       membrane.cmd -c 13-Health-Check-Interceptor.yaml
 #
-# 3.) Wait for the log line "http://localhost:2001 is down.", then call the API. It answers
-#     with 503:
+# 3.) Wait for the log line "https://api.predic8.de is up.", then call the API. It answers
+#     with 200:
 #     curl -i localhost:2000
 #
-# 4.) Start a backend in a second terminal. jwebserver is part of the JDK:
-#     jwebserver -p 2001
+# 4.) Stop Membrane. In the health check below, change the value of url to an address where no
+#     server is running:
+#     value: http://localhost:2001
 #
-# 5.) Wait for the log line "http://localhost:2001 is up." and call the API again. Now it
-#     answers with 200:
+# 5.) Start Membrane again and wait for the log line "http://localhost:2001 is down."
+#
+# 6.) Call the API again. Now the interceptor answers with 503:
 #     curl -i localhost:2000
-#
-# 6.) Stop the backend with Ctrl-C and watch the log of Membrane
 
 components:
   healthCheck:
@@ -36,7 +36,7 @@ components:
       class: io.membrane_api.HealthCheckInterceptor
       properties:
         - name: url
-          value: http://localhost:2001
+          value: https://api.predic8.de
 
 ---
 api:
@@ -44,7 +44,7 @@ api:
   flow:
     - $ref: '#/components/healthCheck'
   target:
-    url: http://localhost:2001
+    url: https://api.predic8.de
 
 # NOTE: To check the nodes of a load balancer, use the built-in balancerHealthMonitor.
 #

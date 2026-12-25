@@ -53,6 +53,7 @@ public class HealthCheckInterceptor extends AbstractInterceptor {
 
     // Written by the timer thread and read by the threads that serve requests. Without volatile,
     // these threads might not see a change.
+    // Until the first check, the backend is assumed to be up.
     private volatile boolean up = true;
 
     @Override
@@ -79,8 +80,10 @@ public class HealthCheckInterceptor extends AbstractInterceptor {
     private void check() {
         var wasUp = up;
         up = isUp();
-        if (up != wasUp)
-            log.info("{} is {}.", url, up ? "up" : "down");
+        if (up)
+            log.info("{} is up.", url);
+        else if (wasUp)
+            log.info("{} is down.", url);
     }
 
     private boolean isUp() {

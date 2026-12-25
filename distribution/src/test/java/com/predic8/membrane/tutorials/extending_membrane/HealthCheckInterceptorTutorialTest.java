@@ -33,6 +33,15 @@ class HealthCheckInterceptorTutorialTest extends AbstractExtendingMembraneTutori
         return "13-Health-Check-Interceptor.yaml";
     }
 
+    /**
+     * Uses a local backend, because the test has to start and stop it.
+     */
+    @Override
+    protected void startMembrane() throws Exception {
+        replaceInFile2(getTutorialYaml(), "https://api.predic8.de", "http://localhost:2001");
+        super.startMembrane();
+    }
+
     @Test
     void followsTheStateOfTheBackend() throws Exception {
         waitForStatus(503);
