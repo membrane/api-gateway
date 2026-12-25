@@ -168,6 +168,9 @@ public class JsonUtil {
             // An end-of-input message embeds the start marker as "[Source: REDACTED (...); line: 1, column: 1]".
             final var problem = e.getOriginalMessage().replaceAll("\\[Source: .*?; line: ", "[line: ");
             throw invalidJson(problem, e.getLocation(), e);
+        } catch (NumberFormatException e) {
+            // Jackson throws this for an exponent that BigDecimal cannot hold
+            throw invalidJson("number out of range", parser.currentLocation(), e);
         }
     }
 

@@ -163,6 +163,11 @@ public class JsonGreaseTest {
     }
 
     @Test
+    void leavesNumberWithExponentOutOfRangeUnchanged() {
+        assertUnchanged("{\"id\":7,\"n\":1e-2147483648}");
+    }
+
+    @Test
     void keepsDecimalsAsSent() {
         jsonGrease.setShuffleFields(false);
         final var result = grease("""

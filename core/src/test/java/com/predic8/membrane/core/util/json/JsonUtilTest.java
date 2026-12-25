@@ -250,6 +250,14 @@ class JsonUtilTest {
             assertEquals("[%s]".formatted(number), JsonUtil.readJson(message("[%s]".formatted(number))).toString());
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"1e-2147483648", "1e99999999999"})
+        void exponentOutOfRangeIsRejected(String number) throws Exception {
+            final var message = message("{\"n\":%s}".formatted(number));
+            final var e = assertThrows(InvalidJsonException.class, () -> JsonUtil.readJson(message));
+            assertTrue(e.getMessage().startsWith("Invalid JSON: number out of range at line 1, column "), e.getMessage());
+        }
+
         @Test
         void malformedUtf8IsRejected() throws Exception {
             final var message = message("{\"name\":\"l\u00FFsche\"}".getBytes(ISO_8859_1));
