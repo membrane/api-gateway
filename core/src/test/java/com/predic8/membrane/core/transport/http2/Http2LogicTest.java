@@ -221,6 +221,45 @@ class Http2LogicTest {
         assertThrows(FatalConnectionException.class, () -> headersAfterOurReset(2, true).handle());
     }
 
+    /** E.g. many calls are cancelled at once: a late header block must not fail the other streams of the connection. */
+    @Test
+    void lateHeaderBlockOnAStreamDroppedFromTheResetHistoryIsIgnored() throws Exception {
+        final var streamIds = new ArrayList<Integer>();
+        final var newStreamId = 2 * FrameSender.MAX_REMEMBERED_RESETS + 3;
+
+        assertThrows(EndOfStreamException.class, () -> headersAfterManyResets(1, streamIds).handle());
+
+        assertEquals(newStreamId, streamIds.getLast(), "The connection still accepts requests.");
+    }
+
+    @Test
+    void tooManyHeaderBlocksOnStreamsDroppedFromTheResetHistoryCloseTheConnection() throws Exception {
+        assertThrows(EndOfStreamException.class, () -> headersAfterManyResets(Http2Logic.MAX_LATE_HEADER_BLOCKS, new ArrayList<>()).handle());
+        assertThrows(FatalConnectionException.class, () -> headersAfterManyResets(Http2Logic.MAX_LATE_HEADER_BLOCKS + 1, new ArrayList<>()).handle());
+    }
+
+    /**
+     * One request more than the reset history holds, each reset at once, followed by header blocks on the first stream
+     * and a new request.
+     */
+    private static Http2Logic headersAfterManyResets(int blocks, List<Integer> streamIds) throws IOException {
+        final var encoder = new Encoder(4096);
+        final var in = new ByteArrayOutputStream();
+        final var requests = FrameSender.MAX_REMEMBERED_RESETS + 1;
+        for (var i = 0; i < requests; i++)
+            in.write(headersFrame(2 * i + 1, false, encoder, withGet()));
+        for (var i = 0; i < blocks; i++)
+            in.write(headersFrame(1, false, encoder, "x-late", "a"));
+        in.write(headersFrame(2 * requests + 1, false, encoder, withGet()));
+        return createLogic(in.toByteArray(), new RecordingHandler() {
+            @Override
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+                streamIds.add(streamInfo.getStreamId());
+                streamInfo.sendRstStream();
+            }
+        });
+    }
+
     /** A request whose stream we reset at once, followed by header blocks on that stream. */
     private static Http2Logic headersAfterOurReset(int blocks, boolean endStream) throws IOException {
         final var encoder = new Encoder(4096);

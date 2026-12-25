@@ -22,6 +22,8 @@ import com.twitter.hpack.Encoder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.concurrent.GuardedBy;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
@@ -34,6 +36,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
+import static com.predic8.membrane.core.transport.http2.Http2Logic.MAX_LATE_HEADER_BLOCKS;
 import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
 
 /**
@@ -42,7 +45,7 @@ import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERR
 public class FrameSender implements Runnable {
     private static final Logger log = LoggerFactory.getLogger(FrameSender.class.getName());
     private static final int TYPE_STOP = -1;
-    /** How many of the streams we reset are remembered, see {@link #wasResetByUs(int)}. */
+    /** How many of the streams we reset are remembered individually, see {@link #wasResetByUs(int)}. */
     static final int MAX_REMEMBERED_RESETS = 128;
 
     private final OutputStream out;
@@ -72,6 +75,12 @@ public class FrameSender implements Runnable {
      * since. Bounded, as the peer can make us reset any number of streams.
      */
     private final SequencedMap<Integer, Integer> resetStreamIds = new LinkedHashMap<>();
+    /** The highest id dropped from {@link #resetStreamIds}, as it was full, or 0. */
+    @GuardedBy("resetStreamIds")
+    private int highestForgottenReset;
+    /** How many more header blocks are ignored on streams up to {@link #highestForgottenReset}. */
+    @GuardedBy("resetStreamIds")
+    private long forgottenResetsAllowance;
 
     public FrameSender(OutputStream out, Encoder encoder, Settings peerSettings, Map<Integer, StreamInfo> streams, String remoteAddr) {
         this.out = out;
@@ -204,35 +213,42 @@ public class FrameSender implements Runnable {
     private void rememberReset(int streamId) {
         synchronized (resetStreamIds) {
             resetStreamIds.put(streamId, 0);
-            if (resetStreamIds.size() > MAX_REMEMBERED_RESETS)
-                resetStreamIds.pollFirstEntry();
+            if (resetStreamIds.size() > MAX_REMEMBERED_RESETS) {
+                highestForgottenReset = Math.max(highestForgottenReset, resetStreamIds.pollFirstEntry().getKey());
+                forgottenResetsAllowance += MAX_LATE_HEADER_BLOCKS;
+            }
         }
     }
 
     /**
      * Counts a header block that arrived on a stream after we reset it. One with END_STREAM is the last the peer may
-     * send, so the stream is forgotten then, and further ones are a connection error.
+     * send, so the stream is forgotten then, and further ones are a connection error. Streams dropped from the history
+     * share one allowance, which grows by {@link Http2Logic#MAX_LATE_HEADER_BLOCKS} for each of them.
      *
-     * @return how many header blocks have arrived on the stream since its reset
+     * @return false if more header blocks arrived than can still have been in flight
      */
-    int countLateHeaderBlock(int streamId, boolean endStream) {
+    boolean acceptLateHeaderBlock(int streamId, boolean endStream) {
         synchronized (resetStreamIds) {
+            if (!resetStreamIds.containsKey(streamId) && streamId <= highestForgottenReset)
+                return --forgottenResetsAllowance >= 0;
             final var count = resetStreamIds.getOrDefault(streamId, 0) + 1;
             if (endStream)
                 resetStreamIds.remove(streamId);
             else
                 resetStreamIds.replace(streamId, count);
-            return count;
+            return count <= MAX_LATE_HEADER_BLOCKS;
         }
     }
 
     /**
-     * Whether we closed the stream with RST_STREAM, among the last {@link #MAX_REMEMBERED_RESETS} streams we reset.
-     * The peer may have sent frames for it before it received the reset; they are ignored (RFC 9113 §5.1).
+     * Whether we closed the stream with RST_STREAM. The peer may have sent frames for it before it received the reset;
+     * they are ignored (RFC 9113 §5.1). Only the last {@link #MAX_REMEMBERED_RESETS} streams we reset are known exactly.
+     * A closed stream with an id up to the highest one dropped since may have been reset as well, so it counts as
+     * reset: otherwise, a late header block would close the connection and fail all other streams.
      */
     boolean wasResetByUs(int streamId) {
         synchronized (resetStreamIds) {
-            return resetStreamIds.containsKey(streamId);
+            return resetStreamIds.containsKey(streamId) || streamId <= highestForgottenReset;
         }
     }
 

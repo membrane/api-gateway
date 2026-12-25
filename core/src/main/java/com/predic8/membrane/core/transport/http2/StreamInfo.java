@@ -274,12 +274,14 @@ public class StreamInfo {
     }
 
     /**
-     * Sets the trailer of the message, unless the stream was closed meanwhile, e.g. by our reset: the message is
-     * detached then and must not change anymore.
+     * Sets the trailer of the message and ends it, unless the stream was closed meanwhile, e.g. by our reset: the
+     * message is detached then and must not change anymore. Both in one step: a reset by the frame sender in between
+     * would make the body reader fail, although the message is complete.
      */
     synchronized void receivedTrailer(Message message, Header trailer) {
         if (state != StreamState.CLOSED)
             message.getBody().setTrailer(trailer);
+        receivedEndStream(false);
     }
 
     private void setState(StreamState state) {

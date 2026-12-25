@@ -306,6 +306,27 @@ class StreamInfoTest {
         assertFalse(request.getBody().hasTrailer());
     }
 
+    /** The frame sender may write our END_STREAM right after the trailer was accepted: the request is complete then. */
+    @Test
+    void trailerEndsTheRequestBeforeOurReset() throws Exception {
+        final var stream = openStreamWithSender();
+        final var request = new Request();
+        final var body = stream.createBody();
+        request.setBody(body);
+        stream.resetPeerAfterEndStream();
+        stream.receivedDataFrame(data("ab", false));
+        stream.sendEndStream();
+        final var trailer = new Header();
+        trailer.add("x-checksum", "1");
+
+        stream.receivedTrailer(request, trailer);
+
+        assertFalse(stream.closeForResetAfterEndStream(), "No RST_STREAM(NO_ERROR) for a complete request.");
+        assertTimeoutPreemptively(Duration.ofSeconds(10), body::read);
+        assertEquals("ab", new String(body.getContent(), UTF_8));
+        assertEquals("1", body.getTrailer().getFirstValue("x-checksum"));
+    }
+
     private static DataFrame data(String content, boolean endStream) {
         final var frame = new Frame();
         frame.fill(TYPE_DATA, endStream ? FLAG_END_STREAM : 0, 1, content.getBytes(UTF_8), 0, content.length());

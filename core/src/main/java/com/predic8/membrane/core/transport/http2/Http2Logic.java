@@ -771,7 +771,9 @@ public class Http2Logic {
                 rejectBody(streamInfo);
                 return;
             }
+            // Ends the stream as well: a trailer without END_STREAM has been rejected above.
             streamInfo.receivedTrailer(request, header);
+            return;
         } else {
             if (!headers.isEndStream())
                 request.setBody(streamInfo.createBody());
@@ -796,9 +798,9 @@ public class Http2Logic {
      */
     private void ignoreHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
         log.debug("Ignoring HEADERS for closed stream {}.", streamId1);
-        if (sender.countLateHeaderBlock(streamId1, headers.isEndStream()) > MAX_LATE_HEADER_BLOCKS) {
-            log.info("Closing HTTP/2 connection from {}: more than {} header blocks arrived on stream {} after its reset.",
-                    remoteAddr, MAX_LATE_HEADER_BLOCKS, streamId1);
+        if (!sender.acceptLateHeaderBlock(streamId1, headers.isEndStream())) {
+            log.info("Closing HTTP/2 connection from {}: too many header blocks arrived on streams after their reset, the last on stream {}.",
+                    remoteAddr, streamId1);
             throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
         }
         decoder.decode(getPackedHeaderStream(readHeaderBlock(headers, streamId1)), (name, value, sensitive) -> {});
