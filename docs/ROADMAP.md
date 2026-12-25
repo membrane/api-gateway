@@ -254,6 +254,17 @@
             - xmlProtection: {}
       ```
   - To decide: whether a violation found in a response maps to a gateway error (502) rather than the 400 a request violation gets, since the fault is the backend's and the detail must not leak to the client.
+- Harmonize the outcome of security interceptors on rejection: `RETURN` or `ABORT`
+  - Story: security interceptors end the flow differently when they reject a message. `RETURN` runs the response flow of the interceptors already passed, `ABORT` calls their `handleAbort()` instead. Which one happens depends on the plugin, not on the kind of rejection:
+    - `RETURN`: `apiKey`, `jwtAuth`, `rateLimiter`, `clamav` (even when the scanner can't be reached), `tokenValidator` (invalid token)
+    - `ABORT`: `basicAuthentication`, `accessControl`, `jsonProtection`, `xmlProtection`, `sqlInjectionProtection`, `mcpProtection`, `jsonRPCProtection`, `wsSecurity`, `validator`
+  - Effect: replacing `apiKey` with `basicAuthentication` changes what happens to the 401. With `ABORT`, the plugins before it no longer process the response, unless they handle `ABORT` themselves like `cors`: a `setHeader` in a `response:` block is skipped. Plugins in an `abort:` block run only with `ABORT`.
+  - For 8.0: scan all interceptors for the outcome they return on rejections and on errors, in the request and in the response flow. Then define one rule for security interceptors, document it in the Javadoc of `Interceptor` and `Outcome`, and change those that deviate.
+  - To decide:
+    - `RETURN` or `ABORT` for a rejection (missing or wrong credentials, limit exceeded, harmful content). The Javadoc of `Interceptor` leaves it open: `RETURN` is for a regular result, `ABORT` for a message the response flow can't do anything useful with.
+    - Whether internal errors (scanner or authorization server not reachable) always give `ABORT`.
+  - Test the outcome of each security interceptor, so that new ones follow the rule.
+  - **Breaking**: for the plugins that change, `response:` and `abort:` blocks run in other cases than today. Name the plugins in the release notes.
 - Scripting `cookie`/`cookies` map (`LazyCookieMap`) read-only
   - for Groovy
   - Story: `put`/`remove`/`clear`/`putAll` (and `keySet`/`entrySet`/`values` views) change a private copy and are silently dropped. The parsed map is also cached, so it goes stale after `header.put('Cookie', …)`.
