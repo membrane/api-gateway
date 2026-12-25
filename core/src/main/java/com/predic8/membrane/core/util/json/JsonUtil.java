@@ -21,6 +21,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -44,6 +45,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.util.Optional;
 
+import static com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS;
+import static com.fasterxml.jackson.databind.cfg.JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static java.util.Optional.empty;
 
@@ -53,6 +56,14 @@ public class JsonUtil {
 
 
     private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
+
+    /**
+     * Keeps decimals as sent. Without STRIP_TRAILING_BIGDECIMAL_ZEROES disabled, 100.0 would become 1E+2.
+     */
+    private static final Limited<ObjectMapper> exactDecimals = limited(factory -> JsonMapper.builder(factory)
+            .enable(USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build());
 
     private static final JsonNodeFactory FACTORY = JsonNodeFactory.instance;
 
@@ -129,8 +140,9 @@ public class JsonUtil {
      * @throws InvalidJsonException if the text is not valid JSON or holds more than one value
      */
     public static JsonNode readSingleValue(String json) throws InvalidJsonException {
-        try (final var parser = om.get().createParser(json)) {
-            return readSingleValue(parser);
+        final var mapper = om.get();
+        try (final var parser = mapper.createParser(json)) {
+            return readSingleValue(mapper, parser);
         } catch (InvalidJsonException e) {
             throw e;
         } catch (IOException e) {
@@ -139,8 +151,8 @@ public class JsonUtil {
         }
     }
 
-    private static JsonNode readSingleValue(JsonParser parser) throws IOException {
-        final var node = readValue(parser);
+    private static JsonNode readSingleValue(ObjectMapper mapper, JsonParser parser) throws IOException {
+        final var node = readValue(mapper, parser);
         if (node == null)
             return MissingNode.getInstance();
         final var after = locationOfInputAfterValue(parser);
@@ -149,9 +161,9 @@ public class JsonUtil {
         return node;
     }
 
-    private static JsonNode readValue(JsonParser parser) throws IOException {
+    private static JsonNode readValue(ObjectMapper mapper, JsonParser parser) throws IOException {
         try {
-            return om.get().readTree(parser);
+            return mapper.readTree(parser);
         } catch (JsonProcessingException e) {
             // An end-of-input message embeds the start marker as "[Source: REDACTED (...); line: 1, column: 1]".
             final var problem = e.getOriginalMessage().replaceAll("\\[Source: .*?; line: ", "[line: ");
@@ -230,7 +242,8 @@ public class JsonUtil {
     /**
      * Reads the decoded body of a message as exactly one JSON value, with the same errors as
      * {@link #readSingleValue(String)}. The body is parsed from the stream, without a copy as text, and again on
-     * every call. The encoding (UTF-8, UTF-16 or UTF-32) is detected from the content.
+     * every call. The encoding (UTF-8, UTF-16 or UTF-32) is detected from the content. Decimals keep their precision
+     * and trailing zeros.
      * <p>
      * The Content-Type is not checked; callers that depend on it use {@link Message#isJSON()} first.
      * <p>
@@ -242,8 +255,9 @@ public class JsonUtil {
      * @throws ReadingBodyException if the body cannot be read or decoded
      */
     public static JsonNode readJson(Message msg) throws InvalidJsonException {
-        try (final var parser = om.get().createParser(msg.getBodyAsStreamDecoded())) {
-            return readSingleValue(parser);
+        final var mapper = exactDecimals.get();
+        try (final var parser = mapper.createParser(msg.getBodyAsStreamDecoded())) {
+            return readSingleValue(mapper, parser);
         } catch (InvalidJsonException e) {
             throw e;
         } catch (CharConversionException e) {

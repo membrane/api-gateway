@@ -244,6 +244,12 @@ class JsonUtilTest {
             assertEquals("lösche", JsonUtil.readJson(message).get("name").textValue());
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"0.1234567890123456789", "100.0", "2.50"})
+        void decimalsAreKeptAsSent(String number) throws Exception {
+            assertEquals("[%s]".formatted(number), JsonUtil.readJson(message("[%s]".formatted(number))).toString());
+        }
+
         @Test
         void malformedUtf8IsRejected() throws Exception {
             final var message = message("{\"name\":\"l\u00FFsche\"}".getBytes(ISO_8859_1));

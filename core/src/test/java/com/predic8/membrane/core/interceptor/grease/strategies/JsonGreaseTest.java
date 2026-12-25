@@ -162,6 +162,53 @@ public class JsonGreaseTest {
         assertEquals("JSON fields shuffled, Added random JSON fields", jsonGrease.apply(msg).getHeader().getFirstValue(X_GREASE));
     }
 
+    @Test
+    void keepsDecimalsAsSent() {
+        jsonGrease.setShuffleFields(false);
+        final var result = grease("""
+                [{"price":0.1234567890123456789,"x":100.0,"y":2.50}]""", APPLICATION_JSON);
+        assertTrue(result.getBodyAsStringDecoded().startsWith("""
+                [{"price":0.1234567890123456789,"x":100.0,"y":2.50,"""));
+    }
+
+    @Test
+    void keepsExistingGreaseField() {
+        jsonGrease.setShuffleFields(false);
+        final var result = grease("""
+                {"rows":[[{"grease":7,"id":1}]],"id":2}""", APPLICATION_JSON);
+        assertEquals("""
+                {"rows":[[{"grease":7,"id":1}]],"id":2,"grease":"Field added by Membrane's Grease plugin"}""",
+                result.getBodyAsStringDecoded());
+    }
+
+    @Test
+    void charsetMatchesTheRewrittenBody() {
+        final var result = grease("""
+                {"name":"l\\u00f6sche"}""", "application/hal+json; profile=\"https://example.com/profiles/a-long-profile-name\"; charset=ISO-8859-1");
+        assertTrue(result.getBodyAsStringDecoded().contains("lösche"));
+        final var contentType = result.getHeader().getContentType();
+        assertTrue(contentType.startsWith("application/hal+json;"));
+        assertTrue(contentType.contains("profile=\"https://example.com/profiles/a-long-profile-name\""));
+        assertFalse(contentType.contains("\n"));
+    }
+
+    @Test
+    void contentTypeWithoutCharsetIsKept() {
+        assertEquals(APPLICATION_JSON, grease("{\"id\":7}", APPLICATION_JSON).getHeader().getContentType());
+    }
+
+    @Test
+    void charsetOfUnchangedBodyIsKept() {
+        final var contentType = "application/json;charset=ISO-8859-1";
+        assertEquals(contentType, grease("[]", contentType).getHeader().getContentType());
+    }
+
+    private Message grease(String body, String contentType) {
+        msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
+        msg.getHeader().setContentType(contentType);
+        return jsonGrease.apply(msg);
+    }
+
     private void assertUnchanged(String body) {
         msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
         msg.getHeader().setContentType(APPLICATION_JSON);

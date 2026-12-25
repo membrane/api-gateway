@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import com.predic8.membrane.annot.*;
 import com.predic8.membrane.core.http.*;
+import jakarta.activation.MimeTypeParseException;
 import org.slf4j.*;
 
 import java.io.*;
@@ -27,6 +28,7 @@ import java.util.function.*;
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static com.predic8.membrane.core.http.MimeType.isJson;
 import static com.predic8.membrane.core.util.json.JsonUtil.readJson;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 @MCElement(name = "greaseJson", component = false)
 public class JsonGrease extends Greaser {
@@ -55,10 +57,29 @@ public class JsonGrease extends Greaser {
                 return false;
 
             msg.setBodyContent(greased);
+            correctCharset(msg);
             return true;
         } catch (IOException e) {
             log.info("Failed to read JSON body ", e);
             return false;
+        }
+    }
+
+    /**
+     * The rewritten body is UTF-8. A charset that says something else would make receivers that use it misread the
+     * body. A missing charset stays missing: JSON defines none (RFC 8259, section 11).
+     */
+    private static void correctCharset(Message msg) {
+        final var declared = msg.getHeader().getCharset();
+        if (declared == null || declared.equalsIgnoreCase(UTF_8.name()))
+            return;
+        try {
+            // Unlike Jakarta Mail's ContentType, this does not fold long values into several lines
+            final var contentType = new jakarta.activation.MimeType(msg.getHeader().getContentType());
+            contentType.setParameter("charset", UTF_8.name());
+            msg.getHeader().setContentType(contentType.toString());
+        } catch (MimeTypeParseException e) {
+            log.debug("Not correcting the charset of unparseable Content-Type {}", msg.getHeader().getContentType());
         }
     }
 
@@ -75,7 +96,9 @@ public class JsonGrease extends Greaser {
     }
 
     static private void injectField(ObjectNode node) {
-        node.put("grease", "Field added by Membrane's Grease plugin");
+        // Keep a field of the application that has the same name
+        if (!node.has("grease"))
+            node.put("grease", "Field added by Membrane's Grease plugin");
     }
 
     /**
