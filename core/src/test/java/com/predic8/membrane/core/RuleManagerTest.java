@@ -315,6 +315,13 @@ public class RuleManagerTest {
 	}
 
 	@Test
+	void internalWithQuery() throws URISyntaxException {
+		final var exc = get("/ignored").buildExchange();
+		exc.setDestinations(List.of("internal://order?x=1"));
+		assertEquals("order", manager.getMatchingRule(exc).getName());
+	}
+
+	@Test
 	void testRemoveRule() {
 		manager.removeRule(proxy3013);
 		assertEquals(3, manager.getRules().size());
