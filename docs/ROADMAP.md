@@ -176,6 +176,10 @@
   - Related: if this is decided, close #3826 and PR #3867.
 - Remove Interceptors:
   - StatisticsCSVInterceptor, StatisticsJDBCInterceptor: They are obsolete; use Prometheus metrics or the access log instead.
+  - CacheInterceptor (`cache`, with `inMemoryStore` and `fileStore`): deprecated in 7.x. It is no valid HTTP cache.
+    - Alternatives: an HTTP cache in front of or behind Membrane (Varnish, nginx, a CDN), or a package or registry mirror (apt-cacher-ng, a Docker registry mirror).
+    - Remove `CacheInterceptor`, `Node`, `PositiveNode`, `NegativeNode` and `CacheInterceptorTest`. `URIUtil.toLocalPath` stays (`login` uses it); drop `cache` from the location notes ("One form for resource locations").
+    - **Breaking**: configurations that contain `cache` fail at startup. Add a migration-guide entry.
 - change all maven packages to membrane-api.io
   - Needs changes at maven central
 - global:

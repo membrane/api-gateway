@@ -21,6 +21,8 @@ import com.fasterxml.jackson.databind.node.*;
 import com.predic8.membrane.core.openapi.model.*;
 import org.junit.jupiter.api.*;
 
+import java.time.*;
+
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -89,6 +91,28 @@ protected String getOpenAPIFileName() {
         ValidationError e = errors.get(0);
         assertEquals("/email", e.getContext().getJSONpointer());
         assertTrue(e.getMessage().contains("E-Mail"));
+    }
+
+    @Test
+    void emailWithUnclosedQuote() {
+        final var value = "\"" + " ".repeat(40);
+        final var errors = assertTimeoutPreemptively(Duration.ofSeconds(2),
+                () -> validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("email", value)))));
+        assertEquals(1, errors.size());
+        assertEquals("/email", errors.getFirst().getContext().getJSONpointer());
+    }
+
+    @Test
+    void idnEmailValid() {
+        assertEquals(0, validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("idn-email", "jürgen@müller.example")))).size());
+    }
+
+    @Test
+    void idnEmailInvalid() {
+        final var errors = validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("idn-email", "jürgen"))));
+        assertEquals(1, errors.size());
+        assertEquals("/idn-email", errors.getFirst().getContext().getJSONpointer());
+        assertTrue(errors.getFirst().getMessage().contains("E-Mail"));
     }
 
     @Test
