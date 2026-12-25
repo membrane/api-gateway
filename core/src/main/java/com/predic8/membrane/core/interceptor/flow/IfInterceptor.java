@@ -32,11 +32,13 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.SPEL;
 import static com.predic8.membrane.core.lang.ExchangeExpression.expression;
+import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
 
 /**
  * @description <p>
@@ -96,6 +98,7 @@ public class IfInterceptor extends AbstractFlowWithChildrenInterceptor implement
         try {
             result = exchangeExpression.evaluate(exc, flow, Boolean.class);
         } catch (ExchangeExpressionException e) {
+            recordAbortionReason(exc, getRootCause(e));
             e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc)
                     .title("Error evaluating expression on exchange.")
                     .buildAndSetResponse(exc);

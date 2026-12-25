@@ -19,6 +19,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbort;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
@@ -46,8 +47,10 @@ public class ResponseInterceptor extends AbstractFlowWithChildrenInterceptor {
             Interceptor interceptor = interceptors.get(i);
             if (interceptor.handlesResponses()) {
                 try {
-                    if (interceptor.handleResponse(exc) == ABORT)
+                    if (interceptor.handleResponse(exc) == ABORT) {
+                        recordAbort(exc, interceptor, RESPONSE);
                         return ABORT;
+                    }
                 } catch (Exception e) {
                     createProblemDetails(RESPONSE, interceptor, exc, e);
                     return ABORT;

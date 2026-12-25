@@ -42,10 +42,12 @@ import java.util.Set;
 import static com.google.api.client.http.HttpMethods.*;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.http.Header.*;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
 import static com.predic8.membrane.core.util.TemplateUtil.containsTemplateMarker;
 import static java.util.Collections.singletonList;
 import static java.util.Locale.ROOT;
@@ -163,6 +165,7 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
         try {
             httpClient.call(newExc);
         } catch (UnknownHostException e) {
+            recordAbortionReason(exc, e);
             log.error("Error calling: {} Unknown host: {}", dest, e.getMessage());
             createProblemDetails(dest)
                     .detail("Unknown host " + e.getMessage())
@@ -170,6 +173,7 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
             return ABORT;
         } catch (Exception e) {
             log.error("Error during HTTP call to {}: {}", dest, e.getMessage(), e);
+            recordAbortionReason(exc, getRootCause(e));
             createProblemDetails(dest).buildAndSetResponse(exc);
             return ABORT;
         }
@@ -188,6 +192,7 @@ public class CallInterceptor extends AbstractExchangeExpressionInterceptor {
             return CONTINUE;
         } catch (Exception e) {
             log.error("Error processing response from {}: {}", dest, e.getMessage(), e);
+            recordAbortionReason(exc, getRootCause(e));
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .addSubSee("internal-calling")
                     .detail("Internal call")
