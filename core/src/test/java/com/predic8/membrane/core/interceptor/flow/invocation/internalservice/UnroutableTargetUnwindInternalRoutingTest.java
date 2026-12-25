@@ -16,19 +16,24 @@
 
 package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
 
+import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
 
+import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
 import static io.restassured.RestAssured.*;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * When a later hop can't be routed to, all APIs entered before must be unwound with their abort handlers.
  */
 class UnroutableTargetUnwindInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
+
+    private final CaptureAbortionReasonInterceptor captureAbortionReason = new CaptureAbortionReasonInterceptor();
 
     @Override
     protected void configure() throws Exception {
@@ -61,7 +66,7 @@ class UnroutableTargetUnwindInternalRoutingTest extends AbstractInternalServiceR
 
         internal(api -> {
             api.setName("c-" + target);
-            api.add(C);
+            api.add(C, captureAbortionReason);
             api.getTarget().setUrl("internal://" + target);
         });
     }
@@ -79,13 +84,23 @@ class UnroutableTargetUnwindInternalRoutingTest extends AbstractInternalServiceR
     /**
      * The body is the problem details document followed by one entry for each abort handler that ran.
      */
-    private static void assertUnwound(String path, String message) {
+    private void assertUnwound(String path, String message) {
         given()
                 .post("http://localhost:2000" + path)
         .then()
                 .statusCode(500)
                 .body(containsString(message))
                 .body(endsWith("}?c?b?a"));
+        assertTrue(assertInstanceOf(Exception.class, captureAbortionReason.reason).getMessage().contains(message));
+    }
+
+    private static class CaptureAbortionReasonInterceptor extends AbstractInterceptor {
+        volatile Object reason;
+
+        @Override
+        public void handleAbort(Exchange exchange) {
+            reason = exchange.getProperty(ABORTION_REASON);
+        }
     }
 
     private static class FailingInitInterceptor extends AbstractInterceptor {
