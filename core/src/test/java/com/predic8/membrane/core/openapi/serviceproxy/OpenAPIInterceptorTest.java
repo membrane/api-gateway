@@ -31,6 +31,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.*;
@@ -183,6 +184,28 @@ class OpenAPIInterceptorTest {
 
         exc.getRequest().setUri(uri);
         assertEquals(CONTINUE, interceptor.handleRequest(exc));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "json-pointer, /",
+            "relative-json-pointer, 1/"
+    })
+    void longJsonPointerIsValidated(String property, String start) throws Exception {
+        final var spec = new OpenAPISpec();
+        spec.location = getPathFromResource("openapi/specs/strings.yml");
+        spec.validateRequests = YES;
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, spec));
+        interceptor.init(router);
+
+        final var pointer = start + "a".repeat(100_000);
+
+        final var valid = post("/strings").json("{\"%s\": \"%s\"}".formatted(property, pointer)).buildExchange();
+        assertEquals(CONTINUE, interceptor.handleRequest(valid));
+
+        final var invalid = post("/strings").json("{\"%s\": \"%s~\"}".formatted(property, pointer)).buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(invalid));
+        assertEquals(400, invalid.getResponse().getStatusCode());
     }
 
     /**
