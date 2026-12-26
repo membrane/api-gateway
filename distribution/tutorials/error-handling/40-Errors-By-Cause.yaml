@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Different Messages by Cause
+#
+# Tells apart why a request was rejected and returns a different message for each cause.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 40-Errors-By-Cause.yaml
+#     Windows:
+#       membrane.cmd -c 40-Errors-By-Cause.yaml
+#
+# 2.) Send too many attributes. The XML protection rejects the request:
+#     curl -d "<foo a='1' b='2' c='3'/>" -H "Content-Type: text/xml" localhost:2000
+#
+#     <error>Suspicious XML!</error>
+#
+# 3.) Send XML that does not match the WSDL:
+#     curl -d "<wrong/>" -H "Content-Type: text/xml" localhost:2000
+#
+#     <error>Message does not match the WSDL!</error>
+#
+# 4.) Send a valid message:
+#     curl -d @city.soap.xml -H "Content-Type: text/xml" localhost:2000
+
+api:
+  port: 2000
+  flow:
+    - abort:
+        - choose:
+            - case:
+                # Set by xmlProtection
+                test: header['X-Protection'] != null
+                flow:
+                  - template:
+                      contentType: application/xml
+                      src: <error>Suspicious XML!</error>
+            - case:
+                # Set by validator
+                test: header['X-Validation-Error-Source'] != null
+                flow:
+                  - template:
+                      contentType: application/xml
+                      src: <error>Message does not match the WSDL!</error>
+    - xmlProtection:
+        maxAttributeCount: 2
+    - validator:
+        wsdl: cities.wsdl
+    - sampleSoapService: {}
+
+# NOTE: Errors that match no case keep Membrane's problem details document.

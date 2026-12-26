@@ -34,4 +34,4 @@ internal:
 #       with a Kubernetes CronJob.
 #
 # See also:
-#  - ../advanced/130-Abort-Flow.yaml for abort flows
+#  - ../error-handling/20-Abort-Flow.yaml for abort flows

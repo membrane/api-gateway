@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Backend Errors
+#
+# An error status sent by the backend does not abort the flow. It is an ordinary response,
+# so handle it in a response block. Here every backend error gets the same JSON format.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 50-Backend-Errors.yaml
+#     Windows:
+#       membrane.cmd -c 50-Backend-Errors.yaml
+#
+# 2.) Call a backend that fails with plain text:
+#     curl -i localhost:2000/text
+#
+#     HTTP/1.1 500 Internal Server Error
+#
+#     {
+#       "status": 500,
+#       "message": "The backend reported an error."
+#     }
+#
+# 3.) Call a backend that fails with XML. The message is taken from its body:
+#     curl -i localhost:2000/xml
+#
+#     {
+#       "status": 404,
+#       "message": "Unknown article"
+#     }
+#
+# 4.) Call a backend that succeeds:
+#     curl -i localhost:2000/ok
+
+api:
+  name: Gateway
+  port: 2000
+  flow:
+    - response:
+        - if:
+            test: statusCode >= 400
+            flow:
+              - choose:
+                  - case:
+                      test: isXML()
+                      flow:
+                        - template:
+                            contentType: application/json
+                            src: |
+                              {
+                                "status": ${statusCode},
+                                "message": ${xpath('/failure/description')}
+                              }
+                  - otherwise:
+                      - template:
+                          contentType: application/json
+                          src: |
+                            {
+                              "status": ${statusCode},
+                              "message": "The backend reported an error."
+                            }
+  target:
+    url: http://localhost:3000
+
+---
+api:
+  name: Backend failing with plain text
+  port: 3000
+  path:
+    uri: /text
+  flow:
+    - static:
+        contentType: text/plain
+        src: NullPointerException in OrderService.java:42
+    - return:
+        status: 500
+
+---
+api:
+  name: Backend failing with XML
+  port: 3000
+  path:
+    uri: /xml
+  flow:
+    - static:
+        contentType: application/xml
+        src: <failure><description>Unknown article</description></failure>
+    - return:
+        status: 404
+
+---
+api:
+  name: Working backend
+  port: 3000
+  path:
+    uri: /ok
+  flow:
+    - static:
+        src: Success!
+    - return:
+        status: 200
+
+# See also:
+#  - 70-Backend-Not-Reachable.yaml for backends that do not answer at all

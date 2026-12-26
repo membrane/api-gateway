@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Problem Details
+#
+# When something fails in the gateway, Membrane answers with a problem details document
+# (RFC 7807). In development mode it contains details that clients should not see.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 10-Problem-Details.yaml
+#     Windows:
+#       membrane.cmd -c 10-Problem-Details.yaml
+#
+# 2.) Call the API. Its backend is not running:
+#     curl -i localhost:2000
+#
+#     The detail field reveals the address of the backend:
+#
+#     "detail" : "Target http://localhost:29999/ is not reachable."
+#
+# 3.) Ask for XML instead of JSON:
+#     curl -H "Accept: application/xml" localhost:2000
+#
+# 4.) Set production to true, restart Membrane and call the API again:
+#     curl -i localhost:2000
+#
+#     The address is gone from the response.
+
+configuration:
+  production: false
+
+---
+api:
+  port: 2000
+  target:
+    # Does not exist, to provoke an error
+    url: http://localhost:29999
+
+# NOTE: Always enable production mode on systems that are reachable by clients.
+#
+# See also:
+#  - 30-Custom-Error-Messages.yaml to replace the document with your own message

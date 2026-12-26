@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Backend Not Reachable
+#
+# Returns your own message when the gateway cannot connect to the backend.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 70-Backend-Not-Reachable.yaml
+#     Windows:
+#       membrane.cmd -c 70-Backend-Not-Reachable.yaml
+#
+# 2.) Call the API. Its backend is not running:
+#     curl -i localhost:2000
+#
+#     HTTP/1.1 502 Bad Gateway
+#
+#     {
+#       "error": "The service is currently not available. Try again later."
+#     }
+#
+#     Membrane's console shows the address it could not reach.
+
+api:
+  port: 2000
+  flow:
+    - abort:
+        - if:
+            test: statusCode == 502
+            flow:
+              - static:
+                  contentType: application/json
+                  src: |
+                    {
+                      "error": "The service is currently not available. Try again later."
+                    }
+  target:
+    # Does not exist, to provoke an error
+    url: http://localhost:29999
+
+# NOTE: A 502 sent by the backend itself does not run the abort block. Handle it in a
+#       response block, see 50-Backend-Errors.yaml.
+#
+# See also:
+#  - ../loadbalancing/40-Health-Monitor.yaml to take failed nodes out of rotation
