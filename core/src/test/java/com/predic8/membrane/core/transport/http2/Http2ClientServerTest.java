@@ -19,6 +19,7 @@ import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ChunkedBody;
+import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
@@ -247,6 +248,26 @@ public class Http2ClientServerTest {
         assertNotNull(e.getProperty(Http2ProtocolHandler.HTTP2_PROTOCOL));
         assertEquals(502, e.getResponse().getStatusCode());
         assertEquals(List.of("hello", "hello"), received, "both attempts must carry the body");
+    }
+
+    /**
+     * The backend would answer the same way again, so a malformed response is not retried on the same node, as for
+     * HTTP/1.1.
+     */
+    @Test
+    void malformedResponseIsNotRetriedOnTheSameNode() throws Exception {
+        clientConfiguration.getRetryHandler().setRetries(2);
+        clientConfiguration.getRetryHandler().setDelay(1);
+        final var attempts = new AtomicInteger();
+        requestAsserter = req -> attempts.incrementAndGet();
+        response = Response.ok().build();
+        response.getHeader().setValue("Content-Length", "abc");
+
+        final var exc = new Request.Builder().get("https://localhost:3049").buildExchange();
+        final var e = assertThrows(Exception.class, () -> hc.call(exc));
+
+        assertEquals(1, attempts.get());
+        assertInstanceOf(MalformedHeaderException.class, e);
     }
 
     /**

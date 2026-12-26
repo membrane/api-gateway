@@ -63,10 +63,14 @@ public class StreamInfo {
      * frame sender in {@link #closeForResetAfterEndStream()}.
      */
     private volatile boolean resetForStreamError;
+    /** Why the message received on the stream is malformed, null if it is not. */
+    private volatile String malformedReason;
     /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
     private volatile boolean resetPeerAfterEndStream;
     @GuardedBy("this")
     private boolean closedByOurReset;
+    /** Whether the stream carries a HEAD request we sent, whose response has no content. */
+    private volatile boolean headRequest;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -103,6 +107,14 @@ public class StreamInfo {
         expectedContentLength = contentLength;
     }
 
+    void setHeadRequest(boolean headRequest) {
+        this.headRequest = headRequest;
+    }
+
+    boolean isHeadRequest() {
+        return headRequest;
+    }
+
     /**
      * Counts received DATA against the declared content-length.
      *
@@ -133,6 +145,19 @@ public class StreamInfo {
     /** Marks the stream as reset because of a stream error the peer caused, see {@link #isResetForStreamError()}. */
     synchronized void resetForStreamError() {
         resetForStreamError = true;
+    }
+
+    /**
+     * As {@link #resetForStreamError()}, for a malformed message. A call still sending its request can be woken up by
+     * the reset before the message handler is told, so the reason is available before the reset is written.
+     */
+    void resetForMalformedMessage(String reason) {
+        malformedReason = reason;
+        resetForStreamError();
+    }
+
+    String getMalformedReason() {
+        return malformedReason;
     }
 
     /**
