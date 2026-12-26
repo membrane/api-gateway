@@ -108,6 +108,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
             badGateway(router.getConfiguration().isProduction(), getDisplayName())
                     .addSubSee("socket-exception")
                     .detail("Error communicating with target %s. Reason: %s".formatted(uriForLog(getDestination(exc)), e.getMessage()))
+                    .exception(e)
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
@@ -115,6 +116,7 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
             badGateway(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Backend closed the connection before the response was complete.")
                     .addSubSee("socket-closed")
+                    .internal("target", uriForLog(getDestination(exc)))
                     .stacktrace(false)
                     .buildAndSetResponse(exc);
             return ABORT;
