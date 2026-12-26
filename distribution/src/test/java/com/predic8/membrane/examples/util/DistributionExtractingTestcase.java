@@ -50,6 +50,10 @@ public abstract class DistributionExtractingTestcase {
     public static final String MEMBRANE_LOG_LEVEL = "info";
     public static final String LOCALHOST_2000 = "http://localhost:2000";
     private static final long DELETE_TIMEOUT_MS = 10_000;
+    /**
+     * Generous, because Maven may have to download plugins and dependencies first.
+     */
+    private static final long MAVEN_TIMEOUT_MS = 180_000;
 
     private File unzipDir;
     private File membraneHome;
@@ -293,7 +297,7 @@ public abstract class DistributionExtractingTestcase {
     protected void mavenPackage(String projectDir) throws Exception {
         BufferLogger logger = new BufferLogger();
         try (Process2 mvn = new Process2.Builder().in(baseDir).executable(mavenCommand("-f %s/pom.xml package".formatted(projectDir))).withWatcher(logger).start()) {
-            int exitCode = mvn.waitForExit(60000);
+            int exitCode = mvn.waitForExit(MAVEN_TIMEOUT_MS);
             if (exitCode == 0)
                 return;
             // The example depends on the SNAPSHOT artifacts of this build, which only `mvn install` puts into the local repository.
