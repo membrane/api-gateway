@@ -35,5 +35,9 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+          # Own cache key: CodeQL skips the tests, so a cache saved by it lacks the Surefire provider
+          cache-dependency-path: |
+            **/pom.xml
+            .github/workflows/unit-tests.yml
       - name: Unit tests
         run: mvn --batch-mode --update-snapshots test

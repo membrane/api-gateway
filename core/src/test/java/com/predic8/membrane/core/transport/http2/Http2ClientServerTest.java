@@ -411,6 +411,32 @@ public class Http2ClientServerTest {
     }
 
     /**
+     * A response sent before the request body was read, e.g. a 413, ends the request with RST_STREAM(NO_ERROR) (RFC
+     * 9113 §8.1). Otherwise the client waits for window to send the rest, and the stream stays open. The reset follows
+     * the response, which arrives complete.
+     */
+    @Test
+    void responseWithoutReadingTheRequestBodyEndsTheStream() throws Exception {
+        // Several DATA frames, but within the stream window: Membrane's client reads the response only after it sent
+        // the request body.
+        final var responseBody = "0123456789abcdef".repeat(6_000);
+        response = Response.statusCode(413).body(responseBody).build();
+        requestAsserter = null;
+        final var exc = new Request.Builder().post("https://localhost:3049/").body("x".repeat(300_000)).buildExchange();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> hc.call(exc));
+
+        assertEquals(413, exc.getResponse().getStatusCode());
+        assertEquals(responseBody, exc.getResponse().getBodyAsStringDecoded());
+        final var streams = ((HttpServerHandler) handler).getHttp2ServerHandler().logic.streams;
+        final var deadline = System.nanoTime() + SECONDS.toNanos(2);
+        while (!streams.isEmpty() && System.nanoTime() < deadline)
+            Thread.sleep(10);
+        assertEquals(Map.of(), streams, "the stream is closed");
+        test200("next request on the connection");
+    }
+
+    /**
      * Like for HTTP/1.1, closeAll(true) waits for running exchanges and, after forceSocketCloseOnHotDeployAfter,
      * interrupts those still running: it returns only once they have ended.
      */

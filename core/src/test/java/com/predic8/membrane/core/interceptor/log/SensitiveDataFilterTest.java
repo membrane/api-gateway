@@ -85,4 +85,13 @@ class SensitiveDataFilterTest {
                 filter.maskStartLine(Request.get("/v1/auth?access_token=superSecret456&keep=ok").build())
         );
     }
+
+    @Test
+    void maskStartLineKeepsAmpersandInPath() throws URISyntaxException {
+        assertEquals("GET /reports&code=weekly/detail HTTP/1.1\r\n",
+                filter.maskStartLine(Request.get("/reports&code=weekly/detail").build()));
+
+        assertEquals("GET /reports&code=weekly/detail?code=******** HTTP/1.1\r\n",
+                filter.maskStartLine(Request.get("/reports&code=weekly/detail?code=secret").build()));
+    }
 }

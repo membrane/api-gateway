@@ -57,7 +57,9 @@ import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
  * soapProxy the WSDL is taken from the proxy automatically. With a WSDL, SOAP header blocks can be validated as well. An
  * empty body passes; an invalid body is rejected with an
  * error response that lists what was wrong. Set <code>validationDetails</code> to <code>false</code> to reject with a
- * bare error instead, and <code>failureHandler</code> to control where the failure is logged. See
+ * bare error instead, and <code>failureHandler</code> to control where the failure is logged. A validator shared by
+ * several APIs uses one schema for all of them. If the APIs need different credentials to load it, give each API its own
+ * validator. See
  * distribution/tutorials/xml/50-XSD-Schema-validation.yaml and
  * distribution/tutorials/soap/40-WSDL-Message-Validation.yaml.
  * <pre>
@@ -103,13 +105,27 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     private HeaderValidation headers = HeaderValidation.NONE;
     private boolean requireBoundHeaders;
 
-    private MessageValidator validator;
+    /**
+     * Volatile, because adding or replacing an API at runtime initializes a shared validator again while others use it.
+     */
+    private volatile MessageValidator validator;
     private ResolverMap resourceResolver;
     private ApplicationContext applicationContext;
 
     private SchemaMappings schemaMappings;
 
-    private SOAPProxy soapProxy;
+    /**
+     * WSDL service taken from the enclosing soapProxy, null if a schema is configured.
+     */
+    private WsdlService serviceOfSoapProxy;
+
+    private record WsdlService(String wsdl, String name) {
+
+        @Override
+        public String toString() {
+            return "service %s in %s".formatted(name, wsdl);
+        }
+    }
 
     public ValidatorInterceptor() {
         name = "validator";
@@ -123,25 +139,37 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     @Override
     public void init() {
         super.init();
-        resourceResolver = router.getResolverMap();
+        resourceResolver = proxy instanceof SOAPProxy soapProxy ? soapProxy.getResolverMap() : router.getResolverMap();
         try {
-            validator = getMessageValidator();
-            validator.init();
+            final var newService = getServiceOfSoapProxy();
+            final var newValidator = getMessageValidator(newService);
+            newValidator.init();
+            // Assigned last: if loading the schema fails, APIs sharing this validator keep the working one, and it is
+            // not bound to a service it never validated against
+            serviceOfSoapProxy = newService;
+            validator = newValidator;
         } catch (ConfigurationException e) {
             throw e;
         } catch (Exception e) {
             throw new ConfigurationException("Cannot create message validator: %s".formatted(e.getMessage()), e);
         }
         name = validator.getName();
-        if (skipFaults && wsdl == null)
+        if (skipFaults && !validatesAgainstWsdl())
             throw new ConfigurationException("validator/@skipFaults only makes sense with validator/@wsdl.");
-        if (headers != HeaderValidation.NONE && wsdl == null)
+        if (headers != HeaderValidation.NONE && !validatesAgainstWsdl())
             throw new ConfigurationException("validator/@headers only makes sense with validator/@wsdl.");
-        if (requireBoundHeaders && wsdl == null)
+        if (requireBoundHeaders && !validatesAgainstWsdl())
             throw new ConfigurationException("validator/@requireBoundHeaders only makes sense with validator/@wsdl.");
     }
 
-    private MessageValidator getMessageValidator() throws Exception {
+    private boolean validatesAgainstWsdl() {
+        return wsdl != null || serviceOfSoapProxy != null;
+    }
+
+    /**
+     * @param service WSDL service of the enclosing soapProxy, null if there is none or a schema is configured
+     */
+    private MessageValidator getMessageValidator(@Nullable WsdlService service) throws Exception {
         if (wsdl != null) {
             if (schemaMappings != null)
                 logIgnoringRefSchemas();
@@ -160,11 +188,13 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         if (schematron != null) {
             if (schemaMappings != null)
                 logIgnoringRefSchemas();
-            return new SchematronValidator(combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), schematron), createFailureHandler(), router, applicationContext, errorDetailsPolicy());
+            return new SchematronValidator(combine(router.getConfiguration().getUriFactory(), getBeanBaseLocation(), schematron), createFailureHandler(), resourceResolver, applicationContext, errorDetailsPolicy());
         }
 
-        var validator = getWsdlValidatorFromSOAPProxy();
-        if (validator != null) return validator;
+        if (service != null) {
+            name = "soap validator";
+            return new WSDLValidator(resourceResolver, service.wsdl(), service.name(), createFailureHandler(), skipFaults, errorDetailsPolicy(), headers, requireBoundHeaders);
+        }
 
         throw new RuntimeException("Validator is not configured properly. <validator> must have an attribute specifying the validator.");
     }
@@ -193,11 +223,17 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         return combine(router.getConfiguration().getUriFactory(), baseLocation, location);
     }
 
-    private @Nullable WSDLValidator getWsdlValidatorFromSOAPProxy() {
-        if(soapProxy == null) return null;
-        wsdl = soapProxy.getResolvedWsdl();
-        name = "soap validator";
-        return new WSDLValidator(resourceResolver, combine(router.getConfiguration().getUriFactory(), resolveBaseLocation(soapProxy, router), wsdl), serviceName, createFailureHandler(), skipFaults, errorDetailsPolicy(), headers, requireBoundHeaders);
+    private @Nullable WsdlService getServiceOfSoapProxy() {
+        if (wsdl != null || schema != null || jsonSchema != null || schematron != null) return null;
+        if (!(proxy instanceof SOAPProxy soapProxy)) return null;
+        final var location = combine(router.getConfiguration().getUriFactory(), resolveBaseLocation(soapProxy, router), soapProxy.getResolvedWsdl());
+        final var service = new WsdlService(location, serviceName != null ? serviceName : soapProxy.getSelectedServiceName());
+        // Reinitializing a proxy calls init() again with the same service
+        if (serviceOfSoapProxy != null && !serviceOfSoapProxy.equals(service))
+            throw new ConfigurationException("""
+                    A validator without a schema is shared by soapProxies with different WSDL services: %s and %s. \
+                    It can validate against one service only. Use a separate validator for each soapProxy.""".formatted(serviceOfSoapProxy, service));
+        return service;
     }
 
     private ErrorDetailsPolicy errorDetailsPolicy() {
@@ -412,6 +448,8 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     /**
      * @description Name of a service element in the WSDL. When set, messages are validated against that service only.
+     * If omitted, messages are validated against all services of the WSDL. A validator that takes the WSDL from a
+     * soapProxy uses the service of the soapProxy instead.
      * @example ArticleService
      */
     @MCAttribute
@@ -434,9 +472,9 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         StringBuilder sb = new StringBuilder(getShortDescription());
         sb.deleteCharAt(sb.length() - 1);
         sb.append(" according to ");
-        if (wsdl != null) {
+        if (validatesAgainstWsdl()) {
             sb.append("the WSDL at <br/>");
-            sb.append(linkURL(wsdl));
+            sb.append(linkURL(wsdl != null ? wsdl : serviceOfSoapProxy.wsdl()));
         }
         if (schema != null) {
             sb.append("the XML Schema at <br/>");
@@ -480,11 +518,6 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     public SchemaMappings getReferenceSchemas() {
         return schemaMappings;
-    }
-
-
-    public void setSoapProxy(SOAPProxy soapProxy) {
-        this.soapProxy = soapProxy;
     }
 
 }

@@ -82,6 +82,7 @@ public abstract class AbstractCORSHandler {
                 .addSubType("%s-not-allowed".formatted(type))
                 .detail("Not allowed by CORS policy: %s: %s".formatted(type, value), true)
                 .buildAndSetResponse(exc);
+        addVaryOrigin(exc.getResponse().getHeader());
         log.info("CORS request denied: type={}, value={}", type, value);
         return RETURN;
     }
@@ -152,10 +153,21 @@ public abstract class AbstractCORSHandler {
         }
 
         Header build() {
-            responseHeader.setValue(VARY, VARY_VALUE);
+            addVaryOrigin(responseHeader);
             return responseHeader;
         }
 
+    }
+
+    /**
+     * Adds {@code Origin} to the {@code Vary} values of the response and keeps the ones already there, like
+     * {@code Authorization} or {@code Cookie} from the backend. Nothing is added if {@code Origin} or {@code *}
+     * is already listed.
+     */
+    static void addVaryOrigin(Header header) {
+        if (header.getSingleValues(VARY).anyMatch(v -> v.equalsIgnoreCase(VARY_VALUE) || v.equals(WILDCARD)))
+            return;
+        header.add(VARY, VARY_VALUE);
     }
 
     private static boolean credentialsNeeded(Header header) {

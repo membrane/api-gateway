@@ -178,13 +178,20 @@ public class XOPReconstitutor {
 	/**
 	 * @return the Content-Type of the message, or null if it has none, or if only its parameters do not
 	 * parse and its type alone tells the content, as for <code>application/soap+xml; action=http://x/y</code>
-	 * with an unquoted action (see {@link MimeType#isParsable(String)}), and it is the only Content-Type
-	 * field. Such content is not XOP, which is multipart and needs its parameters. A second field may
-	 * declare XOP, which a recipient that keeps the last field reassembles.
-	 * @throws InvalidContentTypeException if the header cannot be parsed otherwise. That is a failure of the
-	 * message, not a sign that it is not XOP: its charset and media type, read from the same header, are unknown.
+	 * with an unquoted action (see {@link MimeType#isParsable(String)}). Such content is not XOP, which is
+	 * multipart and needs its parameters.
+	 * @throws InvalidContentTypeException if there are several Content-Type fields, even identical ones: a
+	 * second field may declare XOP, which a recipient that keeps the last field reassembles. Also if the
+	 * header cannot be parsed otherwise. That is a failure of the message, not a sign that it is not XOP:
+	 * its charset and media type, read from the same header, are unknown.
 	 */
 	private static ContentType contentType(Message message) {
+		if (message.getHeader().getNumberOf(Header.CONTENT_TYPE) > 1) {
+			final var failure = new InvalidContentTypeException(message.getHeader().getContentType(),
+					new ParseException("several Content-Type fields"), message);
+			log.info("{}", failure.getMessage());
+			throw failure;
+		}
 		try {
 			return message.getHeader().getContentTypeObject();
 		} catch (ParseException e) {

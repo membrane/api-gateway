@@ -14,7 +14,12 @@
 package com.predic8.membrane.core.transport.http2;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.AbstractBody;
+import com.predic8.membrane.core.http.Chunk;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageObserver;
+import com.predic8.membrane.core.http.NonRelevantBodyObserver;
+import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.transport.http.Connection;
 import com.predic8.membrane.core.transport.http.HttpServerThreadFactory;
@@ -219,7 +224,9 @@ public class Http2Client implements Runnable, AutoCloseable {
 
             writeMessageBody(streamId, streamInfo, logic.sender, logic.peerSettings, logic.peerFlowControl, exc.getRequest(), retainBody);
 
-            return ri.await();
+            final var response = ri.await();
+            cancelWhenBodyFails(response, streamId);
+            return response;
         } catch (Exception e) {
             // E.g. the request body could not be read or the caller was interrupted: cancel the stream, otherwise it
             // stays open and the connection never gets idle. Even if the response already arrived, our side may still
@@ -334,6 +341,39 @@ public class Http2Client implements Runnable, AutoCloseable {
             // Also wake a sender waiting for work. This is safe before init()
             // has published senderFuture and does not require joining it.
             logic.stopSending();
+        }
+    }
+
+    /**
+     * Cancels the stream when the response body fails, e.g. because a plugin stops reading a body that exceeds a
+     * limit. Otherwise the peer keeps the stream open waiting for window, and it counts against the peer's concurrent
+     * stream limit on this pooled connection. Like an HTTP/1.1 connection is closed then, see Connection.bodyFailed.
+     */
+    private void cancelWhenBodyFails(Response response, int streamId) {
+        response.addObserver(new BodyFailureObserver() {
+            @Override
+            public void bodyFailed(ReadingBodyException e) {
+                cancel(streamId);
+            }
+        });
+    }
+
+    /** Only reacts to the failure of the body. */
+    private abstract static class BodyFailureObserver implements MessageObserver, NonRelevantBodyObserver {
+        @Override
+        public void bodyRequested(AbstractBody body) {
+        }
+
+        @Override
+        public void bodyChunk(Chunk chunk) {
+        }
+
+        @Override
+        public void bodyChunk(byte[] buffer, int offset, int length) {
+        }
+
+        @Override
+        public void bodyComplete(AbstractBody body) {
         }
     }
 

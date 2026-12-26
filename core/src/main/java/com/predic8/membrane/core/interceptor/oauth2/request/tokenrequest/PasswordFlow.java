@@ -69,10 +69,9 @@ public class PasswordFlow extends TokenRequest {
         expiration = authServer.getTokenGenerator().getExpiration();
         refreshToken = authServer.getRefreshTokenGenerator().getToken(getUsername(), getClientId(), getClientSecret(), claimsMapForRefresh(userParams));
 
-        SessionManager.Session session = createSessionForAuthorizedUserWithParams();
+        SessionManager.Session session = createSessionForAuthorizedUser(userParams);
         synchronized(session) {
             session.getUserAttributes().put(ACCESS_TOKEN, token);
-            session.getUserAttributes().putAll(userParams);
         }
         authServer.getSessionFinder().addSessionForToken(token,session);
         authServer.getSessionFinder().addSessionForRefreshToken(refreshToken, session);

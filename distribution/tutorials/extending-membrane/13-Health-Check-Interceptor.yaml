@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Health Check Interceptor
+#
+# Learn how to access other resources with an HTTP client and how to schedule a task with a
+# timer. Your interceptor gets both from the router.
+#
+# As an example, the interceptor checks a backend every two seconds and answers with 503 while
+# the backend is down.
+# See custom-interceptors/src/main/java/io/membrane_api/HealthCheckInterceptor.java
+#
+# 1.) Build the interceptors as shown in 10-Hello-World-Interceptor.yaml
+#
+# 2.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 13-Health-Check-Interceptor.yaml
+#     Windows:
+#       membrane.cmd -c 13-Health-Check-Interceptor.yaml
+#
+# 3.) Wait for the log line "https://api.predic8.de is up.", then call the API. It answers
+#     with 200:
+#     curl -i localhost:2000
+#
+# 4.) Stop Membrane. In the health check below, change the value of url to an address where no
+#     server is running:
+#     value: http://localhost:2001
+#
+# 5.) Start Membrane again and wait for the log line "http://localhost:2001 is down."
+#
+# 6.) Call the API again. Now the interceptor answers with 503:
+#     curl -i localhost:2000
+
+components:
+  healthCheck:
+    bean:
+      class: io.membrane_api.HealthCheckInterceptor
+      properties:
+        - name: url
+          value: https://api.predic8.de
+
+---
+api:
+  port: 2000
+  flow:
+    - $ref: '#/components/healthCheck'
+  target:
+    url: https://api.predic8.de
+
+# NOTE: To check the nodes of a load balancer, use the built-in balancerHealthMonitor.
+#
+# Other components your interceptor can get from the router, e.g. in init():
+#
+#   getRouter().getHttpClientFactory()   Create HTTP clients (used here)
+#   getRouter().getTimerManager()        Run tasks later or periodically (used here)
+#   getRouter().getRuleManager()         All APIs, see 12-Status-Page-Interceptor.yaml
+#   getRouter().getResolverMap()         Read files, URLs and classpath resources
+#   getRouter().getRegistry()            Objects defined in the YAML file, e.g.
+#                                        getBean("#/components/healthCheck", HealthCheckInterceptor.class)
+#   getRouter().getExchangeStore()       The exchanges recorded by Membrane
+#   getRouter().getStatistics()          Statistics about tunneled connections, e.g. WebSockets
+#   getRouter().getDnsCache()            Host names and addresses of clients
+#
+# See the complete list at:
+# https://github.com/membrane/api-gateway/blob/master/core/src/main/java/com/predic8/membrane/core/router/MainComponents.java

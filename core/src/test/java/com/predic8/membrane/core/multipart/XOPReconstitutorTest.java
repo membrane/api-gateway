@@ -174,6 +174,31 @@ class XOPReconstitutorTest {
                 () -> reconstitutor.getReconstitutedMessage(response));
     }
 
+    /**
+     * The first field parses, but a second field declares XOP, which a recipient that keeps the last field
+     * reassembles.
+     */
+    @Test
+    void severalContentTypesAreRejected() {
+        final var response = response("<Envelope/>", "application/xml");
+        response.getHeader().add("Content-Type", "multipart/related; type=\"application/xop+xml\"; start=\"<a>\"; boundary=x");
+
+        final var e = assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
+                () -> reconstitutor.getReconstitutedMessage(response));
+        assertTrue(e.belongsTo(response));
+        assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class, response::getBodyAsStreamDecoded);
+    }
+
+    /** Recipients agree on identical fields, but a sender must not generate several (RFC 9110, section 5.3). */
+    @Test
+    void identicalContentTypesAreRejected() {
+        final var response = response("<Envelope/>", "application/xml");
+        response.getHeader().add("Content-Type", "application/xml");
+
+        assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
+                () -> reconstitutor.getReconstitutedMessage(response));
+    }
+
     @Test
     void unparsableContentTypeIsRejected() {
         final var response = response("{}", UNPARSABLE_CONTENT_TYPE);
