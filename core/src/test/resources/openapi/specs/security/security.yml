@@ -30,6 +30,12 @@ paths:
       responses:
         '200':
           description: OK
+  /public:
+    get:
+      security: []
+      responses:
+        '200':
+          description: OK
   /exclusive-apikey:
     get:
       security:
@@ -99,6 +105,14 @@ paths:
       responses:
         '200':
           description: OK
+  /basic:
+    get:
+      security:
+        - BasicAuth:
+            - admin
+      responses:
+        '200':
+          description: OK
 
 components:
   securitySchemes:
@@ -112,6 +126,9 @@ components:
             finance: Users of the finance department
             write: Write permission
             read: Read permission
+    BasicAuth:
+      type: http
+      scheme: basic
     ApiKeyAuth:
       type: apiKey
       in: header
