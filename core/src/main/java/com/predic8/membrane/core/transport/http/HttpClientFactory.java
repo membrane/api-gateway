@@ -19,6 +19,7 @@ import com.predic8.membrane.core.util.TimerManager;
 import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Objects;
+import java.util.function.Function;
 
 import static java.util.Objects.hash;
 
@@ -32,16 +33,30 @@ import static java.util.Objects.hash;
 public class HttpClientFactory {
     @Nullable
     private final TimerManager timerManager;
+    private final Function<HttpClientConfiguration, String> baseLocationResolver;
     private final HashMap<Config, HttpClient> clients = new HashMap<>();
     private boolean closed;
 
     public HttpClientFactory(@Nullable TimerManager timerManager) {
+        this(timerManager, configuration -> null);
+    }
+
+    /**
+     * @param baseLocationResolver provides the location against which the keystores of a configuration are resolved.
+     *                             Only asked for configurations that do not have a base location yet.
+     */
+    public HttpClientFactory(@Nullable TimerManager timerManager, Function<HttpClientConfiguration, String> baseLocationResolver) {
         this.timerManager = timerManager;
+        this.baseLocationResolver = baseLocationResolver;
     }
 
     public synchronized HttpClient createClient(@Nullable HttpClientConfiguration hcc) {
         if (closed)
             throw new IllegalStateException("HttpClientFactory is closed");
+        // Spring sets the base location on the configuration, the YAML startup does not. Must be set before the
+        // lookup, because it is part of equals(): the same relative keystore can be a different file.
+        if (hcc != null && hcc.getBaseLocation() == null && usesSsl(hcc))
+            hcc.setBaseLocation(baseLocationResolver.apply(hcc));
         Config config = new Config(hcc, timerManager);
         HttpClient hc = clients.get(config);
         if (hc != null)
@@ -50,6 +65,10 @@ public class HttpClientFactory {
         hc = new SharedHttpClient(hcc, timerManager);
         clients.put(config, hc);
         return hc;
+    }
+
+    private static boolean usesSsl(HttpClientConfiguration hcc) {
+        return hcc.getSslParser() != null || (hcc.getProxy() != null && hcc.getProxy().getSslParser() != null);
     }
 
     /** Closes all shared clients when their owning router runtime stops. */

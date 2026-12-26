@@ -74,10 +74,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import static com.predic8.membrane.core.http.Header.AUTHORIZATION;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
 import static io.restassured.filter.log.LogDetail.ALL;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.nio.file.Files.copy;
+import static java.nio.file.Files.createDirectory;
 import static java.nio.file.Files.writeString;
 import static java.util.Collections.synchronizedMap;
 import static org.hamcrest.Matchers.containsString;
@@ -768,6 +771,60 @@ public class SOAPProxyTest {
     @Test
     void theClientCertificateIsSentToCredentialOrigins() throws Exception {
         assertEquals(Map.of("/service.wsdl", true, "/same.xsd", true, "/other.xsd", true), clientCertificatesSeen(List.of("https://localhost:%d")));
+    }
+
+    /**
+     * The client for other origins has to resolve the truststore against the same file as the client with the
+     * credentials. The soapProxy is in an included file, because in the root file the location of the configuration
+     * would be the right one by chance.
+     */
+    @Test
+    void theTruststoreNextToAnIncludedFileIsUsedForOtherOrigins(@TempDir java.nio.file.Path dir) throws Exception {
+        final var seen = synchronizedMap(new HashMap<String, Boolean>());
+        final var other = httpsServer(seen, schema(1));
+        final var wsdlServer = httpsServer(seen, wsdl(2, IMPORT.formatted(1, "https://localhost:%d/other.xsd".formatted(other.getAddress().getPort()))));
+        final var yamlRouter = new DefaultRouter();
+        try {
+            loadIntoRouter(yamlRouter, writeConfigurationWithIncludedSoapProxy(dir, wsdlServer.getAddress().getPort()).toString());
+            yamlRouter.start();
+            final var included = yamlRouter.getRuleManager().getRules().getFirst();
+            assertTrue(included.isActive(), included.getErrorState());
+            assertEquals(Map.of("/service.wsdl", true, "/same.xsd", true, "/other.xsd", false), seen);
+        } finally {
+            yamlRouter.stop();
+            wsdlServer.stop(0);
+            other.stop(0);
+        }
+    }
+
+    private java.nio.file.Path writeConfigurationWithIncludedSoapProxy(java.nio.file.Path dir, int wsdlPort) throws IOException {
+        final var included = createDirectory(dir.resolve("included"));
+        copyResource("/ssl-rsa.keystore", included.resolve("client.p12"));
+        copyResource("/ssl-rsa-pub.keystore", included.resolve("trust.p12"));
+        writeString(included.resolve("soap.yaml"), """
+                soapProxy:
+                  port: %d
+                  wsdl: https://localhost:%d/service.wsdl
+                  httpClientConfig:
+                    ssl:
+                      endpointIdentificationAlgorithm: ""
+                      keystore:
+                        location: client.p12
+                        keyPassword: secret
+                      truststore:
+                        location: trust.p12
+                        password: secret
+                """.formatted(port, wsdlPort));
+        return writeString(dir.resolve("apis.yaml"), """
+                include:
+                  - included/soap.yaml
+                """);
+    }
+
+    private static void copyResource(String resource, java.nio.file.Path target) throws IOException {
+        try (final var in = SOAPProxyTest.class.getResourceAsStream(resource)) {
+            copy(Objects.requireNonNull(in), target);
+        }
     }
 
     @Test
