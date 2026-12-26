@@ -42,7 +42,7 @@ import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
-import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.lang.ScriptingUtils.createParameterBindings;
@@ -105,8 +105,7 @@ public abstract class AbstractScriptInterceptor extends AbstractInterceptor {
             res = script.apply(getParameterBindings(exc, flow, msg));
         } catch (Exception e) {
             // Keep the original cause if a script in an abort flow fails as well
-            if (exc.getProperty(ABORTION_REASON) == null)
-                exc.setProperty(ABORTION_REASON, e);
+            recordAbortionReason(exc, e);
             handleScriptExecutionException(exc, e);
             return ABORT;
         }
@@ -134,6 +133,7 @@ public abstract class AbstractScriptInterceptor extends AbstractInterceptor {
             try {
                 msg.setBodyContent(om.writeValueAsBytes(res));
             } catch (JsonProcessingException e) {
+                recordAbortionReason(exc, e);
                 log.error("", e);
                 internal(router.getConfiguration().isProduction(), getDisplayName())
                         .addSubSee("json-processing-1")

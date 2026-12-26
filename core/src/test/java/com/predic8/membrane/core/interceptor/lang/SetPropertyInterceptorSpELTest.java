@@ -14,13 +14,18 @@
 
 package com.predic8.membrane.core.interceptor.lang;
 
+import org.springframework.expression.spel.SpelEvaluationException;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.lang.*;
 import org.junit.jupiter.api.*;
 
 import java.util.*;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -91,5 +96,42 @@ class SetPropertyInterceptorSpELTest extends AbstractSetPropertyInterceptorTest 
         Exchange e1 = post("/foo").body("foo").buildExchange();
         interceptor.handleRequest(e1);
         assertEquals("Body:foo", e1.getProperty("body"));
+    }
+
+    @Test
+    void divisionByZeroIsTheAbortionReason() {
+        assertEquals(ABORT, setProperty("${1/0}"));
+        assertInstanceOf(ArithmeticException.class, exc.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void unknownFieldIsTheAbortionReason() {
+        assertEquals(ABORT, setProperty("${foo.bar}"));
+        assertInstanceOf(SpelEvaluationException.class, exc.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void ignoredErrorIsNoAbortionReason() {
+        interceptor.setFailOnError(false);
+        assertEquals(CONTINUE, setProperty("${1/0}"));
+        assertNull(exc.getProperty(ABORTION_REASON));
+    }
+
+    /**
+     * An error in an abort block must not hide what caused the abort.
+     */
+    @Test
+    void firstAbortionReasonIsKept() {
+        final var first = new RuntimeException("first");
+        exc.setProperty(ABORTION_REASON, first);
+        assertEquals(ABORT, setProperty("${1/0}"));
+        assertSame(first, exc.getProperty(ABORTION_REASON));
+    }
+
+    private Outcome setProperty(String value) {
+        interceptor.setFieldName("result");
+        interceptor.setValue(value);
+        interceptor.init(router);
+        return interceptor.handleRequest(exc);
     }
 }

@@ -39,6 +39,10 @@ soapProxy:
     #   truststore:
     #     location: truststore.p12
     #     password: secret
+  # Credentials and client certificate are sent only to the server of the WSDL.
+  # If imported or included schemas are on another protected server, list it here:
+  # credentialOrigins:
+  #   - https://schemas.example.com
 #
 # Other methods, e.g. an API key or an OAuth2 token, need an internal API
 # that adds the credentials. Point the soapProxy to it with:

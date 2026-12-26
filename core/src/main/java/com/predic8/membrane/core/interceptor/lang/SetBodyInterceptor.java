@@ -25,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -93,6 +94,7 @@ public class SetBodyInterceptor extends AbstractExchangeExpressionInterceptor {
             var message = "While evaluating expression %s: %s".formatted(expression, root.getMessage());
             log.info(message);
 
+            recordAbortionReason(exchange, root);
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .title("Error evaluating expression!")
                     .internal("expression", expression)

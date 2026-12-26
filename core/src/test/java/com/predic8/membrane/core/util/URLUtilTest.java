@@ -99,6 +99,18 @@ public class URLUtilTest {
     }
 
     @Test
+    void authorityEndsAtQueryOrFragment() {
+        assertEquals("a", getAuthority("internal://a?x=1"));
+        assertEquals("a", getAuthority("internal:a?x=1"));
+        assertEquals("a", getAuthority("internal://a#f"));
+        assertEquals("a", getAuthority("internal://a?x=/b"));
+        assertEquals("a", getAuthority("internal://a/b?x=1"));
+        assertEquals("host", getAuthority("http://host?wsdl"));
+        assertEquals("host:8080", getAuthority("http://host:8080?wsdl#f"));
+        assertEquals("my api", getAuthority("internal://my api?x=1"));
+    }
+
+    @Test
     void testCreateQueryString() {
         assertEquals("endpoint=http%3A%2F%2Fnode1.clustera&cluster=c1",
                 createQueryString("endpoint", "http://node1.clustera",
