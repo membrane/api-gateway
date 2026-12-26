@@ -9,9 +9,9 @@ These examples show how to adapt, customize, and embed Membrane for real-world s
 
 ## Extending Membrane with Java
 
-* [Custom plugins](custom-interceptor)
+* [Custom interceptors](../../tutorials/extending-membrane)
   Extend Membrane with your own interceptors in Java.
-* [Embedding Membrane](embedding-java)
+* [Embedding Membrane](../../tutorials/extending-membrane/20-Embedding-Membrane.md)
   Integrate Membrane directly into your Java application.
 
 ## Other

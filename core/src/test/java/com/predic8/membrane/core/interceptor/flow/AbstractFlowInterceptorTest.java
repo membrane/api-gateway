@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
+import com.predic8.membrane.core.interceptor.FlowAbortedException;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.log.LogInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxy;
@@ -36,6 +37,7 @@ import java.util.concurrent.Callable;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.router.DummyTestRouter.productionRouter;
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +68,34 @@ class AbstractFlowInterceptorTest {
         assertFalse(json.has(MESSAGE));
         assertFalse(json.has(ATTENTION));
         assertTrue(json.get(DETAIL).asText().contains("key"));
+    }
+
+    @Test
+    void nestedExceptionIsTheAbortionReason() throws Exception {
+        final var exc = get("/foo").buildExchange();
+        final var failure = new RuntimeException("boom");
+
+        requestFlowThrowing(new DummyTestRouter(), failure).handleRequest(exc);
+
+        assertSame(failure, exc.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void abortInRequestBlockNamesNestedPluginAsReason() throws Exception {
+        final var exc = get("/foo").buildExchange();
+
+        assertEquals(ABORT, withAbortingPlugin(new RequestInterceptor()).handleRequest(exc));
+
+        assertEquals("aborter aborted the REQUEST flow.", abortionReasonMessage(exc));
+    }
+
+    @Test
+    void abortInResponseBlockNamesNestedPluginAsReason() throws Exception {
+        final var exc = get("/foo").buildExchange();
+
+        assertEquals(ABORT, withAbortingPlugin(new ResponseInterceptor()).handleResponse(exc));
+
+        assertEquals("aborter aborted the RESPONSE flow.", abortionReasonMessage(exc));
     }
 
     @Test
@@ -106,6 +136,28 @@ class AbstractFlowInterceptorTest {
 
         assertEquals(400, exc.getResponse().getStatusCode());
         assertTrue(parse(exc).get(SEE).asText().endsWith("reading-body"));
+    }
+
+    private static String abortionReasonMessage(Exchange exc) {
+        return assertInstanceOf(FlowAbortedException.class, exc.getProperty(ABORTION_REASON)).getMessage();
+    }
+
+    private static AbstractFlowInterceptor withAbortingPlugin(AbstractFlowInterceptor block) {
+        final var aborter = new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                return ABORT;
+            }
+
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                return ABORT;
+            }
+        };
+        aborter.setDisplayName("aborter");
+        block.setFlow(List.of(aborter));
+        block.init(new DummyTestRouter(), new ServiceProxy());
+        return block;
     }
 
     private static RequestInterceptor requestFlowThrowing(Router router, RuntimeException e) {

@@ -21,6 +21,8 @@ import com.predic8.membrane.core.transport.http2.frame.Frame;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.concurrent.GuardedBy;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.util.concurrent.LinkedTransferQueue;
@@ -48,15 +50,23 @@ public class StreamInfo {
     private StreamState state = StreamState.IDLE;
     /** Mirrors reaching CLOSED, for writers waiting for window: they hold its monitor, so they must not lock this. */
     private volatile boolean closed;
-    private Message message;
+    /** Set by the receiver thread, detached by the frame sender thread when it closes the stream. */
+    private volatile Message message;
     private boolean isTrailer;
     private volatile IOException abortCause;
     private volatile boolean refused;
     /** The content-length the message declares, or -1. Accessed on the receiver thread only. */
     private long expectedContentLength = -1;
     private long receivedContentLength;
-    /** Whether we reset the stream because of a stream error the peer caused. Accessed on the receiver thread only. */
-    private boolean resetForStreamError;
+    /**
+     * Whether we reset the stream because of a stream error the peer caused. Set by the receiver thread, read by the
+     * frame sender in {@link #closeForResetAfterEndStream()}.
+     */
+    private volatile boolean resetForStreamError;
+    /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
+    private volatile boolean resetPeerAfterEndStream;
+    @GuardedBy("this")
+    private boolean closedByOurReset;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -79,14 +89,14 @@ public class StreamInfo {
             flowControl.processed(df.getFrame().getLength());
             return;
         }
+        // Before the body reader gets the last frame: a fast response would otherwise find the peer's side still open
+        // and reset it.
+        if (df.isEndStream())
+            receivedEndStream(true);
         // Nothing reads past the abort marker, so DATA received after an abort is not queued.
         if (abortCause == null)
             dataFramesReceived.add(df);
         flowControl.received(df.getFrame().getLength());
-
-        if (df.isEndStream()) {
-            receivedEndStream(true);
-        }
     }
 
     void expectContentLength(long contentLength) {
@@ -121,7 +131,7 @@ public class StreamInfo {
     }
 
     /** Marks the stream as reset because of a stream error the peer caused, see {@link #isResetForStreamError()}. */
-    void resetForStreamError() {
+    synchronized void resetForStreamError() {
         resetForStreamError = true;
     }
 
@@ -157,9 +167,10 @@ public class StreamInfo {
 
     /**
      * Makes the body reader fail once it has consumed the DATA frames received so far, as no more will
-     * arrive, e.g. because the stream was reset or the connection was closed. Called on the receiver thread.
+     * arrive, e.g. because the stream was reset or the connection was closed. Called on the receiver thread, or on the
+     * frame sender thread by {@link #closeForResetAfterEndStream()}.
      */
-    void abortReceiving(IOException cause) {
+    synchronized void abortReceiving(IOException cause) {
         if (abortCause != null)
             return;
         abortCause = cause;
@@ -235,7 +246,14 @@ public class StreamInfo {
         }
     }
 
-    public synchronized void receivedHeaders() throws IOException {
+    /**
+     * @return false if the block is to be ignored: we closed the stream with RST_STREAM, e.g. after our END_STREAM or
+     *         to cancel a call, possibly after the receiver looked it up, and frames still in flight are ignored then
+     *         (RFC 9113 §5.1).
+     */
+    public synchronized boolean receivedHeaders() throws IOException {
+        if (state == StreamState.CLOSED && closedByOurReset)
+            return false;
         if (state != StreamState.IDLE && state != StreamState.RESERVED_REMOTE && state != StreamState.RESERVED_LOCAL && state != StreamState.OPEN && state != StreamState.HALF_CLOSED_LOCAL)
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
 
@@ -246,12 +264,24 @@ public class StreamInfo {
             setState(StreamState.HALF_CLOSED_LOCAL);
 
         isTrailer = true;
+        return true;
     }
 
     /** The next HEADERS frame carries the final response rather than a trailer. */
     void receivedInterimResponse() {
         isTrailer = false;
         message = null;
+    }
+
+    /**
+     * Sets the trailer of the message and ends it, unless the stream was closed meanwhile, e.g. by our reset: the
+     * message is detached then and must not change anymore. Both in one step: a reset by the frame sender in between
+     * would make the body reader fail, although the message is complete.
+     */
+    synchronized void receivedTrailer(Message message, Header trailer) {
+        if (state != StreamState.CLOSED)
+            message.getBody().setTrailer(trailer);
+        receivedEndStream(false);
     }
 
     private void setState(StreamState state) {
@@ -281,6 +311,8 @@ public class StreamInfo {
         if (state == StreamState.IDLE)
             return;
 
+        if (state != StreamState.CLOSED)
+            closedByOurReset = true;
         setState(StreamState.CLOSED);
     }
 
@@ -289,6 +321,38 @@ public class StreamInfo {
             setState(StreamState.OPEN);
         if (state == StreamState.RESERVED_LOCAL)
             setState(StreamState.HALF_CLOSED_REMOTE);
+    }
+
+    /** Whether we closed the stream with RST_STREAM, see {@link FrameSender#wasResetByUs(int)}. */
+    synchronized boolean isClosedByOurReset() {
+        return closedByOurReset;
+    }
+
+    /**
+     * Has the frame sender end the peer's side with RST_STREAM(NO_ERROR) once it has written our END_STREAM, if the
+     * peer is still sending then. Used for a response that is complete before the request: the rest of the request
+     * is not read, so the stream would stay open, keep its DATA and count against the concurrent stream limit
+     * (RFC 9113 §8.1).
+     */
+    void resetPeerAfterEndStream() {
+        resetPeerAfterEndStream = true;
+    }
+
+    /**
+     * Called by the frame sender after it wrote our END_STREAM. Closes the stream if {@link #resetPeerAfterEndStream()}
+     * was asked for and the peer has not ended its side. Not if a stream error was found meanwhile: its RST_STREAM is
+     * queued already, and it would be dropped for the closed stream (RFC 9113 §8.1.1). A body reader fails once it has
+     * consumed the DATA received so far: the closed stream is forgotten, so nothing else would wake it.
+     *
+     * @return whether the stream was closed, so the frame sender has to write RST_STREAM(NO_ERROR)
+     */
+    synchronized boolean closeForResetAfterEndStream() {
+        if (!resetPeerAfterEndStream || resetForStreamError || state != StreamState.HALF_CLOSED_LOCAL)
+            return false;
+        closedByOurReset = true;
+        abortReceiving(new IOException("HTTP/2 stream %d was reset after the response, before the request ended.".formatted(streamId)));
+        setState(StreamState.CLOSED);
+        return true;
     }
 
     public synchronized void sendEndStream() {

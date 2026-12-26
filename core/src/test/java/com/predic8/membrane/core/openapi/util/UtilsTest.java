@@ -172,6 +172,13 @@ class UtilsTest {
     }
 
     @Test
+    void idnEmail() {
+        assertTrue(isValidIdnEMail("jürgen@müller.example"));
+        assertFalse(isValidEMail("jürgen@müller.example"));
+        assertFalse(isValidIdnEMail("jürgen"));
+    }
+
+    @Test
     void uriValid() {
         assertTrue(isValidUri("http://www.ics.uci.edu/pub/ietf/uri/#Related"));
         assertTrue(isValidUri("urn:bar"));

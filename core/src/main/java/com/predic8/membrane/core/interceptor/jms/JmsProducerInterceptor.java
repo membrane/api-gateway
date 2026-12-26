@@ -40,10 +40,12 @@ import java.util.Map;
 import java.util.Set;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
 import static com.predic8.membrane.core.util.ExtensionLoader.load;
 import static com.predic8.membrane.core.util.text.ToJsonSerializer.toJson;
 import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
@@ -260,6 +262,7 @@ public class JmsProducerInterceptor extends AbstractLanguageInterceptor {
             final var bodyFailure = throwableOfType(e, MessageException.class);
             if (bodyFailure != null)
                 throw bodyFailure;
+            recordAbortionReason(exc, getRootCause(e));
             final var pd = e.emptyProblemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc);
             e.provideDetails(pd);
             pd.title("Error evaluating an expression for the JMS message").buildAndSetResponse(exc);
@@ -274,6 +277,7 @@ public class JmsProducerInterceptor extends AbstractLanguageInterceptor {
             if (bodyFailure != null)
                 throw bodyFailure;
             logSendFailure(e);
+            recordAbortionReason(exc, getRootCause(e));
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Could not send message to JMS.")
                     .exception(e)

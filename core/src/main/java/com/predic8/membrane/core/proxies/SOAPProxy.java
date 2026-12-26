@@ -22,13 +22,14 @@ import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.interceptor.WSDLInterceptor;
 import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor;
 import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Mapping;
-import com.predic8.membrane.core.interceptor.schemavalidation.ValidatorInterceptor;
 import com.predic8.membrane.core.interceptor.server.WSDLPublisherInterceptor;
 import com.predic8.membrane.core.interceptor.soap.WebServiceExplorerInterceptor;
 import com.predic8.membrane.core.openapi.util.UriUtil;
 import com.predic8.membrane.core.resolver.HTTPSchemaResolver;
+import com.predic8.membrane.core.resolver.OriginScopedSchemaResolver;
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
+import com.predic8.membrane.core.resolver.SchemaResolver;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.wsdl.parser.Address;
@@ -40,6 +41,7 @@ import org.jetbrains.annotations.NotNull;
 import java.net.MalformedURLException;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.util.List;
 import java.util.regex.Matcher;
 
 import static com.predic8.membrane.core.interceptor.InterceptorUtil.moveToFirstPosition;
@@ -76,6 +78,11 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
  *   httpClientConfig:
  *     connection:
  *       timeout: 5000
+ *     authentication:
+ *       username: alice
+ *       password: secret
+ *   credentialOrigins:
+ *     - https://schemas.example.com
  *   flow:
  *     - wsdlRewriter:
  *         host: api.example.com
@@ -92,10 +99,12 @@ public class SOAPProxy extends AbstractServiceProxy {
     protected String resolvedWsdl;
     protected String portName;
     protected HttpClientConfiguration httpClientConfig;
+    protected List<String> credentialOrigins = List.of();
     protected String serviceName;
 
     // set during initialization
     protected ResolverMap resolverMap;
+    private String selectedServiceName;
 
     public SOAPProxy() {
         this.key = new ServiceProxyKey(80);
@@ -103,28 +112,49 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     @Override
     public void init() {
-        resolverMap = router.getResolverMap();
-        if (httpClientConfig != null) {
-            resolverMap = resolverMap.clone();
-            resolverMap.addSchemaResolver(new HTTPSchemaResolver(router.getHttpClientFactory().createClient(httpClientConfig)));
-        }
+        resolverMap = createResolverMap();
         configureFromWSDL();
         super.init(); // Must be called last! Otherwise, SSL will not be configured!
 
         for (var interceptor : interceptors) {
             if (interceptor instanceof WSDLPublisherInterceptor wpi) {
                 wpi.setSoapProxy(this);
-            } else if (interceptor instanceof ValidatorInterceptor vi) {
-                vi.setSoapProxy(this);
             } else if (interceptor instanceof WebServiceExplorerInterceptor wse) {
                 wse.setSoapProxy(this);
             }
         }
     }
 
+    /**
+     * Loads the WSDL and the documents it references with {@code httpClientConfig}, or with the router's
+     * configuration if there is none. Basic Authentication credentials and the client certificate are sent only to the
+     * origin of the WSDL and to {@code credentialOrigins}, because the documents decide what else is loaded.
+     */
+    private ResolverMap createResolverMap() {
+        final var config = httpClientConfig != null ? httpClientConfig : router.getHttpClientConfig();
+        if (config != null && config.hasCredentials())
+            return routerResolverMapWith(OriginScopedSchemaResolver.create(resolveWsdlLocation(), credentialOrigins,
+                    createHttpResolver(config), createHttpResolver(config.withoutCredentials())));
+
+        if (!credentialOrigins.isEmpty())
+            throw new ConfigurationException("credentialOrigins needs authentication or a client certificate in the httpClientConfig of the soapProxy. The global httpClientConfig is used only if the soapProxy has none. Add credentials or remove credentialOrigins.");
+        return httpClientConfig != null ? routerResolverMapWith(createHttpResolver(httpClientConfig)) : router.getResolverMap();
+    }
+
+    private HTTPSchemaResolver createHttpResolver(HttpClientConfiguration config) {
+        return new HTTPSchemaResolver(router.getHttpClientFactory().createClient(config));
+    }
+
+    private ResolverMap routerResolverMapWith(SchemaResolver httpResolver) {
+        final var map = router.getResolverMap().clone();
+        map.addSchemaResolver(httpResolver);
+        return map;
+    }
+
     protected void configureFromWSDL() {
         var defs = parseWSDL();
         var service = getService(defs);
+        selectedServiceName = service.getName();
         setProxyName(service, defs);
         var location = getLocation(service);
 
@@ -317,8 +347,12 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     /**
-     * @description HTTP client settings used when fetching the WSDL document. Use this to configure
-     * timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
+     * @description HTTP client settings used when fetching the WSDL and the WSDLs and schemas it references. Use this to
+     * configure timeouts, a proxy, TLS settings or HTTP Basic Authentication for the WSDL retrieval connection.
+     * Credentials and the client certificate are sent only to the origin (scheme, host and port) of the WSDL and to
+     * <code>credentialOrigins</code>. The other settings apply to all origins. A schema configured on a
+     * <code>validator</code> in the <code>soapProxy</code> is loaded in the same way.
+     * When omitted, the global <code>httpClientConfig</code> is used in the same way.
      * See tutorials/soap/80-Secured-WSDL.yaml.
      */
     @MCChildElement
@@ -326,8 +360,44 @@ public class SOAPProxy extends AbstractServiceProxy {
         this.httpClientConfig = httpClientConfig;
     }
 
+    public List<String> getCredentialOrigins() {
+        return credentialOrigins;
+    }
+
+    /**
+     * @description Further origins (scheme, host and optional port) that receive the credentials and the client
+     * certificate from <code>httpClientConfig</code> when WSDLs and schemas referenced by the WSDL, e.g. imports and
+     * includes, or a schema configured on a <code>validator</code> in the <code>soapProxy</code> are loaded from them.
+     * The origin of the WSDL always receives them. Documents on all other origins are loaded without credentials.
+     * An origin has no path, and <code>https://example.com</code> does not include <code>http://example.com</code>.
+     * Needs credentials or a client certificate in the <code>httpClientConfig</code> of the <code>soapProxy</code> or, if it has none,
+     * in the global one.
+     * @default (only the origin of the WSDL)
+     * @example [https://schemas.example.com, https://wsdl.example.com:8443]
+     */
+    @MCChildElement(allowForeign = true, order = 1)
+    public void setCredentialOrigins(List<String> credentialOrigins) {
+        final var origins = credentialOrigins != null ? credentialOrigins : List.<String>of();
+        for (final var origin : origins) {
+            try {
+                OriginScopedSchemaResolver.parseOrigin(origin);
+            } catch (IllegalArgumentException e) {
+                throw new ConfigurationException("Invalid entry in credentialOrigins: " + e.getMessage());
+            }
+        }
+        this.credentialOrigins = List.copyOf(origins);
+    }
+
     public String getServiceName() {
         return serviceName;
+    }
+
+    /**
+     * Name of the WSDL service this proxy exposes: the configured one, or else the first one in the WSDL. Available
+     * after {@link #init()}.
+     */
+    public String getSelectedServiceName() {
+        return selectedServiceName;
     }
 
     /**

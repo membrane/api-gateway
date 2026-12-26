@@ -41,6 +41,7 @@ import static com.predic8.membrane.core.util.URIUtil.toLocalPath;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
+ * @deprecated Will be removed in Membrane 8. Use an HTTP cache in front of or behind Membrane instead.
  * @description <p>
  *              Don't use, this does NOT implement valid HTTP caching.
  *              </p>
@@ -53,6 +54,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  *              </p>
  * @topic 9. Misc
  */
+@Deprecated(forRemoval = true)
 @MCElement(name="cache")
 public class CacheInterceptor extends AbstractInterceptor {
 
@@ -190,6 +192,7 @@ public class CacheInterceptor extends AbstractInterceptor {
 	@Override
 	public void init() {
 		super.init();
+		log.warn("The cache plugin is deprecated and will be removed in Membrane 8. Use an HTTP cache in front of or behind Membrane instead.");
 		store.init(router, getBeanBaseLocation());
 	}
 

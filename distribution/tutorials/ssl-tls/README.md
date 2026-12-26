@@ -15,6 +15,10 @@ The steps are independent of each other:
    between several APIs.
 3. [30-TLS-Passthrough.yaml](30-TLS-Passthrough.yaml) — the gateway forwards the encrypted
    connection untouched and routes it by the hostname in the TLS SNI extension.
+4. [40-PKCS12-Keystore.yaml](40-PKCS12-Keystore.yaml) — the gateway terminates TLS with a key and
+   certificate from a password-protected PKCS12 keystore.
+5. [50-Debugging.yaml](50-Debugging.yaml) — find out why a TLS connection from a client
+   or to a backend fails, with `curl -v`, `openssl s_client`, the log and the error responses.
 
 Start with [10-TLS-Termination.yaml](10-TLS-Termination.yaml) and follow the instructions in
 the file.

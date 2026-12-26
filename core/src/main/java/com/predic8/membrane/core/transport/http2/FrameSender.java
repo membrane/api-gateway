@@ -17,19 +17,27 @@ package com.predic8.membrane.core.transport.http2;
 import com.predic8.membrane.core.transport.http.HttpServerThreadFactory;
 import com.predic8.membrane.core.transport.http2.frame.Frame;
 import com.predic8.membrane.core.transport.http2.frame.HeadersFrame;
+import com.predic8.membrane.core.transport.http2.frame.RstStreamFrame;
 import com.twitter.hpack.Encoder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.concurrent.GuardedBy;
+
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.SequencedMap;
 import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+
+import static com.predic8.membrane.core.transport.http2.Http2Logic.MAX_LATE_HEADER_BLOCKS;
+import static com.predic8.membrane.core.transport.http2.frame.Error.ERROR_NO_ERROR;
 
 /**
  * The FrameSender instance synchronized access to the OutputStream as well as the Encoder.
@@ -37,6 +45,8 @@ import java.util.concurrent.locks.ReentrantLock;
 public class FrameSender implements Runnable {
     private static final Logger log = LoggerFactory.getLogger(FrameSender.class.getName());
     private static final int TYPE_STOP = -1;
+    /** How many of the streams we reset are remembered individually, see {@link #wasResetByUs(int)}. */
+    static final int MAX_REMEMBERED_RESETS = 128;
 
     private final OutputStream out;
     private final Encoder encoder;
@@ -54,6 +64,23 @@ public class FrameSender implements Runnable {
      * have to follow directly (RFC 9113 §6.10), so no DATA is taken from the streams meanwhile. Sender thread only.
      */
     private boolean inHeaderBlock;
+    /**
+     * A stream whose END_STREAM was written, and whose peer is to be reset then, see
+     * {@link StreamInfo#resetPeerAfterEndStream()}. Waits until a header block carrying the END_STREAM has ended.
+     * Sender thread only.
+     */
+    private StreamInfo resetAfterEndStream;
+    /**
+     * Ids of the streams we closed with RST_STREAM, the most recent last, with the number of header blocks received
+     * since. Bounded, as the peer can make us reset any number of streams.
+     */
+    private final SequencedMap<Integer, Integer> resetStreamIds = new LinkedHashMap<>();
+    /** The highest id dropped from {@link #resetStreamIds}, as it was full, or 0. */
+    @GuardedBy("resetStreamIds")
+    private int highestForgottenReset;
+    /** How many more header blocks are ignored on streams up to {@link #highestForgottenReset}. */
+    @GuardedBy("resetStreamIds")
+    private long forgottenResetsAllowance;
 
     public FrameSender(OutputStream out, Encoder encoder, Settings peerSettings, Map<Integer, StreamInfo> streams, String remoteAddr) {
         this.out = out;
@@ -171,12 +198,57 @@ public class FrameSender implements Runnable {
      * wakes a writer waiting for buffer space.
      */
     void streamClosed(StreamInfo streamInfo) {
+        // Before the stream is removed: whoever does not find it anymore finds its id here.
+        if (streamInfo.isClosedByOurReset())
+            rememberReset(streamInfo.getStreamId());
         streams.remove(streamInfo.getStreamId(), streamInfo);
         Frame frame;
         while ((frame = streamInfo.getDataFramesToBeSent().poll()) != null) {
             streamInfo.getBufferedDataFrames().release();
             totalBufferedFrames.decrementAndGet();
             dropped(frame);
+        }
+    }
+
+    private void rememberReset(int streamId) {
+        synchronized (resetStreamIds) {
+            resetStreamIds.put(streamId, 0);
+            if (resetStreamIds.size() > MAX_REMEMBERED_RESETS) {
+                highestForgottenReset = Math.max(highestForgottenReset, resetStreamIds.pollFirstEntry().getKey());
+                forgottenResetsAllowance += MAX_LATE_HEADER_BLOCKS;
+            }
+        }
+    }
+
+    /**
+     * Counts a header block that arrived on a stream after we reset it. One with END_STREAM is the last the peer may
+     * send, so the stream is forgotten then, and further ones are a connection error. Streams dropped from the history
+     * share one allowance, which grows by {@link Http2Logic#MAX_LATE_HEADER_BLOCKS} for each of them.
+     *
+     * @return false if more header blocks arrived than can still have been in flight
+     */
+    boolean acceptLateHeaderBlock(int streamId, boolean endStream) {
+        synchronized (resetStreamIds) {
+            if (!resetStreamIds.containsKey(streamId) && streamId <= highestForgottenReset)
+                return --forgottenResetsAllowance >= 0;
+            final var count = resetStreamIds.getOrDefault(streamId, 0) + 1;
+            if (endStream)
+                resetStreamIds.remove(streamId);
+            else
+                resetStreamIds.replace(streamId, count);
+            return count <= MAX_LATE_HEADER_BLOCKS;
+        }
+    }
+
+    /**
+     * Whether we closed the stream with RST_STREAM. The peer may have sent frames for it before it received the reset;
+     * they are ignored (RFC 9113 §5.1). Only the last {@link #MAX_REMEMBERED_RESETS} streams we reset are known exactly.
+     * A closed stream with an id up to the highest one dropped since may have been reset as well, so it counts as
+     * reset: otherwise, a late header block would close the connection and fail all other streams.
+     */
+    boolean wasResetByUs(int streamId) {
+        synchronized (resetStreamIds) {
+            return resetStreamIds.containsKey(streamId) || streamId <= highestForgottenReset;
         }
     }
 
@@ -245,8 +317,10 @@ public class FrameSender implements Runnable {
                         if (frame.getType() == Frame.TYPE_HEADERS)
                             streamInfo.sendHeaders();
 
-                        if (frame.getType() != Frame.TYPE_RST_STREAM && (frame.getFlags() & HeadersFrame.FLAG_END_STREAM) != 0)
+                        if (frame.getType() != Frame.TYPE_RST_STREAM && (frame.getFlags() & HeadersFrame.FLAG_END_STREAM) != 0) {
                             streamInfo.sendEndStream();
+                            resetAfterEndStream = streamInfo;
+                        }
                     }
                 }
 
@@ -259,6 +333,17 @@ public class FrameSender implements Runnable {
 
                 if (frame.getType() == Frame.TYPE_HEADERS || frame.getType() == Frame.TYPE_CONTINUATION || frame.getType() == Frame.TYPE_PUSH_PROMISE)
                     inHeaderBlock = (frame.getFlags() & HeadersFrame.FLAG_END_HEADERS) == 0;
+
+                // Right behind our END_STREAM: queued earlier, the reset could overtake DATA of the response and
+                // truncate it, as a closed stream does not carry DATA anymore.
+                if (resetAfterEndStream != null && !inHeaderBlock) {
+                    final var reset = resetAfterEndStream;
+                    resetAfterEndStream = null;
+                    if (reset.closeForResetAfterEndStream()) {
+                        log.debug("Resetting stream {} with NO_ERROR: the response is complete, the rest of the request is not read.", reset.getStreamId());
+                        RstStreamFrame.construct(reset.getStreamId(), ERROR_NO_ERROR).write(out);
+                    }
+                }
             }
         } catch (IOException e) {
             // Usually the connection was closed, deliberately or by the peer.
