@@ -116,6 +116,21 @@ class SqlInjectionRuleSetTest {
     }
 
     /**
+     * {@link SqlInjectionRuleSet#firstMatch} transforms the input once per chain of transformations, not once
+     * per rule. It must still find the same rule as checking the rules one by one.
+     */
+    @ParameterizedTest(name = "[{index}] \"{0}\"")
+    @MethodSource("crsRules")
+    void firstMatchIsTheFirstRuleThatMatchesOnItsOwn(String payload) {
+        for (var level = 1; level <= 4; level++) {
+            final var ruleSet = BY_PARANOIA_LEVEL[level];
+            for (var input : new String[]{payload, payload.replace(" ", "/**/"), payload.replace(" ", "%20")})
+                assertEquals(ruleSet.rules().stream().filter(r -> r.matches(input)).findFirst(), ruleSet.firstMatch(input),
+                        () -> "input: " + input);
+        }
+    }
+
+    /**
      * 942321 duplicates 942320 and 942530 is a subset of 942180, so a lower-numbered rule always wins
      * in {@link SqlInjectionRuleSet#firstMatch}. Their patterns are therefore exercised directly against
      * the individual {@link SqlInjectionRule} so the shadowed regex still gets real coverage.

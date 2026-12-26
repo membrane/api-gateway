@@ -79,12 +79,22 @@ public enum Transformation {
 
     /** Replace each C-style comment {@code /* ... *}{@code /} (terminated or not) with a space. */
     replaceComments {
-        private final Pattern COMMENT = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
-        private final Pattern UNTERMINATED = Pattern.compile("/\\*.*", Pattern.DOTALL);
-
         @Override
         String apply(String s) {
-            return UNTERMINATED.matcher(COMMENT.matcher(s).replaceAll(" ")).replaceAll(" ");
+            var start = s.indexOf("/*");
+            if (start < 0)
+                return s;
+            final var out = new StringBuilder(s.length());
+            var copied = 0;
+            while (start >= 0) {
+                out.append(s, copied, start).append(' ');
+                final var end = s.indexOf("*/", start + 2);
+                if (end < 0)
+                    return out.toString(); // not terminated: the comment reaches to the end
+                copied = end + 2;
+                start = s.indexOf("/*", copied);
+            }
+            return out.append(s, copied, s.length()).toString();
         }
     },
 

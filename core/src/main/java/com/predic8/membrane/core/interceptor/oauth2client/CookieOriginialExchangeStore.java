@@ -36,10 +36,15 @@ import java.util.stream.*;
 import static com.predic8.membrane.core.http.Header.*;
 import static java.nio.charset.StandardCharsets.*;
 import static java.time.ZoneOffset.UTC;
+import static org.apache.commons.codec.digest.DigestUtils.sha256;
 
 @MCElement(name = "cookieOriginalExchangeStore")
 public class CookieOriginialExchangeStore extends OriginalExchangeStore {
     public static final String ORIGINAL_REQUEST_PREFIX = "_original_request_for_state_";
+    /**
+     * Kept short, as the session may be a cookie itself.
+     */
+    private static final String DIGEST_PREFIX = "_original_digest_";
     private static final Logger log = LoggerFactory.getLogger(CookieOriginialExchangeStore.class);
 
     final long expiresAfterSeconds = 15 * 60;
@@ -49,6 +54,14 @@ public class CookieOriginialExchangeStore extends OriginalExchangeStore {
 
     private String originalRequestKeyNameInSession(StateManager state) {
         return ORIGINAL_REQUEST_PREFIX + state.getSecurityToken();
+    }
+
+    private static String digestKeyNameInSession(StateManager state) {
+        return DIGEST_PREFIX + state.getSecurityToken();
+    }
+
+    private static String digest(String cookieValue) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(sha256(cookieValue));
     }
 
     public List<String> createCookieAttributes(Exchange exc) {
@@ -95,7 +108,10 @@ public class CookieOriginialExchangeStore extends OriginalExchangeStore {
 
             var r = trimmedAbstractExchangeSnapshot.getRule();
 
-            String currentSessionCookieValue = originalRequestKeyNameInSession(state) + "=" + escapeForCookie(new ObjectMapper().writeValueAsString(trimmedAbstractExchangeSnapshot));
+            final var value = escapeForCookie(new ObjectMapper().writeValueAsString(trimmedAbstractExchangeSnapshot));
+            session.put(digestKeyNameInSession(state), digest(value));
+
+            String currentSessionCookieValue = originalRequestKeyNameInSession(state) + "=" + value;
 
             if (currentSessionCookieValue.length() > 4093)
                 log.warn("Cookie is larger than 4093 bytes, this will not work some browsers.");
@@ -135,10 +151,21 @@ public class CookieOriginialExchangeStore extends OriginalExchangeStore {
                         return cookie.substring(0, p);
                     })
                     .findFirst().get();
+            verifyUnchanged(value, session, state);
             return new ObjectMapper().readValue(unescapeForCookie(value),AbstractExchangeSnapshot.class);
         } catch (JsonProcessingException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /**
+     * The browser can edit the cookie, but not the session. So the original request is only accepted exactly as
+     * it was when it passed the interceptors in front of the OAuth2 client.
+     */
+    private static void verifyUnchanged(String cookieValue, Session session, StateManager state) {
+        final String expected = session.get(digestKeyNameInSession(state));
+        if (!digest(cookieValue).equals(expected))
+            throw new IllegalArgumentException("The cookie with the original request does not match the digest in the session.");
     }
 
     private List<StateManager> getStatesToRemove(Exchange exchange) {
@@ -152,6 +179,7 @@ public class CookieOriginialExchangeStore extends OriginalExchangeStore {
 
     @Override
     public void remove(Exchange exchange, Session session, StateManager state) {
+        session.remove(digestKeyNameInSession(state));
         getStatesToRemove(exchange).add(state);
     }
 
