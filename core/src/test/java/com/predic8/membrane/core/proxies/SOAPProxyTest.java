@@ -108,17 +108,20 @@ public class SOAPProxyTest {
     Router metadataRouter;
 
     SOAPProxy proxy;
-    int port, backendPort, metadataPort;
+    int port, backendPort, metadataPort, wsdlPort, otherPort;
 
     final AtomicReference<String> backendUri = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
         router = new DefaultRouter();
-        int[] ports = freePorts(3);
+        // Ports picked later could be the same as one of these, which are not bound until the router starts.
+        int[] ports = freePorts(5);
         port = ports[0];
         backendPort = ports[1];
         metadataPort = ports[2];
+        wsdlPort = ports[3];
+        otherPort = ports[4];
         proxy = new SOAPProxy();
         proxy.setPort(port);
 
@@ -637,20 +640,19 @@ public class SOAPProxyTest {
 
     @Test
     void theSchemaOfASharedValidatorIsLoadedWithTheSettingsOfEachApi() throws Exception {
-        final var ports = freePorts(2);
         final var authorization = new AtomicReference<String>();
         metadataRouter = new DefaultRouter();
-        metadataRouter.add(metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
-        metadataRouter.add(metadataServer(ports[1], null, false, authorization, null));
+        metadataRouter.add(metadataServer(wsdlPort, wsdl(wsdlPort, ""), true, null, null));
+        metadataRouter.add(metadataServer(otherPort, null, false, authorization, null));
         metadataRouter.start();
 
         final var validator = new ValidatorInterceptor();
-        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(otherPort));
         final var shared = chainWith(validator);
 
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
-        proxy.setCredentialOrigins(List.of("http://localhost:%d".formatted(ports[1])));
+        proxy.setCredentialOrigins(List.of("http://localhost:%d".formatted(otherPort)));
         proxy.getFlow().add(shared);
         router.add(proxy);
         router.start();
@@ -670,16 +672,15 @@ public class SOAPProxyTest {
      */
     @Test
     void aSharedValidatorKeepsWorkingWhenAnotherApiCannotLoadTheSchema() throws Exception {
-        final var schemaPort = freePorts(1)[0];
         metadataRouter = new DefaultRouter();
-        metadataRouter.add(metadataServer(schemaPort, wsdl(schemaPort, ""), true, null, null));
+        metadataRouter.add(metadataServer(wsdlPort, wsdl(wsdlPort, ""), true, null, null));
         metadataRouter.start();
 
         final var validator = new ValidatorInterceptor();
-        validator.setSchema("http://localhost:%d/same.xsd".formatted(schemaPort));
+        validator.setSchema("http://localhost:%d/same.xsd".formatted(wsdlPort));
         final var shared = chainWith(validator);
 
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(schemaPort));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
         proxy.getFlow().add(shared);
         proxy.getFlow().add(new ReturnInterceptor());
@@ -697,7 +698,7 @@ public class SOAPProxyTest {
         // @formatter:off
         given()
             .contentType(TEXT_XML)
-            .body("<e%d xmlns='http://example.com/%d'>1</e%d>".formatted(schemaPort, schemaPort, schemaPort))
+            .body("<e%d xmlns='http://example.com/%d'>1</e%d>".formatted(wsdlPort, wsdlPort, wsdlPort))
         .when()
             .post("http://localhost:%d/service".formatted(port))
         .then()
@@ -732,7 +733,7 @@ public class SOAPProxyTest {
     @Test
     void theProxyIsUsedForAllOriginsButCredentialsOnlyForTheWsdl() throws Exception {
         final var authorization = synchronizedMap(new HashMap<String, String>());
-        final var httpProxy = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        final var httpProxy = HttpServer.create(new InetSocketAddress("localhost", otherPort), 0);
         httpProxy.createContext("/", exchange -> {
             final var url = exchange.getRequestURI().toString();
             authorization.put(url, exchange.getRequestHeaders().getFirst(AUTHORIZATION));
@@ -743,7 +744,7 @@ public class SOAPProxyTest {
             final var config = clientConfigWithCredentials();
             final var proxyConfiguration = new ProxyConfiguration();
             proxyConfiguration.setHost("localhost");
-            proxyConfiguration.setPort(httpProxy.getAddress().getPort());
+            proxyConfiguration.setPort(otherPort);
             config.setProxy(proxyConfiguration);
             proxy.setWsdl("http://wsdl.invalid/service.wsdl");
             proxy.setWsdlHttpClientConfig(config);
@@ -803,50 +804,45 @@ public class SOAPProxyTest {
      * @return the Authorization header the other origin received.
      */
     private String authorizationSeenByOtherOrigin(String reference, List<String> credentialOrigins) throws Exception {
-        final var ports = freePorts(2);
-        final var wsdl = wsdl(ports[0], reference.formatted(ports[1], "http://localhost:%d/other.xsd".formatted(ports[1])));
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
-        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl, true, null, null));
+        final var wsdl = wsdl(wsdlPort, reference.formatted(otherPort, "http://localhost:%d/other.xsd".formatted(otherPort)));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
+        return authorizationSeenBy(credentialOrigins, metadataServer(wsdlPort, wsdl, true, null, null));
     }
 
     private String authorizationSeenWithWsdlFromFile(java.nio.file.Path dir, List<String> credentialOrigins) throws Exception {
-        final var otherPort = freePorts(1)[0];
         writeString(dir.resolve("same.xsd"), schema(1));
         final var wsdl = writeString(dir.resolve("service.wsdl"), wsdl(1, IMPORT.formatted(otherPort, "http://localhost:%d/other.xsd".formatted(otherPort))));
         proxy.setWsdl(wsdl.toUri().toString());
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
-        return authorizationSeenBy(otherPort, credentialOrigins);
+        return authorizationSeenBy(credentialOrigins);
     }
 
     /**
      * The WSDL does not reference the other origin, only the validator in the flow of the soapProxy does.
      */
     private String authorizationSeenForSchemaOfValidator(List<String> credentialOrigins) throws Exception {
-        final var ports = freePorts(2);
         final var validator = new ValidatorInterceptor();
-        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(otherPort));
         proxy.getFlow().add(validator);
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
         proxy.setWsdlHttpClientConfig(clientConfigWithCredentials());
-        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+        return authorizationSeenBy(credentialOrigins, metadataServer(wsdlPort, wsdl(wsdlPort, ""), true, null, null));
     }
 
     private String authorizationSeenForSchemaOfNestedValidator(boolean inElse, List<String> credentialOrigins) throws Exception {
-        final var ports = freePorts(2);
         final var validator = new ValidatorInterceptor();
-        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(otherPort));
         proxy.getFlow().add(ifWith(validator, inElse));
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
-        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
+        return authorizationSeenBy(credentialOrigins, metadataServer(wsdlPort, wsdl(wsdlPort, ""), true, null, null));
     }
 
     /**
      * The validator is a Spring bean, referenced with {@code <interceptor refid="..."/>}.
      */
     private String authorizationSeenForSchemaOfReferencedValidator(List<String> credentialOrigins) throws Exception {
-        final var ports = freePorts(2);
         final var validator = new ValidatorInterceptor();
-        validator.setSchema("http://localhost:%d/other.xsd".formatted(ports[1]));
+        validator.setSchema("http://localhost:%d/other.xsd".formatted(otherPort));
 
         final var applicationContext = new GenericApplicationContext();
         applicationContext.getBeanFactory().registerSingleton("sharedValidator", validator);
@@ -856,8 +852,8 @@ public class SOAPProxyTest {
         reference.setApplicationContext(applicationContext);
 
         proxy.getFlow().add(reference);
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
-        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
+        return authorizationSeenBy(credentialOrigins, metadataServer(wsdlPort, wsdl(wsdlPort, ""), true, null, null));
     }
 
     private String authorizationSeenForSchematronSchema(List<String> credentialOrigins) throws Exception {
@@ -865,16 +861,15 @@ public class SOAPProxyTest {
         applicationContext.getBeanFactory().registerSingleton("transformerFactory", TransformerFactory.newInstance());
         applicationContext.refresh();
 
-        final var ports = freePorts(2);
         final var validator = new ValidatorInterceptor();
         validator.setApplicationContext(applicationContext);
-        validator.setSchematron("http://localhost:%d/other.sch".formatted(ports[1]));
+        validator.setSchematron("http://localhost:%d/other.sch".formatted(otherPort));
         proxy.getFlow().add(validator);
-        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(ports[0]));
-        return authorizationSeenBy(ports[1], credentialOrigins, metadataServer(ports[0], wsdl(ports[0], ""), true, null, null));
+        proxy.setWsdl("http://localhost:%d/service.wsdl".formatted(wsdlPort));
+        return authorizationSeenBy(credentialOrigins, metadataServer(wsdlPort, wsdl(wsdlPort, ""), true, null, null));
     }
 
-    private String authorizationSeenBy(int otherPort, List<String> credentialOrigins, APIProxy... wsdlServer) throws Exception {
+    private String authorizationSeenBy(List<String> credentialOrigins, APIProxy... wsdlServer) throws Exception {
         final var authorization = new AtomicReference<String>();
         final var otherOriginCalled = new AtomicReference<>(false);
 
@@ -901,14 +896,13 @@ public class SOAPProxyTest {
      */
     private Map<String, Boolean> clientCertificatesSeen(List<String> credentialOrigins) throws Exception {
         final var seen = synchronizedMap(new HashMap<String, Boolean>());
-        final var other = httpsServer(seen, schema(1));
-        final var otherPort = other.getAddress().getPort();
-        final var wsdlServer = httpsServer(seen, wsdl(2, IMPORT.formatted(1, "https://localhost:%d/other.xsd".formatted(otherPort))));
+        final var other = httpsServer(otherPort, seen, schema(1));
+        final var wsdlServer = httpsServer(wsdlPort, seen, wsdl(2, IMPORT.formatted(1, "https://localhost:%d/other.xsd".formatted(otherPort))));
         try {
             final var config = new HttpClientConfiguration();
             config.setBaseLocation("");
             config.setSslParser(clientTls());
-            proxy.setWsdl("https://localhost:%d/service.wsdl".formatted(wsdlServer.getAddress().getPort()));
+            proxy.setWsdl("https://localhost:%d/service.wsdl".formatted(wsdlPort));
             proxy.setWsdlHttpClientConfig(config);
             proxy.setCredentialOrigins(credentialOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
             router.add(proxy);
@@ -938,7 +932,7 @@ public class SOAPProxyTest {
     /**
      * Serves {@code document} at /service.wsdl and /other.xsd and a schema at every other path.
      */
-    private static HttpsServer httpsServer(Map<String, Boolean> clientCertificates, String document) throws Exception {
+    private static HttpsServer httpsServer(int port, Map<String, Boolean> clientCertificates, String document) throws Exception {
         final var keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         keys.init(loadKeyStore("/ssl-rsa.keystore"), "secret".toCharArray());
         final var trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
@@ -946,7 +940,7 @@ public class SOAPProxyTest {
         final var context = SSLContext.getInstance("TLS");
         context.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
 
-        final var server = HttpsServer.create(new InetSocketAddress("localhost", 0), 0);
+        final var server = HttpsServer.create(new InetSocketAddress("localhost", port), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(context) {
             @Override
             public void configure(HttpsParameters params) {
