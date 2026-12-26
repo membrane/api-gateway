@@ -21,11 +21,12 @@ import com.predic8.membrane.core.http.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.concurrent.Semaphore;
 
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
-import static java.lang.Boolean.TRUE;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 /**
@@ -50,7 +51,7 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 public class ThrottleInterceptor extends AbstractInterceptor {
 	private static final Logger log = LoggerFactory.getLogger(ThrottleInterceptor.class.getName());
 
-	private static final String SLOT_ACQUIRED = "membrane.throttle.slotacquired";
+	private static final String SLOTS_ACQUIRED = "membrane.throttle.slotsacquired";
 
 	private long delay = 0;
 	private int maxThreads = 0;
@@ -74,13 +75,13 @@ public class ThrottleInterceptor extends AbstractInterceptor {
 	}
 
 	/**
-	 * Reserves a slot atomically, waiting up to busyDelay for one to free up. Marks the exchange so the slot is
-	 * released exactly once on response or abort.
+	 * Reserves a slot atomically, waiting up to busyDelay for one to free up. Counts the slot on the
+	 * exchange so it is released exactly once on response or abort.
 	 */
 	private boolean acquireSlot(Exchange exc) {
 		try {
 			if (slots.tryAcquire(busyDelay, MILLISECONDS)) {
-				exc.setProperty(SLOT_ACQUIRED, true);
+				acquiredSlots(exc).merge(this, 1, Integer::sum);
 				return true;
 			}
 		} catch (InterruptedException e) {
@@ -94,10 +95,22 @@ public class ThrottleInterceptor extends AbstractInterceptor {
 	private void releaseSlot(Exchange exc) {
 		if (slots == null)
 			return;
-		if (TRUE.equals(exc.getProperty(SLOT_ACQUIRED))) {
-			exc.setProperty(SLOT_ACQUIRED, false);
+		acquiredSlots(exc).computeIfPresent(this, (throttle, acquired) -> {
 			slots.release();
+			return acquired > 1 ? acquired - 1 : null;
+		});
+	}
+
+	/**
+	 * Slots the exchange holds, per throttle: a flow can contain several throttles, or pass the same one more than once.
+	 */
+	private static Map<ThrottleInterceptor, Integer> acquiredSlots(Exchange exc) {
+		Map<ThrottleInterceptor, Integer> acquired = exc.getProperty(SLOTS_ACQUIRED, Map.class);
+		if (acquired == null) {
+			acquired = new IdentityHashMap<>();
+			exc.setProperty(SLOTS_ACQUIRED, acquired);
 		}
+		return acquired;
 	}
 
 	private void sleep(long delay) {

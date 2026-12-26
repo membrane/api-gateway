@@ -37,7 +37,11 @@ public record SqlInjectionRule(String id, int paranoiaLevel, List<Transformation
 
     /** @return true if the (normalised) input violates this rule. */
     public boolean matches(String input) {
-        String normalised = Transformation.applyAll(input, transforms);
+        return matchesNormalised(Transformation.applyAll(input, transforms));
+    }
+
+    /** Like {@link #matches}, for input the {@link #transforms} were already applied to. */
+    boolean matchesNormalised(String normalised) {
         if (!regex.matcher(normalised).find())
             return false;
         return requires == null || requires.matcher(normalised).find();

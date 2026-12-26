@@ -16,15 +16,37 @@ package com.predic8.membrane.core.interceptor.sqlinjection;
 
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
 import static com.predic8.membrane.core.interceptor.sqlinjection.Transformation.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class TransformationTest {
+
+    private static final String[] REPEATED_FRAGMENTS = {
+            "/* ", "/*", "/", "*", "*/", "/*/", "/**/", "-", "#", "%", "%u", "%u004", "+", " ", "a", "\u00c3"
+    };
+
+    /**
+     * Every transformation must run in linear time. A linear one needs milliseconds for these inputs, a
+     * quadratic one minutes, so the timeout does not depend on the speed of the machine.
+     */
+    @ParameterizedTest
+    @EnumSource(Transformation.class)
+    void runsInLinearTime(Transformation transformation) {
+        for (var fragment : REPEATED_FRAGMENTS) {
+            final var input = fragment.repeat(2_000_000 / fragment.length());
+            assertTimeoutPreemptively(Duration.ofSeconds(10), () -> transformation.apply(input),
+                    () -> "%s on repeated \"%s\"".formatted(transformation, fragment));
+        }
+    }
 
     @Nested
     class UrlDecodeUni {
@@ -120,6 +142,30 @@ class TransformationTest {
         @Test
         void handlesMultilineComment() {
             assertEquals("a b", replaceComments.apply("a/*line1\nline2*/b"));
+        }
+
+        @Test
+        void replacesEachOfSeveralComments() {
+            assertEquals("a b c", replaceComments.apply("a/*x*/b/*y*/c"));
+            assertEquals("a  b", replaceComments.apply("a/*x*//*y*/b"));
+            assertEquals("a b ", replaceComments.apply("a/*x*/b/*y"));
+        }
+
+        @Test
+        void commentEndsAtFirstDelimiterAfterItsStart() {
+            assertEquals("a c*/d", replaceComments.apply("a/*x/*b*/c*/d")); // comments do not nest
+            assertEquals("a ", replaceComments.apply("a/*/b"));             // the '*' of the start is not part of the end
+            assertEquals("a b", replaceComments.apply("a/*/x*/b"));
+        }
+
+        @Test
+        void replacementDoesNotFormANewComment() {
+            assertEquals("/ *b", replaceComments.apply("//*x*/*b"));
+        }
+
+        @Test
+        void leavesDelimiterWithoutStartUnchanged() {
+            assertEquals("a*/b", replaceComments.apply("a*/b"));
         }
     }
 
