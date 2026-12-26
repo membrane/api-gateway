@@ -897,20 +897,23 @@ public class SOAPProxyTest {
     private Map<String, Boolean> clientCertificatesSeen(List<String> credentialOrigins) throws Exception {
         final var seen = synchronizedMap(new HashMap<String, Boolean>());
         final var other = httpsServer(otherPort, seen, schema(1));
-        final var wsdlServer = httpsServer(wsdlPort, seen, wsdl(2, IMPORT.formatted(1, "https://localhost:%d/other.xsd".formatted(otherPort))));
         try {
-            final var config = new HttpClientConfiguration();
-            config.setBaseLocation("");
-            config.setSslParser(clientTls());
-            proxy.setWsdl("https://localhost:%d/service.wsdl".formatted(wsdlPort));
-            proxy.setWsdlHttpClientConfig(config);
-            proxy.setCredentialOrigins(credentialOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
-            router.add(proxy);
-            router.start();
-            assertTrue(proxy.isActive(), proxy.getErrorState());
-            return Map.copyOf(seen);
+            final var wsdlServer = httpsServer(wsdlPort, seen, wsdl(2, IMPORT.formatted(1, "https://localhost:%d/other.xsd".formatted(otherPort))));
+            try {
+                final var config = new HttpClientConfiguration();
+                config.setBaseLocation("");
+                config.setSslParser(clientTls());
+                proxy.setWsdl("https://localhost:%d/service.wsdl".formatted(wsdlPort));
+                proxy.setWsdlHttpClientConfig(config);
+                proxy.setCredentialOrigins(credentialOrigins.stream().map(origin -> origin.formatted(otherPort)).toList());
+                router.add(proxy);
+                router.start();
+                assertTrue(proxy.isActive(), proxy.getErrorState());
+                return Map.copyOf(seen);
+            } finally {
+                wsdlServer.stop(0);
+            }
         } finally {
-            wsdlServer.stop(0);
             other.stop(0);
         }
     }
