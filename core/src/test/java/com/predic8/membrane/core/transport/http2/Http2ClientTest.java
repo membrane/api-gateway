@@ -913,6 +913,46 @@ class Http2ClientTest {
         }
     }
 
+    /**
+     * A trailer still in flight when its stream was reset for exceeding the content-length, processed after the frame
+     * sender removed the stream. It is dropped (RFC 9113 §5.1), and a concurrent call on the connection succeeds.
+     */
+    @Test
+    void trailerAfterResetForContentLengthDoesNotAffectConcurrentCall() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var encoder = new Encoder(4096);
+                final var first = callAsync(client);
+                readUntilRequestHeaders(peer);
+                final var second = callAsync(client);
+                readUntilFrame(peer.getInputStream(), TYPE_HEADERS);
+
+                peer.getOutputStream().write(headersFrame(1, 0x4, encoder, ":status", "200", "content-length", "1"));
+                peer.getOutputStream().write(dataFrame(1, false, "ab"));
+                peer.getOutputStream().flush();
+                assertThrows(ReadingBodyException.class, first.get(2, TimeUnit.SECONDS)::getBodyAsStringDecoded);
+                // The frame sender removes the stream before it writes the reset
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+
+                peer.getOutputStream().write(headersFrame(1, 0x5, encoder, "x-trailer", "a"));
+                // Refers to the dynamic table entry the dropped trailer added: decodable only if that block was decoded
+                peer.getOutputStream().write(headersFrame(3, 0x5, encoder, ":status", "200", "x-trailer", "a"));
+                peer.getOutputStream().flush();
+
+                final var secondResponse = second.get(2, TimeUnit.SECONDS);
+                assertEquals(200, secondResponse.getStatusCode());
+                assertEquals("a", secondResponse.getHeader().getFirstValue("x-trailer"));
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
     @Test
     void responseBodyMatchingContentLengthIsRead() throws Exception {
         final var router = new DefaultRouter();
