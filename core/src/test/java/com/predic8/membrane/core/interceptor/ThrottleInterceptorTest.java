@@ -82,6 +82,59 @@ public class ThrottleInterceptorTest {
 	}
 
 	@Test
+	public void twoThrottlesInOneFlowBothReleaseTheirSlot() {
+		var outer = new ThrottleInterceptor();
+		outer.setMaxThreads(1);
+		var inner = new ThrottleInterceptor();
+		inner.setMaxThreads(1);
+
+		var exc = new Exchange(null);
+		assertEquals(CONTINUE, outer.handleRequest(exc));
+		assertEquals(CONTINUE, inner.handleRequest(exc));
+		inner.handleResponse(exc);
+		outer.handleResponse(exc);
+
+		var next = new Exchange(null);
+		assertEquals(CONTINUE, outer.handleRequest(next));
+		assertEquals(CONTINUE, inner.handleRequest(next));
+	}
+
+	@Test
+	public void outerThrottleReleasesItsSlotWhenInnerRejects() {
+		var outer = new ThrottleInterceptor();
+		outer.setMaxThreads(1);
+		var inner = new ThrottleInterceptor();
+		inner.setMaxThreads(1);
+		assertEquals(CONTINUE, inner.handleRequest(new Exchange(null)));
+
+		var rejected = new Exchange(null);
+		assertEquals(CONTINUE, outer.handleRequest(rejected));
+		assertEquals(ABORT, inner.handleRequest(rejected));
+		outer.handleAbort(rejected);
+
+		assertEquals(CONTINUE, outer.handleRequest(new Exchange(null)));
+		assertEquals(ABORT, inner.handleRequest(new Exchange(null)));
+	}
+
+	@Test
+	public void exchangePassingTheSameThrottleTwiceReleasesBothSlots() {
+		var i = new ThrottleInterceptor();
+		i.setMaxThreads(2);
+
+		// e.g. an internal route that leads through the throttle again
+		var exc = new Exchange(null);
+		assertEquals(CONTINUE, i.handleRequest(exc));
+		assertEquals(CONTINUE, i.handleRequest(exc));
+		assertEquals(ABORT, i.handleRequest(new Exchange(null)));
+
+		i.handleResponse(exc);
+		i.handleResponse(exc);
+		assertEquals(CONTINUE, i.handleRequest(new Exchange(null)));
+		assertEquals(CONTINUE, i.handleRequest(new Exchange(null)));
+		assertEquals(ABORT, i.handleRequest(new Exchange(null)));
+	}
+
+	@Test
 	public void waitsUpToBusyDelayThenProceedsWhenSlotFrees() throws Exception {
 		final var i = new ThrottleInterceptor();
 		i.setMaxThreads(1);
