@@ -47,5 +47,5 @@ api:
     - return:
         status: 200
 
-# NOTE: abortionReason is only set when an exception caused the abort. It is empty when an
-#       interceptor such as jsonProtection rejects a message.
+# NOTE: When a plugin such as jsonProtection rejects a message without an exception,
+#       abortionReason names the plugin instead: "json protection aborted the REQUEST flow."

@@ -287,9 +287,12 @@ public abstract class DistributionExtractingTestcase {
         return getClass().getClassLoader().getResourceAsStream(filename);
     }
 
-    protected void mavenPackage() throws Exception {
+    /**
+     * @param projectDir directory of the Maven project, relative to the example directory
+     */
+    protected void mavenPackage(String projectDir) throws Exception {
         BufferLogger logger = new BufferLogger();
-        try (Process2 mvn = new Process2.Builder().in(baseDir).executable(mavenCommand("package")).withWatcher(logger).start()) {
+        try (Process2 mvn = new Process2.Builder().in(baseDir).executable(mavenCommand("-f %s/pom.xml package".formatted(projectDir))).withWatcher(logger).start()) {
             int exitCode = mvn.waitForExit(60000);
             if (exitCode == 0)
                 return;

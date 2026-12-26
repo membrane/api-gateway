@@ -20,13 +20,12 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
-import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.util.xml.parser.HardenedSaxParser;
 import org.apache.commons.text.StringEscapeUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanFactory;
-import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.xml.sax.InputSource;
 
 import javax.xml.stream.XMLEventReader;
@@ -66,24 +65,17 @@ public class SchematronValidator extends AbstractMessageValidator {
 		return "Schematron Validator";
 	}
 
-	public SchematronValidator(String schematron, ValidatorInterceptor.FailureHandler failureHandler, Router router, BeanFactory beanFactory, ErrorDetailsPolicy errorDetailsPolicy) throws Exception {
+	public SchematronValidator(String schematron, ValidatorInterceptor.FailureHandler failureHandler, ResolverMap resolverMap, BeanFactory beanFactory, ErrorDetailsPolicy errorDetailsPolicy) throws Exception {
 		this.failureHandler = failureHandler;
 		this.errorDetailsPolicy = errorDetailsPolicy;
 
-		//works as standalone "com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl"
-		TransformerFactory fac;
-		try {
-			fac = beanFactory.getBean("transformerFactory", TransformerFactory.class);
-		} catch (NoSuchBeanDefinitionException e) {
-			throw new RuntimeException("Please define a bean called 'transformerFactory' in monitor-beans.xml, e.g. with " +
-					"<spring:bean id=\"transformerFactory\" class=\"com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl\" />", e);
-		}
+		final var fac = getTransformerFactory(beanFactory);
 		fac.setURIResolver((href, base) -> new StreamSource(SchematronValidator.class.getResourceAsStream(href)));
 		Transformer t = fac.newTransformer(new StreamSource(SchematronValidator.class.getResourceAsStream("conformance1-5.xsl")));
 
 		// transform schematron-XML into XSLT
 		DOMResult r = new DOMResult();
-		t.transform(new StreamSource(router.getResolverMap().resolve(schematron)), r);
+		t.transform(new StreamSource(resolverMap.resolve(schematron)), r);
 
 		// compile the XSLT once; Templates is thread-safe, the Transformers created from it are not
 		fac.setURIResolver(null);
@@ -93,6 +85,16 @@ public class SchematronValidator extends AbstractMessageValidator {
 		xmlInputFactory = XMLInputFactory.newInstance();
 		xmlInputFactory.setProperty(IS_REPLACING_ENTITY_REFERENCES, false);
 		xmlInputFactory.setProperty(IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+	}
+
+	/**
+	 * @param beanFactory may define a bean called transformerFactory to replace the one of the JDK.
+	 *                    Null without Spring, e.g. with a YAML configuration.
+	 */
+	private static TransformerFactory getTransformerFactory(BeanFactory beanFactory) {
+		if (beanFactory == null || !beanFactory.containsBean("transformerFactory"))
+			return TransformerFactory.newDefaultInstance();
+		return beanFactory.getBean("transformerFactory", TransformerFactory.class);
 	}
 
 	private static Transformer newTransformer(Templates templates) {

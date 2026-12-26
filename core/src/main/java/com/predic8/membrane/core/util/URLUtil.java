@@ -21,12 +21,19 @@ import static com.predic8.membrane.core.util.URIValidationUtil.isDigit;
 
 public class URLUtil {
 
+    /**
+     * The authority of a URI, e.g. "example.com:8080" of "http://example.com:8080/x". It ends at the first '/', '?' or
+     * '#' (RFC 3986 section 3.2). For an "internal:" URI it is the name of an API, which can contain characters that
+     * are not allowed in a host, so it is not validated.
+     */
     public static String getAuthority(String uri) {
         int i = uri.indexOf(":") + 1;
         while (uri.charAt(i) == '/')
             i++;
-        int j = uri.indexOf("/", i);
-        return j == -1 ? uri.substring(i) : uri.substring(i, j);
+        var end = i;
+        while (end < uri.length() && "/?#".indexOf(uri.charAt(end)) == -1)
+            end++;
+        return uri.substring(i, end);
     }
 
     /**

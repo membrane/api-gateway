@@ -173,7 +173,8 @@ public interface Interceptor {
 	 * and logging or measuring the failure, but the error response can be changed here as well:
 	 * the headerFilter interceptor filters the headers of the aborted response, and the abort
 	 * element runs its children over the exchange. When the abort was caused by an exception, that
-	 * exception is available as the exchange property {@link FlowController#ABORTION_REASON}. An
+	 * exception is available as the exchange property {@link FlowController#ABORTION_REASON}.
+	 * Otherwise, the property holds a {@link FlowAbortedException} naming the interceptor. An
 	 * exception thrown here is logged and ignored; the abort continues either way.
 	 *
 	 * @param exchange the aborted exchange, usually carrying the error response

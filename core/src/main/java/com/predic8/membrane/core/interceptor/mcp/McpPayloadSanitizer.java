@@ -18,22 +18,17 @@ import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.HeaderField;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.MimeType;
+import com.predic8.membrane.core.interceptor.log.SensitiveDataFilter;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
-
-import static com.predic8.membrane.core.http.Header.*;
-import static java.util.Locale.ROOT;
 
 public final class McpPayloadSanitizer {
 
-    private static final Set<String> SENSITIVE_HEADERS = Set.of(
-            AUTHORIZATION.toLowerCase(ROOT),
-            COOKIE.toLowerCase(ROOT),
-            SET_COOKIE.toLowerCase(ROOT),
-            PROXY_AUTHORIZATION.toLowerCase(ROOT)
-    );
+    /**
+     * The same fields and query parameters as the log masks.
+     */
+    private final SensitiveDataFilter sensitiveDataFilter = new SensitiveDataFilter();
 
     private static final String REDACTED = "<redacted>";
     private static final String BINARY_BODY_OMITTED = "<binary body omitted>";
@@ -49,14 +44,18 @@ public final class McpPayloadSanitizer {
         for (HeaderField field : header.getAllHeaderFields()) {
             String name = field.getHeaderName().toString();
 
-            sanitized.merge(name, redactIfSensitive(field, name), (previous, current) -> previous + ", " + current);
+            sanitized.merge(name, redactIfSensitive(field), (previous, current) -> previous + ", " + current);
         }
 
         return sanitized;
     }
 
-    private static String redactIfSensitive(HeaderField field, String name) {
-        return SENSITIVE_HEADERS.contains(name.toLowerCase(ROOT)) ? REDACTED : field.getValue();
+    private String redactIfSensitive(HeaderField field) {
+        return sensitiveDataFilter.isSensitive(field.getHeaderName()) ? REDACTED : field.getValue();
+    }
+
+    public String sanitizePath(String uri) {
+        return sensitiveDataFilter.maskQueryParameters(uri);
     }
 
     public String sanitizeBody(Message message) {
