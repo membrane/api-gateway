@@ -16,6 +16,7 @@ package com.predic8.membrane.core.transport.http2;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.AbstractBody;
 import com.predic8.membrane.core.http.Chunk;
+import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.MessageObserver;
 import com.predic8.membrane.core.http.NonRelevantBodyObserver;
@@ -68,7 +69,7 @@ public class Http2Client implements Runnable, AutoCloseable {
         // First completion wins: a disconnect must not overwrite a response that already arrived.
         private final AtomicBoolean completed = new AtomicBoolean();
         private Response response;
-        private IOException failure;
+        private Exception failure;
         /** Set by the receiver thread when the peer resets the stream with NO_ERROR, before the stream is closed. */
         private volatile boolean resetWithNoError;
 
@@ -80,7 +81,7 @@ public class Http2Client implements Runnable, AutoCloseable {
         }
 
         /** @return whether this failure completed the call */
-        boolean fail(IOException failure) {
+        boolean fail(Exception failure) {
             if (!completed.compareAndSet(false, true))
                 return false;
             this.failure = failure;
@@ -89,19 +90,22 @@ public class Http2Client implements Runnable, AutoCloseable {
         }
 
         Response await() throws IOException, InterruptedException {
-            cdl.await();
-            // Keeps the type, the RetryHandler decides by it
-            if (failure instanceof StreamNotProcessedException)
-                throw new StreamNotProcessedException(failure.getMessage(), failure);
+            throwFailureOfPeer();
             if (failure != null)
                 throw new IOException(failure.getMessage(), failure);
             return response;
         }
 
-        /** @return the failure that completed the call if the peer did not process it, else null. Waits for the completion. */
-        StreamNotProcessedException notProcessed() throws InterruptedException {
+        /**
+         * Waits for the completion and throws its failure if the peer did not process the request or its response is
+         * malformed. Keeps the type, the RetryHandler decides by it.
+         */
+        void throwFailureOfPeer() throws StreamNotProcessedException, InterruptedException {
             cdl.await();
-            return failure instanceof StreamNotProcessedException notProcessed ? notProcessed : null;
+            if (failure instanceof StreamNotProcessedException)
+                throw new StreamNotProcessedException(failure.getMessage(), failure);
+            if (failure instanceof MalformedHeaderException)
+                throw malformedResponse(failure.getMessage(), failure);
         }
 
         /**
@@ -112,6 +116,12 @@ public class Http2Client implements Runnable, AutoCloseable {
             cdl.await();
             return failure == null && resetWithNoError ? response : null;
         }
+    }
+
+    private static MalformedHeaderException malformedResponse(String message, Exception cause) {
+        final var malformed = new MalformedHeaderException(message);
+        malformed.initCause(cause);
+        return malformed;
     }
 
     public Http2Client(Connection con, boolean showSSLExceptions) {
@@ -154,7 +164,7 @@ public class Http2Client implements Runnable, AutoCloseable {
             }
 
             @Override
-            public void handleStreamError(StreamInfo streamInfo, IOException cause) {
+            public void handleStreamError(StreamInfo streamInfo, Exception cause) {
                 final var ri = responses.get(streamInfo.getStreamId());
                 if (ri != null)
                     ri.fail(cause);
@@ -165,7 +175,7 @@ public class Http2Client implements Runnable, AutoCloseable {
                 final var streamId = streamInfo.getStreamId();
                 final var ri = responses.get(streamId);
                 if (ri != null)
-                    ri.fail(new IOException("HTTP/2 response headers on stream %d carry a malformed header field.".formatted(streamId)));
+                    ri.fail(new MalformedHeaderException("HTTP/2 response headers on stream %d carry a malformed header field.".formatted(streamId)));
             }
 
             @Override
@@ -199,6 +209,7 @@ public class Http2Client implements Runnable, AutoCloseable {
         // TODO: check number of concurrent streams
         ResponseInfo ri = new ResponseInfo();
         responses.put(streamId, ri);
+        StreamInfo streamInfo = null;
         var streamOpened = false;
         try {
             // Every close path sets closed before draining responses, so a call
@@ -208,8 +219,10 @@ public class Http2Client implements Runnable, AutoCloseable {
             if (goawayReceived)
                 throw new StreamNotProcessedException("The HTTP/2 peer sent GOAWAY and takes no new streams.");
 
-            final var streamInfo = logic.openStream(streamId);
+            streamInfo = logic.openStream(streamId);
             streamOpened = true;
+            // Before the request is sent, so it is set when the response arrives
+            streamInfo.setHeadRequest("HEAD".equals(exc.getRequest().getMethod()));
 
             try {
                 logic.sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(exc.getRequest(), exc.getRequest().getHeader(), streamId, encoder, peerSettings, false));
@@ -232,15 +245,15 @@ public class Http2Client implements Runnable, AutoCloseable {
             if (streamOpened) {
                 final var aborted = ri.fail(new IOException("HTTP/2 call aborted", e));
                 cancel(streamId);
-                // E.g. the peer refused the stream while its body was sent. Keeps the type, the RetryHandler decides by it.
+                // The reset for a malformed response woke up the body writer before the receiver thread failed the call
+                if (aborted && isCausedByClosedStream(e) && streamInfo.getMalformedReason() != null)
+                    throw malformedResponse(streamInfo.getMalformedReason(), e);
+                // E.g. the peer refused the stream while its body was sent.
                 if (!aborted) {
-                    final var notProcessed = ri.notProcessed();
-                    if (notProcessed != null)
-                        throw new StreamNotProcessedException(notProcessed.getMessage(), notProcessed);
+                    ri.throwFailureOfPeer();
                     // The peer may answer completely and then reset the stream with NO_ERROR while the body still
                     // waits for window. The client must not discard that response (RFC 9113 §8.1).
-                    // The body writer wraps the exception, see AbstractBody.write
-                    if (e instanceof StreamClosedException || e.getCause() instanceof StreamClosedException) {
+                    if (isCausedByClosedStream(e)) {
                         final var response = ri.responseBeforeNoErrorReset();
                         if (response != null)
                             return response;
@@ -251,6 +264,11 @@ public class Http2Client implements Runnable, AutoCloseable {
         } finally {
             responses.remove(streamId);
         }
+    }
+
+    /** The body writer wraps the exception, see AbstractBody.write */
+    private static boolean isCausedByClosedStream(Exception e) {
+        return e instanceof StreamClosedException || e.getCause() instanceof StreamClosedException;
     }
 
     @Override
