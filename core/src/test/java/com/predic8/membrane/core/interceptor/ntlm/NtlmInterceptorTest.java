@@ -114,6 +114,19 @@ class NtlmInterceptorTest {
         }
     }
 
+    /**
+     * Only a 401 says that the request was not executed. Any other response may come from a request that was, which must
+     * not be sent again.
+     */
+    @Test
+    void executedRequestIsNotRepeated() throws Exception {
+        try (final var backend = new NtlmBackend(Behavior.OFFER_LOGIN_ON_SUCCESS)) {
+            assertEquals(200, send(startGateway(backend.getPort()), "POST", "data"));
+
+            assertEquals(List.of(0), backend.getMessageTypes());
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"GET,", "POST, data"})
     void wrongPasswordIsAnsweredWith401(final String method, final String body) throws Exception {
@@ -283,6 +296,8 @@ class NtlmInterceptorTest {
         LOGIN_PER_CONNECTION,
         LOGIN_PER_REQUEST,
         REJECT_LOGIN,
+        /** Executes a request without credentials, but offers NTLM in the response. */
+        OFFER_LOGIN_ON_SUCCESS,
         MISSING_CHALLENGE, CLOSE_AFTER_CHALLENGE, MALFORMED_NEGOTIATE_RESPONSE, MALFORMED_AUTHENTICATE_RESPONSE
     }
 
@@ -392,6 +407,8 @@ class NtlmInterceptorTest {
                 return "HTTP/1.1 401 Unauthorized\r\nContent-Length: invalid\r\n\r\n";
             if (granted)
                 return response("200 OK", "Content-Type: text/plain", "authenticated", head);
+            if (type == 0 && behavior == Behavior.OFFER_LOGIN_ON_SUCCESS)
+                return response("200 OK", "WWW-Authenticate: NTLM", "executed", head);
             if (type != 1 || behavior == Behavior.MISSING_CHALLENGE)
                 return response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);
             if (behavior == Behavior.CLOSE_AFTER_CHALLENGE)

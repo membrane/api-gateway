@@ -49,7 +49,8 @@ import static com.predic8.membrane.core.interceptor.Outcome.*;
  * without supporting NTLM. The client sends the credentials in header fields.
  * <p>
  * To repeat a request with a body, Membrane needs a copy of the body. With <code>retries: 0</code> it does not keep one,
- * so such a request is answered with a <code>502</code> if the backend asks for NTLM.
+ * so such a request is answered with a <code>502</code> if the backend asks for NTLM, unless another plugin has read the
+ * body before.
  * </p>
  * @topic 3. Security and Validation
  * @yaml
@@ -101,6 +102,10 @@ public class NtlmInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
+        // Only a 401 says that the request was not executed (RFC 9110, section 15.5.2), so that it can be repeated.
+        if (exc.getResponse().getStatusCode() != 401)
+            return CONTINUE;
+
         if (exc.getResponseDestination() == null || exc.getResponse().getHeader().getWwwAuthenticate() == null)
             return CONTINUE;
 
