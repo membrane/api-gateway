@@ -94,6 +94,6 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 * Access logs
 * Structured JSON logs
 
-## [API Testing](api-testing)
+## [API Testing](../tutorials/misc)
   
 * API Greasing

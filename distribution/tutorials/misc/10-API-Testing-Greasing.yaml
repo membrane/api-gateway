@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: API Testing - Greasing
+#
+# Adding a field to a JSON response should not break clients. Greasing puts that to the test:
+# it adds an unknown field and shuffles the field order.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 10-API-Testing-Greasing.yaml
+#       Windows:
+#         run-docker.cmd -c 10-API-Testing-Greasing.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 10-API-Testing-Greasing.yaml
+#       Windows:
+#         membrane.cmd -c 10-API-Testing-Greasing.yaml
+#
+# 2.) Call the API a few times:
+#     curl -i localhost:2000
+#
+#     HTTP/1.1 200 OK
+#     ...
+#     X-Grease: JSON fields shuffled, Added random JSON fields
+#
+#     {"name":"Mango","grease":"Field added by Membrane's Grease plugin","price":2.79,"id":7}
+
+api:
+  port: 2000
+  flow:
+    - response:
+        - greaser:
+            rate: "0.6" # Modifies about 60% of the responses, leaves the other 40% as they are
+            strategies:
+              - greaseJson:
+                  shuffleFields: true
+                  additionalProperties: true
+    - request:
+      - static:
+          contentType: application/json
+          src: |
+            {"id": 7, "name": "Mango", "price": 2.79}
+      - return:
+          status: 200
+
+# NOTE: To test your own clients, remove the request block and add a target next to flow.
+#   To test how a backend copes with greased requests, put the greaser in a request block instead.
+#
+# See also:
+#  - Reference: https://www.membrane-api.io/docs/current/greaser.html

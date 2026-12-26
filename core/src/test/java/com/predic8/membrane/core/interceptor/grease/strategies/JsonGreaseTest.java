@@ -20,10 +20,14 @@ import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.charset.StandardCharsets;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static com.predic8.membrane.core.interceptor.grease.GreaseInterceptor.X_GREASE;
+import static java.time.Duration.ofSeconds;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class JsonGreaseTest {
@@ -93,6 +97,129 @@ public class JsonGreaseTest {
         ObjectNode json = (ObjectNode) objectMapper.readTree(applied.getBodyAsStringDecoded());
         assertEquals("New York", json.get("city").asText());
         assertEquals(31415, json.get("country").get("population").asInt());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{}",
+            "{\"id\":7}",
+            "{\"address\":{}}",
+            "{\"items\":[{}]}"
+    })
+    void shuffleKeepsObjectsWithFewerThanTwoFields(String json) throws Exception {
+        final var node = (ObjectNode) objectMapper.readTree(json);
+        assertTimeoutPreemptively(ofSeconds(2), () -> JsonGrease.processJson(node, JsonGrease::shuffleNodeFields));
+        assertEquals(json, node.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[]",
+            "[1, [2]]",
+            "42",
+            "\"Mango\"",
+            "null",
+            "",
+            "{ invalid",
+            "{\"id\":7} {\"id\":8}"
+    })
+    void leavesJsonWithoutObjectsUnchanged(String body) {
+        assertUnchanged(body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[{\"id\":7}]",
+            "[[{\"id\":7}]]",
+            "{\"rows\":[[{\"id\":7}]]}"
+    })
+    void greasesObjectsInArrays(String body) {
+        jsonGrease.setShuffleFields(false);
+        msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
+        msg.getHeader().setContentType(APPLICATION_JSON);
+        final var result = jsonGrease.apply(msg);
+        assertTrue(result.getBodyAsStringDecoded().contains("{\"id\":7,\"grease\":"));
+        assertEquals("Added random JSON fields", result.getHeader().getFirstValue(X_GREASE));
+    }
+
+    @Test
+    void noHeaderWhenShuffleHasNothingToChange() {
+        jsonGrease.setAdditionalProperties(false);
+        assertUnchanged("{ \"id\": 7 }");
+    }
+
+    @Test
+    void noHeaderWhenNothingIsEnabled() {
+        jsonGrease.setAdditionalProperties(false);
+        jsonGrease.setShuffleFields(false);
+        assertUnchanged("{ \"id\": 7, \"name\": \"Mango\" }");
+    }
+
+    @Test
+    void headerWhenObjectIsChanged() {
+        msg.setBody(new Body(getJsonBytes()));
+        msg.getHeader().setContentType(APPLICATION_JSON);
+        assertEquals("JSON fields shuffled, Added random JSON fields", jsonGrease.apply(msg).getHeader().getFirstValue(X_GREASE));
+    }
+
+    @Test
+    void leavesNumberWithExponentOutOfRangeUnchanged() {
+        assertUnchanged("{\"id\":7,\"n\":1e-2147483648}");
+    }
+
+    @Test
+    void keepsDecimalsAsSent() {
+        jsonGrease.setShuffleFields(false);
+        final var result = grease("""
+                [{"price":0.1234567890123456789,"x":100.0,"y":2.50}]""", APPLICATION_JSON);
+        assertTrue(result.getBodyAsStringDecoded().startsWith("""
+                [{"price":0.1234567890123456789,"x":100.0,"y":2.50,"""));
+    }
+
+    @Test
+    void keepsExistingGreaseField() {
+        jsonGrease.setShuffleFields(false);
+        final var result = grease("""
+                {"rows":[[{"grease":7,"id":1}]],"id":2}""", APPLICATION_JSON);
+        assertEquals("""
+                {"rows":[[{"grease":7,"id":1}]],"id":2,"grease":"Field added by Membrane's Grease plugin"}""",
+                result.getBodyAsStringDecoded());
+    }
+
+    @Test
+    void charsetMatchesTheRewrittenBody() {
+        final var result = grease("""
+                {"name":"l\\u00f6sche"}""", "application/hal+json; profile=\"https://example.com/profiles/a-long-profile-name\"; charset=ISO-8859-1");
+        assertTrue(result.getBodyAsStringDecoded().contains("lösche"));
+        final var contentType = result.getHeader().getContentType();
+        assertTrue(contentType.startsWith("application/hal+json;"));
+        assertTrue(contentType.contains("profile=\"https://example.com/profiles/a-long-profile-name\""));
+        assertFalse(contentType.contains("\n"));
+    }
+
+    @Test
+    void contentTypeWithoutCharsetIsKept() {
+        assertEquals(APPLICATION_JSON, grease("{\"id\":7}", APPLICATION_JSON).getHeader().getContentType());
+    }
+
+    @Test
+    void charsetOfUnchangedBodyIsKept() {
+        final var contentType = "application/json;charset=ISO-8859-1";
+        assertEquals(contentType, grease("[]", contentType).getHeader().getContentType());
+    }
+
+    private Message grease(String body, String contentType) {
+        msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
+        msg.getHeader().setContentType(contentType);
+        return jsonGrease.apply(msg);
+    }
+
+    private void assertUnchanged(String body) {
+        msg.setBody(new Body(body.getBytes(StandardCharsets.UTF_8)));
+        msg.getHeader().setContentType(APPLICATION_JSON);
+        final var result = jsonGrease.apply(msg);
+        assertEquals(body, result.getBodyAsStringDecoded());
+        assertNull(result.getHeader().getFirstValue(X_GREASE));
     }
 
     private byte @NotNull [] getJsonBytes() {

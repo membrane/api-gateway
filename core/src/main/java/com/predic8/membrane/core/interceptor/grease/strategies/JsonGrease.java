@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.*;
 import com.predic8.membrane.annot.*;
 import com.predic8.membrane.core.http.*;
+import jakarta.activation.MimeTypeParseException;
 import org.slf4j.*;
 
 import java.io.*;
@@ -26,6 +27,8 @@ import java.util.function.*;
 
 import static com.predic8.membrane.core.util.json.JsonReadLimits.limited;
 import static com.predic8.membrane.core.http.MimeType.isJson;
+import static com.predic8.membrane.core.util.json.JsonUtil.readJson;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 @MCElement(name = "greaseJson", component = false)
 public class JsonGrease extends Greaser {
@@ -37,21 +40,46 @@ public class JsonGrease extends Greaser {
     boolean additionalProperties = true;
 
     @Override
-    protected Message process(Message msg) {
+    protected boolean process(Message msg) {
         try {
-            ObjectNode json = (ObjectNode) om.get().readTree(msg.getBody().getContentAsStream());
+            final var json = readJson(msg);
+
+            // ObjectNode.equals() ignores the field order, so compare the serialized JSON
+            final var original = om.get().writeValueAsBytes(json);
             if (additionalProperties) {
                 processJson(json, JsonGrease::injectField);
             }
             if (shuffleFields) {
                 processJson(json, JsonGrease::shuffleNodeFields);
             }
-            msg.setBodyContent(om.get().writeValueAsBytes(json));
+            final var greased = om.get().writeValueAsBytes(json);
+            if (Arrays.equals(original, greased))
+                return false;
 
-            return msg;
+            msg.setBodyContent(greased);
+            correctCharset(msg);
+            return true;
         } catch (IOException e) {
             log.info("Failed to read JSON body ", e);
-            return msg;
+            return false;
+        }
+    }
+
+    /**
+     * The rewritten body is UTF-8. A charset that says something else would make receivers that use it misread the
+     * body. A missing charset stays missing: JSON defines none (RFC 8259, section 11).
+     */
+    private static void correctCharset(Message msg) {
+        final var declared = msg.getHeader().getCharset();
+        if (declared == null || declared.equalsIgnoreCase(UTF_8.name()))
+            return;
+        try {
+            // Unlike Jakarta Mail's ContentType, this does not fold long values into several lines
+            final var contentType = new jakarta.activation.MimeType(msg.getHeader().getContentType());
+            contentType.setParameter("charset", UTF_8.name());
+            msg.getHeader().setContentType(contentType.toString());
+        } catch (MimeTypeParseException e) {
+            log.debug("Not correcting the charset of unparseable Content-Type {}", msg.getHeader().getContentType());
         }
     }
 
@@ -68,27 +96,24 @@ public class JsonGrease extends Greaser {
     }
 
     static private void injectField(ObjectNode node) {
-        node.put("grease", "Field added by Membrane's Grease plugin");
+        // Keep a field of the application that has the same name
+        if (!node.has("grease"))
+            node.put("grease", "Field added by Membrane's Grease plugin");
     }
 
-    static void processJson(ObjectNode jsonNode, Consumer<ObjectNode> action) {
-        action.accept(jsonNode);
-        jsonNode.fieldNames().forEachRemaining(fieldName -> {
-            JsonNode childNode = jsonNode.get(fieldName);
-            if (childNode.isObject()) {
-                processJson((ObjectNode) childNode, action);
-            } else if (childNode.isArray()) {
-                ArrayNode arrayNode = (ArrayNode) childNode;
-                arrayNode.forEach(arrayElement -> {
-                    if (arrayElement.isObject()) {
-                        processJson((ObjectNode) arrayElement, action);
-                    }
-                });
-            }
-        });
+    /**
+     * Applies the action to every object in the JSON, including objects in arrays.
+     */
+    static void processJson(JsonNode node, Consumer<ObjectNode> action) {
+        if (node instanceof ObjectNode object)
+            action.accept(object);
+        node.forEach(child -> processJson(child, action));
     }
 
     static void shuffleNodeFields(ObjectNode objectNode) {
+        // With fewer than two fields there is no other order
+        if (objectNode.size() < 2)
+            return;
         List<String> fieldsOrdered = new ArrayList<>();
         objectNode.fieldNames().forEachRemaining(fieldsOrdered::add);
         List<String> fields = new ArrayList<>(fieldsOrdered);
