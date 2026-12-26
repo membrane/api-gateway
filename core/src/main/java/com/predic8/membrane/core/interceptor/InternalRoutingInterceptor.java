@@ -27,6 +27,8 @@ import java.net.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbort;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
 
@@ -63,6 +65,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         } catch (Exception e) {
             String detail = "Could not invoke request handler for internal route.";
             log.error(detail, e); // Most should be handled inside the interceptors
+            recordAbortionReason(exchange, e);
             internal(router.getConfiguration().isProduction(),getDisplayName())
                     .flow(Flow.REQUEST)
                     .detail(detail)
@@ -138,12 +141,15 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
 
             try {
                 Outcome o = interceptor.handleRequest(exchange);
+                if (o == ABORT)
+                    recordAbort(exchange, interceptor, Flow.REQUEST);
                 if (o == RETURN || o == ABORT) {
                     return o;
                 }
                 backInterceptors.add(interceptor);
             } catch (Throwable t) {
                 log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), t.getMessage());
+                recordAbortionReason(exchange, t);
                 return ABORT;
             }
         }

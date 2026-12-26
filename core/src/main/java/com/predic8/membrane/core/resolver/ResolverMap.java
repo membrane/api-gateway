@@ -166,6 +166,11 @@ public class ResolverMap implements Cloneable, Resolver {
      */
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:[/\\\\]");
 
+    /**
+     * A file URI with a Windows drive in the place of the host, e.g. "file://C:/schemas/a.xsd".
+     */
+    private static final Pattern DRIVE_AS_HOST = Pattern.compile("^file://(?=[a-zA-Z]:/)");
+
     static boolean hasScheme(String location) {
         return SCHEME.matcher(location).find();
     }
@@ -319,13 +324,21 @@ public class ResolverMap implements Cloneable, Resolver {
         return getSchemaResolver("file:");
     }
 
+    /**
+     * Turns "file://C:/schemas/a.xsd" into "file:///C:/schemas/a.xsd". {@link URI} reads the "C:" of the first form
+     * as a host with an empty port and drops the colon when it resolves a relative reference.
+     */
+    private static String driveToPath(String uri) {
+        return DRIVE_AS_HOST.matcher(uri).replaceFirst("file:///");
+    }
+
     public LSResourceResolver toLSResourceResolver() {
         return (type, namespaceURI, publicId, systemId, baseURI) -> {
             if (systemId == null)
                 return null;
             try {
                 if (!systemId.contains("://"))
-                    systemId = new URI(baseURI).resolve(systemId).toString();
+                    systemId = new URI(driveToPath(baseURI)).resolve(systemId).toString();
                 return new LSInputImpl(publicId, systemId, resolve(systemId));
             } catch (Exception e) {
                 throw new RuntimeException(e);
