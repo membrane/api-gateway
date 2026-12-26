@@ -40,10 +40,9 @@ api:
     - response:
         - log:
             message: "Response flow: ${statusCode}"
-    # The division by zero aborts the flow
     - setProperty:
         name: result
-        value: ${1/0}
+        value: ${1/0}     # The division by zero aborts the flow
     - return:
         status: 200
 

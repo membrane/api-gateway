@@ -3,7 +3,8 @@
 # Tutorial: Problem Details
 #
 # When something fails in the gateway, Membrane answers with a problem details document
-# (RFC 7807). In development mode it contains details that clients should not see.
+# (RFC 7807). In development mode, the document includes internal details that should not be
+# exposed in production.
 #
 # 1.) Start Membrane:
 #     Linux/Mac:
@@ -36,7 +37,8 @@ api:
     # Does not exist, to provoke an error
     url: http://localhost:29999
 
-# NOTE: Always enable production mode on systems that are reachable by clients.
+# NOTE: Set production to true on every gateway that clients can reach. Otherwise, error
+# responses can expose internal details such as backend addresses.
 #
 # See also:
 #  - 30-Custom-Error-Messages.yaml to replace the document with your own message

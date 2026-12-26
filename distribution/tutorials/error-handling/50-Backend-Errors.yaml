@@ -3,7 +3,7 @@
 # Tutorial: Backend Errors
 #
 # An error status sent by the backend does not abort the flow. It is an ordinary response,
-# so handle it in a response block. Here every backend error gets the same JSON format.
+# so handle it in a response block. In a global block, it applies to all APIs.
 #
 # 1.) Start Membrane:
 #     Linux/Mac:
@@ -11,8 +11,8 @@
 #     Windows:
 #       membrane.cmd -c 50-Backend-Errors.yaml
 #
-# 2.) Call a backend that fails with plain text:
-#     curl -i localhost:2000/text
+# 2.) Let the backend fail with status 500. apibin.io returns the status you ask for:
+#     curl -i "localhost:2000/?status=500"
 #
 #     HTTP/1.1 500 Internal Server Error
 #
@@ -21,84 +21,47 @@
 #       "message": "The backend reported an error."
 #     }
 #
-# 3.) Call a backend that fails with XML. The message is taken from its body:
-#     curl -i localhost:2000/xml
+# 3.) Let the backend answer with status 404:
+#     curl -i "localhost:2000/?status=404"
+#
+#     HTTP/1.1 404 Not Found
 #
 #     {
 #       "status": 404,
-#       "message": "Unknown article"
+#       "message": "The resource does not exist."
 #     }
 #
-# 4.) Call a backend that succeeds:
-#     curl -i localhost:2000/ok
+# 4.) Without an error, the response is not changed:
+#     curl -i localhost:2000
 
+global:
+  - response:
+      - if:
+          test: statusCode == 404
+          flow:
+            - template:
+                contentType: application/json
+                src: |
+                  {
+                    "status": 404,
+                    "message": "The resource does not exist."
+                  }
+      - if:
+          test: statusCode >= 500
+          flow:
+            - template:
+                contentType: application/json
+                src: |
+                  {
+                    "status": ${statusCode},
+                    "message": "The backend reported an error."
+                  }
+
+---
 api:
-  name: Gateway
   port: 2000
-  flow:
-    - response:
-        - if:
-            test: statusCode >= 400
-            flow:
-              - choose:
-                  - case:
-                      test: isXML()
-                      flow:
-                        - template:
-                            contentType: application/json
-                            src: |
-                              {
-                                "status": ${statusCode},
-                                "message": ${xpath('/failure/description')}
-                              }
-                  - otherwise:
-                      - template:
-                          contentType: application/json
-                          src: |
-                            {
-                              "status": ${statusCode},
-                              "message": "The backend reported an error."
-                            }
   target:
-    url: http://localhost:3000
-
----
-api:
-  name: Backend failing with plain text
-  port: 3000
-  path:
-    uri: /text
-  flow:
-    - static:
-        contentType: text/plain
-        src: NullPointerException in OrderService.java:42
-    - return:
-        status: 500
-
----
-api:
-  name: Backend failing with XML
-  port: 3000
-  path:
-    uri: /xml
-  flow:
-    - static:
-        contentType: application/xml
-        src: <failure><description>Unknown article</description></failure>
-    - return:
-        status: 404
-
----
-api:
-  name: Working backend
-  port: 3000
-  path:
-    uri: /ok
-  flow:
-    - static:
-        src: Success!
-    - return:
-        status: 200
+    url: https://apibin.io
 
 # See also:
 #  - 70-Backend-Not-Reachable.yaml for backends that do not answer at all

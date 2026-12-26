@@ -38,8 +38,8 @@ api:
                   src: <error>${xpath('//faultstring/text()')}</error>
               - groovy:
                   src: |
-                    exc.response.statusCode = 500
-                    exc.response.statusMessage = "Internal Server Error"
+                    response.statusCode = 500
+                    response.statusMessage = "Internal Server Error"
                     CONTINUE
     - sampleSoapService: {}
 

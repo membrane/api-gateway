@@ -28,13 +28,13 @@ public class BackendErrorsTutorialTest extends AbstractErrorHandlingTutorialTest
     }
 
     @Test
-    void plainTextError() {
-        assertError("/text", 500, "The backend reported an error.");
+    void internalServerError() {
+        assertError(500, "The backend reported an error.");
     }
 
     @Test
-    void xmlErrorKeepsItsMessage() {
-        assertError("/xml", 404, "Unknown article");
+    void notFound() {
+        assertError(404, "The resource does not exist.");
     }
 
     @Test
@@ -42,18 +42,18 @@ public class BackendErrorsTutorialTest extends AbstractErrorHandlingTutorialTest
         // @formatter:off
         given()
         .when()
-            .get(LOCALHOST_2000 + "/ok")
+            .get(LOCALHOST_2000)
         .then()
             .statusCode(200)
-            .body(equalTo("Success!"));
+            .body("api", equalTo("apibin"));
         // @formatter:on
     }
 
-    private static void assertError(String path, int status, String message) {
+    private static void assertError(int status, String message) {
         // @formatter:off
         given()
         .when()
-            .get(LOCALHOST_2000 + path)
+            .get(LOCALHOST_2000 + "/?status=" + status)
         .then()
             .statusCode(status)
             .contentType(JSON)
