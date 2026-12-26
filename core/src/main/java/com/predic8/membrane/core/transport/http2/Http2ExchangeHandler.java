@@ -113,6 +113,8 @@ public class Http2ExchangeHandler implements Runnable {
             log.error("", e);
         } finally {
             closeConnections();
+            // Orphaned when an exception skipped its release with the response body, like in HttpServerHandler
+            exchange.closeTargetConnection();
             exchange.detach();
             updateThreadName(false);
         }
@@ -148,7 +150,6 @@ public class Http2ExchangeHandler implements Runnable {
             log.debug("Aborted");
             exchange.finishExchange(true, e.getMessage());
 
-            removeBodyFromBuffer();
             writeResponse(exchange.getResponse());
 
             log.debug("exchange set aborted");
@@ -156,7 +157,6 @@ public class Http2ExchangeHandler implements Runnable {
         }
 
         try {
-            removeBodyFromBuffer();
             writeResponse(exchange.getResponse());
             exchange.setCompleted();
             log.debug("exchange set completed");
@@ -214,6 +214,8 @@ public class Http2ExchangeHandler implements Runnable {
     protected void writeResponse(Response response) throws Exception {
         var res = response;
         var replaced = false;
+        // E.g. a plugin answered without reading the request body: the client may still be sending it.
+        streamInfo.resetPeerAfterEndStream();
         try {
             try {
                 sendHeaders(res);
@@ -429,10 +431,6 @@ public class Http2ExchangeHandler implements Runnable {
 
     private static boolean isLast(byte[] buffer, int maxFrameSize, int offset) {
         return offset + maxFrameSize >= buffer.length;
-    }
-
-    private void removeBodyFromBuffer() {
-        // TODO: is there anything to do here?
     }
 
     private void closeConnections() {

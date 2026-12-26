@@ -21,6 +21,7 @@ import com.predic8.membrane.core.interceptor.Outcome;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbort;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -52,6 +53,8 @@ public class RequestInterceptor extends AbstractFlowWithChildrenInterceptor {
             log.debug("Invoking handler: {} on exchange: {}", i.getDisplayName(), exc);
             try {
                 Outcome o = i.handleRequest(exc);
+                if (o == ABORT)
+                    recordAbort(exc, i, REQUEST);
                 // Get out on RETURN and ABORT
                 if (o != CONTINUE)
                     return o;

@@ -116,7 +116,9 @@ public class HttpClientConfiguration implements ApplicationContextAware {
     }
 
     /**
-     * @description Credentials sent as HTTP Basic Authentication with every outgoing request.
+     * @description Credentials sent as HTTP Basic Authentication with every outgoing request. A <code>soapProxy</code>
+     * that loads its WSDL and the documents it references sends them only to the origin of the WSDL and to its
+     * <code>credentialOrigins</code>.
      */
     @MCChildElement(order = 3)
     public void setAuthentication(AuthenticationConfiguration authentication) {
@@ -190,6 +192,30 @@ public class HttpClientConfiguration implements ApplicationContextAware {
     @MCAttribute
     public void setAdjustHostHeader(boolean adjustHostHeader) {
         this.adjustHostHeader = adjustHostHeader;
+    }
+
+    /**
+     * True if requests carry something that identifies Membrane to the destination: Basic Authentication or a client
+     * certificate. The credentials for the proxy don't count, they are sent only to the proxy.
+     */
+    public boolean hasCredentials() {
+        return authentication != null || (sslParser != null && sslParser.hasIdentity());
+    }
+
+    /**
+     * Copy without {@link #hasCredentials() credentials} for the destination. All other settings, including the trusted
+     * certificates and the proxy with its credentials, are shared with this configuration.
+     */
+    public HttpClientConfiguration withoutCredentials() {
+        final var copy = new HttpClientConfiguration();
+        copy.connection = connection;
+        copy.proxy = proxy;
+        copy.sslParser = sslParser != null ? sslParser.withoutIdentity() : null;
+        copy.baseLocation = baseLocation;
+        copy.adjustHostHeader = adjustHostHeader;
+        copy.useExperimentalHttp2 = useExperimentalHttp2;
+        copy.retryHandler = retryHandler;
+        return copy;
     }
 
     @Override

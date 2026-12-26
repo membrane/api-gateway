@@ -30,6 +30,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -157,6 +158,123 @@ class Http2LogicTest {
         final var goaway = firstFrame(out.toByteArray(), 0x7);
         assertNotNull(goaway, "GOAWAY is sent.");
         assertArrayEquals(new byte[]{0, 0, 0, 1, 0, 0, 0, 0x6}, goaway, "Last stream id 1, FRAME_SIZE_ERROR.");
+    }
+
+    /**
+     * A stream id the client skipped was never opened: HEADERS for it are an unexpected stream identifier, a connection
+     * error of type PROTOCOL_ERROR (RFC 9113 §5.1.1), not frames still in flight for a stream we closed.
+     */
+    @Test
+    void headersOnSkippedStreamIdAreProtocolError() throws Exception {
+        final var encoder = new Encoder(4096);
+        final var in = new ByteArrayOutputStream();
+        in.write(headersFrame(3, true, encoder, withGet()));
+        in.write(headersFrame(1, true, encoder, withGet()));
+        final var out = new ByteArrayOutputStream();
+        final var logic = new Http2Logic(EXECUTOR, new Socket(), new ByteArrayInputStream(in.toByteArray()), new BufferedOutputStream(out), false, new RecordingHandler());
+        logic.init();
+
+        assertThrows(FatalConnectionException.class, logic::handle);
+
+        final var goaway = firstFrame(out.toByteArray(), 0x7);
+        assertNotNull(goaway, "GOAWAY is sent.");
+        assertArrayEquals(new byte[]{0, 0, 0, 3, 0, 0, 0, 0x1}, goaway, "Last stream id 3, PROTOCOL_ERROR.");
+    }
+
+    /**
+     * The END_STREAM of a request without a body is processed before the exchange starts. Otherwise a fast response
+     * finds the client's side still open, and the stream is reset with NO_ERROR although the request is complete.
+     */
+    @Test
+    void endStreamIsProcessedBeforeTheExchangeStarts() throws Exception {
+        final var states = new ArrayList<StreamState>();
+        final var resets = new ArrayList<Boolean>();
+        final var logic = createLogic(headersFrame(true, new Encoder(4096), withGet()), new RecordingHandler() {
+            @Override
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+                states.add(streamInfo.getState());
+                // The response is written completely before handleExchange() returns
+                streamInfo.resetPeerAfterEndStream();
+                streamInfo.sendEndStream();
+                resets.add(streamInfo.closeForResetAfterEndStream());
+            }
+        });
+
+        assertThrows(EndOfStreamException.class, logic::handle);
+
+        assertEquals(List.of(StreamState.HALF_CLOSED_REMOTE), states);
+        assertEquals(List.of(false), resets, "No RST_STREAM(NO_ERROR) for a complete request.");
+    }
+
+    /** A peer that keeps sending header blocks on a stream we reset would occupy the receiver. */
+    @Test
+    void tooManyHeaderBlocksOnAStreamWeResetCloseTheConnection() throws Exception {
+        assertThrows(FatalConnectionException.class, () -> headersAfterOurReset(Http2Logic.MAX_LATE_HEADER_BLOCKS + 1, false).handle());
+    }
+
+    @Test
+    void headerBlocksOnAStreamWeResetUpToTheLimitAreIgnored() throws Exception {
+        assertThrows(EndOfStreamException.class, () -> headersAfterOurReset(Http2Logic.MAX_LATE_HEADER_BLOCKS, false).handle());
+    }
+
+    @Test
+    void headersAfterEndStreamOnAStreamWeResetAreAConnectionError() throws Exception {
+        assertThrows(EndOfStreamException.class, () -> headersAfterOurReset(1, true).handle());
+        assertThrows(FatalConnectionException.class, () -> headersAfterOurReset(2, true).handle());
+    }
+
+    /** E.g. many calls are cancelled at once: a late header block must not fail the other streams of the connection. */
+    @Test
+    void lateHeaderBlockOnAStreamDroppedFromTheResetHistoryIsIgnored() throws Exception {
+        final var streamIds = new ArrayList<Integer>();
+        final var newStreamId = 2 * FrameSender.MAX_REMEMBERED_RESETS + 3;
+
+        assertThrows(EndOfStreamException.class, () -> headersAfterManyResets(1, streamIds).handle());
+
+        assertEquals(newStreamId, streamIds.getLast(), "The connection still accepts requests.");
+    }
+
+    @Test
+    void tooManyHeaderBlocksOnStreamsDroppedFromTheResetHistoryCloseTheConnection() throws Exception {
+        assertThrows(EndOfStreamException.class, () -> headersAfterManyResets(Http2Logic.MAX_LATE_HEADER_BLOCKS, new ArrayList<>()).handle());
+        assertThrows(FatalConnectionException.class, () -> headersAfterManyResets(Http2Logic.MAX_LATE_HEADER_BLOCKS + 1, new ArrayList<>()).handle());
+    }
+
+    /**
+     * One request more than the reset history holds, each reset at once, followed by header blocks on the first stream
+     * and a new request.
+     */
+    private static Http2Logic headersAfterManyResets(int blocks, List<Integer> streamIds) throws IOException {
+        final var encoder = new Encoder(4096);
+        final var in = new ByteArrayOutputStream();
+        final var requests = FrameSender.MAX_REMEMBERED_RESETS + 1;
+        for (var i = 0; i < requests; i++)
+            in.write(headersFrame(2 * i + 1, false, encoder, withGet()));
+        for (var i = 0; i < blocks; i++)
+            in.write(headersFrame(1, false, encoder, "x-late", "a"));
+        in.write(headersFrame(2 * requests + 1, false, encoder, withGet()));
+        return createLogic(in.toByteArray(), new RecordingHandler() {
+            @Override
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+                streamIds.add(streamInfo.getStreamId());
+                streamInfo.sendRstStream();
+            }
+        });
+    }
+
+    /** A request whose stream we reset at once, followed by header blocks on that stream. */
+    private static Http2Logic headersAfterOurReset(int blocks, boolean endStream) throws IOException {
+        final var encoder = new Encoder(4096);
+        final var in = new ByteArrayOutputStream();
+        in.write(headersFrame(1, false, encoder, withGet()));
+        for (var i = 0; i < blocks; i++)
+            in.write(headersFrame(1, endStream, encoder, "x-late", "a"));
+        return createLogic(in.toByteArray(), new RecordingHandler() {
+            @Override
+            public void handleExchange(StreamInfo streamInfo, Message message, boolean showSSLExceptions, String remoteAddr) {
+                streamInfo.sendRstStream();
+            }
+        });
     }
 
     /** The payload of the first frame of the given type in the output, or null. */

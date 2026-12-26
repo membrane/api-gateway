@@ -88,7 +88,7 @@ public class SpringInterceptor extends AbstractInterceptor implements Applicatio
 		super.init();
 		if (refid != null)
 			i = (Interceptor) ac.getBean(refid);
-		i.init(router);
+		i.init(router, proxy);
 	}
 
 	public Interceptor getInner() {

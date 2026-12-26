@@ -27,6 +27,7 @@ import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.expression.spel.SpelEvaluationException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.http.Response.ok;
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -265,6 +267,7 @@ class JmsProducerInterceptorTest {
         final var exc = post("/orders").body("{}").buildExchange();
         assertEquals(ABORT, i.handleRequest(exc));
         assertEquals(500, exc.getResponse().getStatusCode());
+        assertInstanceOf(SpelEvaluationException.class, exc.getProperty(ABORTION_REASON));
         assertNull(producer.exchange);
     }
 
@@ -361,6 +364,7 @@ class JmsProducerInterceptorTest {
         final var exc = post("/orders").body("{}").buildExchange();
         assertEquals(ABORT, i.handleRequest(exc));
         assertEquals(500, exc.getResponse().getStatusCode());
+        assertSame(producer.failure, exc.getProperty(ABORTION_REASON));
     }
 
     @Test
