@@ -210,6 +210,8 @@ public class Http2Client implements Runnable, AutoCloseable {
 
             final var streamInfo = logic.openStream(streamId);
             streamOpened = true;
+            // Before the request is sent, so it is set when the response arrives
+            streamInfo.setHeadRequest("HEAD".equals(exc.getRequest().getMethod()));
 
             try {
                 logic.sender.send(streamId, (encoder, peerSettings) -> createHeadersFrames(exc.getRequest(), exc.getRequest().getHeader(), streamId, encoder, peerSettings, false));

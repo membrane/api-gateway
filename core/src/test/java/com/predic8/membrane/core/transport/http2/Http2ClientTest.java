@@ -23,6 +23,7 @@ import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.twitter.hpack.Encoder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
@@ -164,20 +165,36 @@ class Http2ClientTest {
     }
 
     /**
-     * DATA beyond the receive window, here even before the response headers, resets the stream with FLOW_CONTROL_ERROR
-     * (RFC 9113 §6.9.1). No response will arrive then, so the call fails. 8 frames exceed the 131070 bytes announced.
+     * DATA beyond the receive window resets the stream with FLOW_CONTROL_ERROR (RFC 9113 §6.9.1), and the body read
+     * fails. 8 frames exceed the 131070 bytes announced.
      */
     @Test
-    void dataBeyondTheWindowFailsCall() throws Exception {
-        final var e = assertPendingCallFails((client, peer) -> {
-            for (int i = 0; i < 8; i++) {
-                peer.getOutputStream().write(new byte[]{0, 0x40, 0, TYPE_DATA, 0, 0, 0, 0, 1});
-                peer.getOutputStream().write(new byte[16384]);
+    void dataBeyondTheWindowFailsBodyRead() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(RESPONSE_HEADERS_200);
+                for (int i = 0; i < 8; i++) {
+                    peer.getOutputStream().write(new byte[]{0, 0x40, 0, TYPE_DATA, 0, 0, 0, 0, 1});
+                    peer.getOutputStream().write(new byte[16384]);
+                }
+                peer.getOutputStream().flush();
+                assertEquals(ERROR_FLOW_CONTROL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                final var e = assertThrows(ReadingBodyException.class, response::getBodyAsStringDecoded);
+                assertTrue(e.getCause().getMessage().contains("flow-control window"), e.getCause().getMessage());
             }
-            peer.getOutputStream().flush();
-            assertEquals(ERROR_FLOW_CONTROL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
-        });
-        assertTrue(e.getMessage().contains("flow-control window"), e.getMessage());
+        } finally {
+            router.stop();
+        }
     }
 
     /**
@@ -822,6 +839,235 @@ class Http2ClientTest {
     }
 
     /**
+     * Connection-specific fields make a response malformed, as they do a request (RFC 9113 §8.2.2). A
+     * transfer-encoding would otherwise decide how the response is framed when it is forwarded over HTTP/1.1.
+     */
+    @ParameterizedTest(name = "{0}: {1}")
+    @CsvSource({"transfer-encoding, gzip", "transfer-encoding, chunked", "connection, close", "keep-alive, timeout=5",
+            "proxy-connection, keep-alive", "upgrade, h2c", "te, gzip", "te, trailers"})
+    void connectionSpecificResponseFieldFailsOnlyItsCall(String name, String value) throws Exception {
+        malformedResponseFailsOnlyItsCall(":status", "200", name, value);
+    }
+
+    @Test
+    void invalidResponseContentLengthFailsOnlyItsCall() throws Exception {
+        malformedResponseFailsOnlyItsCall(":status", "200", "content-length", "abc");
+    }
+
+    @Test
+    void conflictingResponseContentLengthsFailOnlyItsCall() throws Exception {
+        malformedResponseFailsOnlyItsCall(":status", "200", "content-length", "1", "content-length", "2");
+    }
+
+    /** A response that ends with its headers carries no content, so it must not declare any (RFC 9113 §8.1.1). */
+    @Test
+    void responseDeclaringContentButEndingWithItsHeadersFailsOnlyItsCall() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(headersFrame(1, 0x5, new Encoder(4096), ":status", "200", "content-length", "2"));
+                peer.getOutputStream().flush();
+
+                final var e = assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                final var cause = assertInstanceOf(IOException.class, e.getCause().getCause());
+                assertTrue(cause.getMessage().contains("malformed"), cause.getMessage());
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /** The DATA of a response must add up to its content-length, as for a request (RFC 9113 §8.1.1). */
+    @ParameterizedTest(name = "content-length: {0}")
+    @ValueSource(strings = {"1", "3"})
+    void responseBodyNotMatchingContentLengthFailsBodyRead(String contentLength) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(headersFrame(1, 0x4, new Encoder(4096), ":status", "200", "content-length", contentLength));
+                peer.getOutputStream().write(dataFrame(1, true, "ab"));
+                peer.getOutputStream().flush();
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                final var e = assertThrows(ReadingBodyException.class, response::getBodyAsStringDecoded);
+                assertTrue(e.getCause().getMessage().contains("content-length"), e.getCause().getMessage());
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A trailer still in flight when its stream was reset for exceeding the content-length, processed after the frame
+     * sender removed the stream. It is dropped (RFC 9113 §5.1), and a concurrent call on the connection succeeds.
+     */
+    @Test
+    void trailerAfterResetForContentLengthDoesNotAffectConcurrentCall() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var encoder = new Encoder(4096);
+                final var first = callAsync(client);
+                readUntilRequestHeaders(peer);
+                final var second = callAsync(client);
+                readUntilFrame(peer.getInputStream(), TYPE_HEADERS);
+
+                peer.getOutputStream().write(headersFrame(1, 0x4, encoder, ":status", "200", "content-length", "1"));
+                peer.getOutputStream().write(dataFrame(1, false, "ab"));
+                peer.getOutputStream().flush();
+                assertThrows(ReadingBodyException.class, first.get(2, TimeUnit.SECONDS)::getBodyAsStringDecoded);
+                // The frame sender removes the stream before it writes the reset
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+
+                peer.getOutputStream().write(headersFrame(1, 0x5, encoder, "x-trailer", "a"));
+                // Refers to the dynamic table entry the dropped trailer added: decodable only if that block was decoded
+                peer.getOutputStream().write(headersFrame(3, 0x5, encoder, ":status", "200", "x-trailer", "a"));
+                peer.getOutputStream().flush();
+
+                final var secondResponse = second.get(2, TimeUnit.SECONDS);
+                assertEquals(200, secondResponse.getStatusCode());
+                assertEquals("a", secondResponse.getHeader().getFirstValue("x-trailer"));
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    @Test
+    void responseBodyMatchingContentLengthIsRead() throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(headersFrame(1, 0x4, new Encoder(4096), ":status", "200", "content-length", "2"));
+                peer.getOutputStream().write(dataFrame(1, true, "ab"));
+                peer.getOutputStream().flush();
+
+                assertEquals("ab", call.get(2, TimeUnit.SECONDS).getBodyAsStringDecoded());
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A response starts with its HEADERS, and an interim response carries no content (RFC 9113 §8.1). DATA before the
+     * final response would otherwise become part of its body, uncounted against its content-length.
+     */
+    @ParameterizedTest(name = "after interim response: {0}")
+    @ValueSource(booleans = {false, true})
+    void dataBeforeFinalResponseFailsCall(boolean afterInterimResponse) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var encoder = new Encoder(4096);
+                final var call = callAsync(client);
+
+                readUntilRequestHeaders(peer);
+                if (afterInterimResponse)
+                    peer.getOutputStream().write(headersFrame(1, 0x4, encoder, ":status", "103"));
+                peer.getOutputStream().write(DATA_1_AB);
+                peer.getOutputStream().write(headersFrame(1, 0x4, encoder, ":status", "200", "content-length", "2"));
+                peer.getOutputStream().write(dataFrame(1, true, "cd"));
+                peer.getOutputStream().flush();
+
+                assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /** A response without content must not carry any, whatever content-length it declares (RFC 9110 §6.4.1). */
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"HEAD, 200", "GET, 304", "GET, 204"})
+    void contentOnResponseWithoutContentFailsBodyRead(String method, String status) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client, get("http://localhost/").method(method).header("Host", "localhost").buildExchange());
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(headersFrame(1, 0x4, new Encoder(4096), ":status", status, "content-length", "5"));
+                peer.getOutputStream().write(dataFrame(1, true, "ab"));
+                peer.getOutputStream().flush();
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                assertThrows(ReadingBodyException.class, response::getBodyAsStringDecoded);
+                assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * A response to HEAD, a 204 and a 304 have no content, but may declare the content-length a GET would get
+     * (RFC 9113 §8.1.1, RFC 9110 §8.6). Their DATA, if any, is empty.
+     */
+    @ParameterizedTest(name = "{0} {1}, endStream={2}")
+    @CsvSource({"HEAD, 200, true", "HEAD, 200, false", "GET, 304, true", "GET, 304, false", "GET, 204, true"})
+    void responseWithoutContentMayDeclareContentLength(String method, String status, boolean endStream) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var call = callAsync(client, get("http://localhost/").method(method).header("Host", "localhost").buildExchange());
+
+                readUntilRequestHeaders(peer);
+                peer.getOutputStream().write(headersFrame(1, endStream ? 0x5 : 0x4, new Encoder(4096), ":status", status, "content-length", "5"));
+                if (!endStream)
+                    peer.getOutputStream().write(dataFrame(1, true, ""));
+                peer.getOutputStream().flush();
+
+                final var response = call.get(2, TimeUnit.SECONDS);
+                assertEquals(Integer.parseInt(status), response.getStatusCode());
+                assertEquals("", response.getBodyAsStringDecoded());
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
      * Answers the first call with a header block of the given fields, expects it to fail with a stream reset, and
      * checks that a second call on the same connection still works.
      */
@@ -1194,6 +1440,15 @@ class Http2ClientTest {
                 (byte) (streamId >>> 24), (byte) (streamId >>> 16), (byte) (streamId >>> 8), (byte) streamId});
         block.writeTo(frame);
         return frame.toByteArray();
+    }
+
+    private static byte[] dataFrame(int streamId, boolean endStream, String payload) {
+        final var bytes = payload.getBytes(US_ASCII);
+        final var frame = ByteBuffer.allocate(9 + bytes.length);
+        frame.put(new byte[]{(byte) (bytes.length >>> 16), (byte) (bytes.length >>> 8), (byte) bytes.length, TYPE_DATA,
+                (byte) (endStream ? FLAG_END_STREAM : 0), (byte) (streamId >>> 24), (byte) (streamId >>> 16), (byte) (streamId >>> 8), (byte) streamId});
+        frame.put(bytes);
+        return frame.array();
     }
 
     private static void awaitIdle(Http2Client client) throws InterruptedException {

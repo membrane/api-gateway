@@ -67,6 +67,8 @@ public class StreamInfo {
     private volatile boolean resetPeerAfterEndStream;
     @GuardedBy("this")
     private boolean closedByOurReset;
+    /** Whether the stream carries a HEAD request we sent, whose response has no content. */
+    private volatile boolean headRequest;
 
     public StreamInfo(int streamId, FrameSender sender, Settings peerSettings, Settings ourSettings) {
         this.streamId = streamId;
@@ -101,6 +103,14 @@ public class StreamInfo {
 
     void expectContentLength(long contentLength) {
         expectedContentLength = contentLength;
+    }
+
+    void setHeadRequest(boolean headRequest) {
+        this.headRequest = headRequest;
+    }
+
+    boolean isHeadRequest() {
+        return headRequest;
     }
 
     /**
