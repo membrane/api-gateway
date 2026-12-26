@@ -63,9 +63,6 @@ api:
 #       Use TLS for the API and the target: the headers contain the password, and
 #       Membrane forwards them to the backend.
 #
-#       Use this for GET and HEAD requests only: after the handshake, any other request
-#       is sent to the backend as a GET without a body.
-#
 # See also:
 #  - 10-Basic-Authentication.yaml for authenticating clients at the gateway
 #  - ../ssl-tls for TLS

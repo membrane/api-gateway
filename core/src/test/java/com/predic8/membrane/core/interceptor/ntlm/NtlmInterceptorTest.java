@@ -78,30 +78,62 @@ class NtlmInterceptorTest {
     }
 
     /**
-     * NTLM authenticates a connection: the backend accepts the authenticate message only on the connection that
-     * carried the negotiate message. A challenge without a body, i.e. to a HEAD request, has released its backend
-     * connection before the response flow runs, so the handshake must not depend on that connection.
+     * The backend executes the request that carries the authenticate message. So that one needs the method, the header
+     * fields and the body of the original request, on the connection that carried the negotiate message.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"GET", "HEAD"})
-    void handshakeRunsOnOneConnection(final String method) throws Exception {
+    @CsvSource({"GET,", "HEAD,", "DELETE,", "OPTIONS,", "POST, data", "PUT, data", "PATCH, data", "DELETE, data"})
+    void requestIsRepeatedOnTheAuthenticatedConnection(final String method, final String body) throws Exception {
+        try (final var backend = new NtlmBackend()) {
+            assertEquals(200, send(startGateway(backend.getPort()), method, body));
+
+            assertEquals(List.of(0, 1, 3), backend.getMessageTypes());
+            assertEquals(List.of(method, method, method), backend.getReceived().stream().map(Received::method).toList());
+            final var negotiate = backend.getReceived().get(1);
+            assertEquals("", negotiate.body());
+            final var request = backend.getReceived().get(2);
+            assertEquals(negotiate.connection(), request.connection());
+            assertEquals("kept", request.custom());
+            assertEquals(body == null ? "" : body, request.body());
+        }
+    }
+
+    /**
+     * Without retries no copy of the body is kept, so the request cannot be repeated. The client must not get a response
+     * that looks as if the request was executed.
+     */
+    @Test
+    void requestWithStreamedBodyFails() throws Exception {
+        router.getHttpClientConfig().getRetryHandler().setRetries(0);
         try (final var backend = new NtlmBackend()) {
             final var gatewayPort = startGateway(backend.getPort());
+            assertEquals(502, send(gatewayPort, "POST", "data"));
+            assertEquals(List.of(0), backend.getMessageTypes());
 
-            // @formatter:off
-            given()
-                .header("X-NTLM-User", "alice")
-                .header("X-NTLM-Pass", "secret")
-            .when()
-                .request(method, "http://localhost:%d/".formatted(gatewayPort))
-            .then()
-                .statusCode(200);
-            // @formatter:on
+            assertEquals(200, send(gatewayPort, "GET", null));
+        }
+    }
 
-            final var received = backend.getReceived();
-            assertEquals(List.of(0, 1, 3), received.stream().map(Received::ntlmMessageType).toList());
-            assertEquals(received.get(1).connection(), received.get(2).connection());
-            assertEquals(List.of(method, method, method), received.stream().map(Received::method).toList());
+    @ParameterizedTest
+    @CsvSource({"GET,", "POST, data"})
+    void wrongPasswordIsAnsweredWith401(final String method, final String body) throws Exception {
+        try (final var backend = new NtlmBackend(Behavior.REJECT_LOGIN)) {
+            assertEquals(401, send(startGateway(backend.getPort()), method, body));
+
+            assertEquals(List.of(0, 1, 3), backend.getMessageTypes());
+        }
+    }
+
+    @Test
+    void nextRequestOfTheClientConnectionNeedsNoLogin() throws Exception {
+        try (final var backend = new NtlmBackend(); final var client = new Client(startGateway(backend.getPort()))) {
+            assertEquals(200, client.post("first"));
+            assertEquals(200, client.post("second"));
+
+            assertEquals(List.of(0, 1, 3, 0), backend.getMessageTypes());
+            final var bound = backend.getReceived().get(2).connection();
+            assertEquals(bound, backend.getReceived().get(3).connection());
+            assertEquals("second", backend.getReceived().get(3).body());
         }
     }
 
@@ -112,57 +144,26 @@ class NtlmInterceptorTest {
      */
     @Test
     void reChallengeOnTheBoundConnectionIsAnsweredOnIt() throws Exception {
-        try (final var backend = new NtlmBackend()) {
-            final var gatewayPort = startGateway(backend.getPort());
+        try (final var backend = new NtlmBackend(Behavior.LOGIN_PER_REQUEST); final var client = new Client(startGateway(backend.getPort()))) {
+            assertEquals(200, client.post("first"));
+            assertEquals(200, client.post("second"));
 
-            try (final var client = new Socket("localhost", gatewayPort)) {
-                final var in = new BufferedInputStream(client.getInputStream());
-                for (var i = 0; i < 2; i++) {
-                    client.getOutputStream().write("""
-                            GET / HTTP/1.1\r
-                            Host: localhost\r
-                            X-NTLM-User: alice\r
-                            X-NTLM-Pass: secret\r
-                            \r
-                            """.getBytes(US_ASCII));
-                    final var response = new Response();
-                    response.read(in, true);
-                    assertEquals(200, response.getStatusCode());
-                    assertEquals("authenticated", response.getBodyAsStringDecoded());
-                }
-            }
-
-            final var received = backend.getReceived();
-            assertEquals(List.of(0, 1, 3, 0, 1, 3), received.stream().map(Received::ntlmMessageType).toList());
-            final var bound = received.get(2).connection();
-            assertEquals(List.of(bound, bound, bound, bound), received.subList(2, 6).stream().map(Received::connection).toList());
+            assertEquals(List.of(0, 1, 3, 0, 1, 3), backend.getMessageTypes());
+            final var bound = backend.getReceived().get(2).connection();
+            assertEquals(List.of(bound, bound, bound, bound), backend.getReceived().subList(2, 6).stream().map(Received::connection).toList());
+            assertEquals("second", backend.getReceived().getLast().body());
         }
     }
 
-    private enum Failure {
-        MISSING_CHALLENGE, CLOSE_AFTER_CHALLENGE, MALFORMED_NEGOTIATE_RESPONSE, MALFORMED_AUTHENTICATE_RESPONSE
-    }
-
     @ParameterizedTest
-    @EnumSource(Failure.class)
-    void failedHandshakeClosesItsConnection(Failure failure) throws Exception {
-        try (final var backend = new NtlmBackend(failure)) {
-            final var gatewayPort = startGateway(backend.getPort());
+    @EnumSource(value = Behavior.class, names = {"MISSING_CHALLENGE", "CLOSE_AFTER_CHALLENGE", "MALFORMED_NEGOTIATE_RESPONSE", "MALFORMED_AUTHENTICATE_RESPONSE"})
+    void failedHandshakeClosesItsConnection(final Behavior behavior) throws Exception {
+        try (final var backend = new NtlmBackend(behavior)) {
+            assertEquals(500, send(startGateway(backend.getPort()), "GET", null));
 
-            // @formatter:off
-            given()
-                .header("X-NTLM-User", "alice")
-                .header("X-NTLM-Pass", "secret")
-            .when()
-                .get("http://localhost:%d/".formatted(gatewayPort))
-            .then()
-                .statusCode(500);
-            // @formatter:on
-
-            final var received = backend.getReceived();
-            final var expected = failure == Failure.MALFORMED_AUTHENTICATE_RESPONSE ? List.of(0, 1, 3) : List.of(0, 1);
-            assertEquals(expected, received.stream().map(Received::ntlmMessageType).toList());
-            assertTrue(backend.awaitClosed(received.get(1).connection(), Duration.ofSeconds(5)));
+            final var expected = behavior == Behavior.MALFORMED_AUTHENTICATE_RESPONSE ? List.of(0, 1, 3) : List.of(0, 1);
+            assertEquals(expected, backend.getMessageTypes());
+            assertTrue(backend.awaitClosed(backend.getReceived().get(1).connection(), Duration.ofSeconds(5)));
         }
     }
 
@@ -189,7 +190,7 @@ class NtlmInterceptorTest {
                 ntlm.handleResponse(exc);
                 assertEquals(200, exc.getResponse().getStatusCode());
                 assertEquals("authenticated", exc.getResponse().getBodyAsStringDecoded());
-                assertEquals(List.of(0, 1, 3), backend.getReceived().stream().map(Received::ntlmMessageType).toList());
+                assertEquals(List.of(0, 1, 3), backend.getMessageTypes());
                 for (final var request : backend.getReceived()) {
                     assertEquals("/internal?q=1", request.uri());
                     assertEquals("virtual.example", request.host());
@@ -198,6 +199,22 @@ class NtlmInterceptorTest {
                 exc.closeTargetConnection();
             }
         }
+    }
+
+    private static int send(final int gatewayPort, final String method, final String body) {
+        // @formatter:off
+        final var request = given()
+            .header("X-NTLM-User", "alice")
+            .header("X-NTLM-Pass", "secret")
+            .header("X-Custom", "kept");
+        if (body != null)
+            request.body(body);
+        return request
+        .when()
+            .request(method, "http://localhost:%d/".formatted(gatewayPort))
+        .then()
+            .extract().statusCode();
+        // @formatter:on
     }
 
     private int startGateway(final int backendPort) throws Exception {
@@ -225,15 +242,54 @@ class NtlmInterceptorTest {
      *
      * @param connection      the number of the connection it arrived on, counting from 1
      * @param ntlmMessageType the type of the NTLM message in its <code>Authorization</code> field, or 0 without one
+     * @param custom          its <code>X-Custom</code> field
      */
-    private record Received(int connection, String method, int ntlmMessageType, String uri, String host) {
+    private record Received(int connection, String method, int ntlmMessageType, String uri, String host, String custom, String body) {
+    }
+
+    /**
+     * A client that sends all its requests on one connection.
+     */
+    private static final class Client implements AutoCloseable {
+
+        private final Socket socket;
+        private final BufferedInputStream in;
+
+        Client(final int gatewayPort) throws IOException {
+            socket = new Socket("localhost", gatewayPort);
+            in = new BufferedInputStream(socket.getInputStream());
+        }
+
+        /**
+         * @return the status code
+         */
+        int post(final String body) throws Exception {
+            socket.getOutputStream().write("POST / HTTP/1.1\r\nHost: localhost\r\nX-NTLM-User: alice\r\nX-NTLM-Pass: secret\r\nContent-Length: %d\r\n\r\n%s"
+                    .formatted(body.length(), body).getBytes(US_ASCII));
+            final var response = new Response();
+            response.read(in, true);
+            response.getBody().read();
+            return response.getStatusCode();
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
+    }
+
+    private enum Behavior {
+        /** Authenticates the connection, like IIS and Apache do by default. */
+        LOGIN_PER_CONNECTION,
+        LOGIN_PER_REQUEST,
+        REJECT_LOGIN,
+        MISSING_CHALLENGE, CLOSE_AFTER_CHALLENGE, MALFORMED_NEGOTIATE_RESPONSE, MALFORMED_AUTHENTICATE_RESPONSE
     }
 
     /**
      * A backend protected by NTLM. It challenges a request without credentials, answers a negotiate message (type 1)
      * with a challenge (type 2), and accepts an authenticate message (type 3) only on the connection it challenged.
-     * Like IIS, it keeps its connections open and sends a body with the first challenge, except to a HEAD request.
-     * It can also omit the challenge or send a malformed response during either handshake call.
+     * It keeps its connections open and sends a body with the first challenge, except to a HEAD request.
      */
     private static final class NtlmBackend implements AutoCloseable {
 
@@ -250,14 +306,14 @@ class NtlmInterceptorTest {
         private final List<Socket> connections = new CopyOnWriteArrayList<>();
         private final List<Received> received = new CopyOnWriteArrayList<>();
         private final BlockingQueue<Integer> closedByClient = new LinkedBlockingQueue<>();
-        private final Failure failure;
+        private final Behavior behavior;
 
         NtlmBackend() throws IOException {
-            this(null);
+            this(Behavior.LOGIN_PER_CONNECTION);
         }
 
-        NtlmBackend(final Failure failure) throws IOException {
-            this.failure = failure;
+        NtlmBackend(final Behavior behavior) throws IOException {
+            this.behavior = behavior;
             executor.submit(this::accept);
         }
 
@@ -267,6 +323,10 @@ class NtlmInterceptorTest {
 
         List<Received> getReceived() {
             return List.copyOf(received);
+        }
+
+        List<Integer> getMessageTypes() {
+            return received.stream().map(Received::ntlmMessageType).toList();
         }
 
         /**
@@ -301,6 +361,7 @@ class NtlmInterceptorTest {
             try (socket) {
                 final var in = new BufferedInputStream(socket.getInputStream());
                 var challenged = false;
+                var authenticated = false;
                 while (true) {
                     final var request = new Request();
                     try {
@@ -310,32 +371,32 @@ class NtlmInterceptorTest {
                         return;
                     }
                     final var type = ntlmMessageType(request.getHeader().getAuthorization());
-                    received.add(new Received(number, request.getMethod(), type, request.getUri(), request.getHeader().getHost()));
-                    if ((type == 1 && failure == Failure.MALFORMED_NEGOTIATE_RESPONSE) ||
-                        (type == 3 && failure == Failure.MALFORMED_AUTHENTICATE_RESPONSE)) {
-                        socket.getOutputStream().write("HTTP/1.1 401 Unauthorized\r\nContent-Length: invalid\r\n\r\n".getBytes(US_ASCII));
-                        continue;
-                    }
-                    final var challengeField = failure == Failure.MISSING_CHALLENGE
-                            ? "WWW-Authenticate: NTLM" : "WWW-Authenticate: NTLM " + CHALLENGE;
-                    final var head = request.isHEADRequest();
-                    final var response = switch (type) {
-                        case 0 -> response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);
-                        case 1 -> failure == Failure.CLOSE_AFTER_CHALLENGE
-                                ? response("401 Unauthorized", challengeField + "\r\nConnection: close", "challenge", head)
-                                : response("401 Unauthorized", challengeField, "", head);
-                        case 3 -> challenged
-                                ? response("200 OK", "Content-Type: text/plain", "authenticated", head)
-                                : response("401 Unauthorized", "Content-Type: text/plain", "Not challenged", head);
-                        default -> throw new IllegalStateException("NTLM message type " + type);
-                    };
-                    challenged = type == 1;
-                    socket.getOutputStream().write(response.getBytes(US_ASCII));
+                    received.add(new Received(number, request.getMethod(), type, request.getUri(), request.getHeader().getHost(),
+                            request.getHeader().getFirstValue("X-Custom"), request.getBodyAsStringDecoded()));
+                    if (type == 3)
+                        authenticated = challenged && behavior != Behavior.REJECT_LOGIN;
+                    socket.getOutputStream().write(respond(type, authenticated, request.isHEADRequest()).getBytes(US_ASCII));
                     socket.getOutputStream().flush();
+                    challenged = type == 1;
+                    if (behavior == Behavior.LOGIN_PER_REQUEST)
+                        authenticated = false;
                 }
             } catch (Exception e) {
                 // the client closed the connection
             }
+        }
+
+        private String respond(final int type, final boolean granted, final boolean head) {
+            if ((type == 1 && behavior == Behavior.MALFORMED_NEGOTIATE_RESPONSE) ||
+                (type == 3 && behavior == Behavior.MALFORMED_AUTHENTICATE_RESPONSE))
+                return "HTTP/1.1 401 Unauthorized\r\nContent-Length: invalid\r\n\r\n";
+            if (granted)
+                return response("200 OK", "Content-Type: text/plain", "authenticated", head);
+            if (type != 1 || behavior == Behavior.MISSING_CHALLENGE)
+                return response("401 Unauthorized", "WWW-Authenticate: NTLM", "Unauthorized", head);
+            if (behavior == Behavior.CLOSE_AFTER_CHALLENGE)
+                return response("401 Unauthorized", "WWW-Authenticate: NTLM %s\r\nConnection: close".formatted(CHALLENGE), "challenge", head);
+            return response("401 Unauthorized", "WWW-Authenticate: NTLM " + CHALLENGE, "", head);
         }
 
         private static int ntlmMessageType(final String authorization) {
