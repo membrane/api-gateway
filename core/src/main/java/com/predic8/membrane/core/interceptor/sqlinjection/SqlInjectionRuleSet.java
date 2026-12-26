@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 
@@ -148,8 +149,10 @@ public class SqlInjectionRuleSet {
     public Optional<SqlInjectionRule> firstMatch(String input) {
         if (input == null || input.isEmpty())
             return Optional.empty();
+        // Many rules share the same chain of transformations, so each chain is applied only once.
+        final var normalised = new HashMap<List<Transformation>, String>();
         for (SqlInjectionRule rule : rules)
-            if (rule.matches(input))
+            if (rule.matchesNormalised(normalised.computeIfAbsent(rule.transforms(), chain -> Transformation.applyAll(input, chain))))
                 return Optional.of(rule);
         return Optional.empty();
     }
