@@ -748,7 +748,7 @@ public class Http2Logic {
             // The block's END_STREAM is not applied: it could close the stream before the reset is sent, and the
             // frame sender drops frames for closed streams. Writing the reset closes the stream instead. Until then,
             // frames still in flight for the stream are dropped.
-            streamInfo.resetForStreamError();
+            streamInfo.resetForMalformedMessage("HTTP/2 headers on stream %d are malformed.".formatted(streamId1));
             sender.send(streamId1, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId1, ERROR_PROTOCOL_ERROR)));
             if (isTrailer)
                 streamInfo.abortReceiving(new IOException((trailerWithoutEndStream
@@ -995,11 +995,11 @@ public class Http2Logic {
     private void rejectDataBeforeHeaders(StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         log.info("Resetting stream {} from {}: the peer sent DATA before the HEADERS of its message (RFC 9113 §8.1).", streamId, remoteAddr);
-        streamInfo.resetForStreamError();
+        final var message = "HTTP/2 stream %d received DATA before the HEADERS of its message.".formatted(streamId);
+        streamInfo.resetForMalformedMessage(message);
         sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_PROTOCOL_ERROR)));
-        final var cause = new IOException("HTTP/2 stream %d received DATA before the HEADERS of its message.".formatted(streamId));
-        streamInfo.abortReceiving(cause);
-        messageHandler.handleStreamError(streamInfo, cause);
+        streamInfo.abortReceiving(new IOException(message));
+        messageHandler.handleStreamError(streamInfo, new MalformedHeaderException(message));
     }
 
     /**

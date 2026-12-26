@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.transport.http2;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.router.DefaultRouter;
@@ -369,6 +370,16 @@ class Http2ClientTest {
         assertInstanceOf(StreamNotProcessedException.class, e);
     }
 
+    /** The RetryHandler decides by the type, also if the response arrives before the request was sent completely. */
+    @Test
+    void malformedResponseFailsBlockedUploadAsMalformed() throws Exception {
+        final var e = assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(headersFrame(1, 0x4, new Encoder(4096), ":status", "200", "content-length", "abc"));
+            peer.getOutputStream().flush();
+        });
+        assertInstanceOf(MalformedHeaderException.class, e);
+    }
+
     @Test
     void peerResetFailsUploadBlockedByConnectionWindow() throws Exception {
         assertBlockedUploadFails((client, peer) -> {
@@ -675,7 +686,7 @@ class Http2ClientTest {
                 peer.getOutputStream().flush();
 
                 final var e = assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
-                final var cause = assertInstanceOf(IOException.class, e.getCause().getCause());
+                final var cause = assertInstanceOf(MalformedHeaderException.class, e.getCause().getCause());
                 assertTrue(cause.getMessage().contains("malformed"), cause.getMessage());
                 assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
             }
@@ -876,7 +887,7 @@ class Http2ClientTest {
                 peer.getOutputStream().flush();
 
                 final var e = assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
-                final var cause = assertInstanceOf(IOException.class, e.getCause().getCause());
+                final var cause = assertInstanceOf(MalformedHeaderException.class, e.getCause().getCause());
                 assertTrue(cause.getMessage().contains("malformed"), cause.getMessage());
                 assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
             }
@@ -1001,7 +1012,8 @@ class Http2ClientTest {
                 peer.getOutputStream().write(dataFrame(1, true, "cd"));
                 peer.getOutputStream().flush();
 
-                assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                final var e = assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+                assertInstanceOf(MalformedHeaderException.class, e.getCause().getCause());
                 assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
             }
         } finally {
@@ -1087,7 +1099,7 @@ class Http2ClientTest {
                 peer.getOutputStream().flush();
 
                 final var e = assertThrows(ExecutionException.class, () -> first.get(2, TimeUnit.SECONDS));
-                final var cause = assertInstanceOf(IOException.class, e.getCause().getCause());
+                final var cause = assertInstanceOf(MalformedHeaderException.class, e.getCause().getCause());
                 assertTrue(cause.getMessage().contains("malformed"), cause.getMessage());
                 assertEquals(ERROR_PROTOCOL_ERROR, readUntilFrame(peer.getInputStream(), TYPE_RST_STREAM)[3]);
 

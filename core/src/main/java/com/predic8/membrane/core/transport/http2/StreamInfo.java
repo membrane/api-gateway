@@ -63,6 +63,8 @@ public class StreamInfo {
      * frame sender in {@link #closeForResetAfterEndStream()}.
      */
     private volatile boolean resetForStreamError;
+    /** Why the message received on the stream is malformed, null if it is not. */
+    private volatile String malformedReason;
     /** Whether the peer's side is reset once ours has ended, see {@link #resetPeerAfterEndStream()}. */
     private volatile boolean resetPeerAfterEndStream;
     @GuardedBy("this")
@@ -143,6 +145,19 @@ public class StreamInfo {
     /** Marks the stream as reset because of a stream error the peer caused, see {@link #isResetForStreamError()}. */
     synchronized void resetForStreamError() {
         resetForStreamError = true;
+    }
+
+    /**
+     * As {@link #resetForStreamError()}, for a malformed message. A call still sending its request can be woken up by
+     * the reset before the message handler is told, so the reason is available before the reset is written.
+     */
+    void resetForMalformedMessage(String reason) {
+        malformedReason = reason;
+        resetForStreamError();
+    }
+
+    String getMalformedReason() {
+        return malformedReason;
     }
 
     /**
