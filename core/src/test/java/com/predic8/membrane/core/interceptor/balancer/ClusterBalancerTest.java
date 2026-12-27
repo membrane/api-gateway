@@ -20,9 +20,12 @@ import com.predic8.membrane.core.router.*;
 import org.junit.jupiter.api.*;
 
 import java.io.*;
+import java.util.List;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.balancer.Node.Status.*;
 import static com.predic8.membrane.test.TestUtil.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -105,6 +108,38 @@ public class ClusterBalancerTest {
 
         assertEquals(stickyNode, BalancerUtil.getSessions(r, "Default", "Default").get("444444").getNode());
 
+    }
+
+    @Test
+    void sessionLeavesTakenOutNodeOnlyWhenItsHealthCheckFails() throws Exception {
+        final var node1 = new Node("localhost", 2000);
+        final var node2 = new Node("localhost", 3000);
+        final var cluster = new Cluster();
+        cluster.setNodes(List.of(node1, node2));
+        final var balancer = new LoadBalancingInterceptor();
+        balancer.setSessionIdExtractor(extractor);
+        balancer.setClusters(List.of(cluster));
+
+        final var sticky = dispatchSession(balancer);
+        final var other = sticky == node1 ? node2 : node1;
+
+        sticky.setStatus(TAKEOUT);
+        sticky.reportHealth(UP);
+        assertSame(sticky, dispatchSession(balancer));
+
+        sticky.reportHealth(DOWN);
+        assertTrue(sticky.isTakeOut());
+        assertSame(other, dispatchSession(balancer));
+
+        sticky.reportHealth(UP);
+        assertTrue(sticky.isTakeOut());
+        assertSame(other, dispatchSession(balancer), "the session must not move back");
+    }
+
+    private Node dispatchSession(LoadBalancingInterceptor balancer) throws IOException {
+        final var exc = getExchangeWithSession();
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        return exc.getProperty("dispatchedNode", Node.class);
     }
 
     @Test

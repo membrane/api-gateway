@@ -157,6 +157,8 @@ class BalancerHealthMonitorTest {
         assertEventually(() -> healthy.requests.get() > 1 && failing.requests.get() > 1, "the nodes must be checked");
         assertTrue(healthy.node.isTakeOut());
         assertTrue(failing.node.isTakeOut());
+        assertTrue(healthy.node.canServeExistingSessions());
+        assertFalse(failing.node.canServeExistingSessions());
 
         healthy.node.setStatus(DOWN);
         assertEventually(healthy.node::isUp, "the monitor must update the status again once the takeout has ended");

@@ -203,7 +203,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         Session s = getSession(sessionId);
         if (s == null)
             log.debug("no session found for id {}", sessionId);
-        if (s == null || s.getNode().isDown()) {
+        if (s == null || !s.getNode().canServeExistingSessions()) {
             log.debug("assigning new node for session id {}", sessionId
                                                               + (s != null ? " (old node was " + s.getNode() + ")" : ""));
             balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), strategy.dispatch(this, exc));

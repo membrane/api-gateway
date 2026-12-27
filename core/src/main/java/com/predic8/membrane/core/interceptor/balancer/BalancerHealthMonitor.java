@@ -69,7 +69,8 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
  * does not complete in time is marked as {@link Status#DOWN}. The time allowed is the sum of the connection timeout and
  * the socket timeout of the HTTP client configuration, with 10 seconds for each that is 0.
  * A node that was taken out keeps this status, whatever the result of its check, until it is set to up or down in the
- * admin console or with a cluster notification.
+ * admin console or with a cluster notification. It still serves its existing sessions. If its check fails, they move to
+ * another node.
  * @example <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/loadbalancing/40-Health-Monitor.yaml">health monitor tutorial</a>
  * @topic 4. Monitoring, Logging and Statistics
  */
@@ -157,9 +158,8 @@ public class BalancerHealthMonitor implements ApplicationContextAware, BeanRegis
         try {
             final var status = checkWithinTimeLimit(node);
             synchronized (executor) { // like destroy(), after which the status must not change
-                // A takeout lasts until an administrator ends it
-                if (!stopped && !node.isTakeOut())
-                    node.setStatus(status);
+                if (!stopped)
+                    node.reportHealth(status);
             }
         } catch (InterruptedException e) {
             log.debug("Health check of node {}:{} was stopped.", node.getHost(), node.getPort());
