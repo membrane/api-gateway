@@ -17,8 +17,14 @@ import com.predic8.membrane.core.exchange.Exchange;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ByThreadStrategyTest {
 
@@ -50,5 +56,75 @@ public class ByThreadStrategyTest {
 
 		// the slot must be free again
 		assertSame(node, strategy.dispatch(lb, new Exchange(null)));
+	}
+
+	@Test
+	void handleAbortReleasesSlotAndToleratesNoDispatchedNode() {
+		var node = new Node("localhost", 2000);
+		var cluster = new Cluster();
+		cluster.setNodes(List.of(node));
+
+		var strategy = new ByThreadStrategy();
+		strategy.setMaxNumberOfThreadsPerEndpoint(1);
+		strategy.setRetryTimeOnBusy(1);
+
+		var lb = new LoadBalancingInterceptor();
+		lb.setClusters(List.of(cluster));
+		lb.setDispatchingStrategy(strategy);
+
+		// an abort without a dispatched node must not free another request's slot
+		var first = new Exchange(null);
+		assertSame(node, strategy.dispatch(lb, first));
+		first.setProperty("dispatchedNode", node);
+		lb.handleAbort(new Exchange(null));
+
+		// the aborted request releases its slot, so the node is reusable
+		lb.handleAbort(first);
+		assertSame(node, strategy.dispatch(lb, new Exchange(null)));
+	}
+
+	@Test
+	void concurrentDispatchNeverExceedsCapAndDoneReleasesAll() throws Exception {
+		var node = new Node("localhost", 2000);
+		var cluster = new Cluster();
+		cluster.setNodes(List.of(node));
+
+		var lb = new LoadBalancingInterceptor();
+		lb.setClusters(List.of(cluster));
+
+		var strategy = new ByThreadStrategy();
+		strategy.setMaxNumberOfThreadsPerEndpoint(10);
+		strategy.setRetryTimeOnBusy(1);
+
+		var attempts = 50;
+		var admitted = new AtomicInteger();
+		var start = new CountDownLatch(1);
+		try (var pool = Executors.newFixedThreadPool(attempts)) {
+			for (int i = 0; i < attempts; i++) {
+				pool.submit(() -> {
+					start.await();
+					try {
+						strategy.dispatch(lb, new Exchange(null));
+						admitted.incrementAndGet();
+					} catch (RuntimeException busy) {
+						// expected once the cap is reached
+					}
+					return null;
+				});
+			}
+			start.countDown();
+			pool.shutdown();
+			assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+		}
+		assertEquals(10, admitted.get());
+
+		// releasing every admitted request makes the full capacity available again
+		for (int i = 0; i < admitted.get(); i++) {
+			var exc = new Exchange(null);
+			exc.setProperty("dispatchedNode", node);
+			strategy.done(exc);
+		}
+		for (int i = 0; i < 10; i++)
+			assertSame(node, strategy.dispatch(lb, new Exchange(null)));
 	}
 }

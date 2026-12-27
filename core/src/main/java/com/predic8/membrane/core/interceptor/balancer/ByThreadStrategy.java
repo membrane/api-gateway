@@ -22,8 +22,8 @@ import com.predic8.membrane.core.router.Router;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.XMLStreamWriter;
-import java.util.Hashtable;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * @description Dispatches each request to a node that has fewer than maxNumberOfThreadsPerEndpoint requests in flight,
@@ -44,7 +44,7 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 
 	private int maxNumberOfThreadsPerEndpoint = 5;
 
-	private final Map<String, Integer> endpointCount = new Hashtable<>();
+	private final Map<String, Integer> endpointCount = new ConcurrentHashMap<>();
 
 	private int retryTimeOnBusy = 1000;
 
@@ -52,35 +52,29 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 		Node node = exc.getProperty("dispatchedNode", Node.class);
 		if (node == null)
 			return;
-		String endPoint = getHostColonPort(node);
-		if (endpointCount.containsKey(endPoint)) {
-			Integer counter = endpointCount.get(endPoint);
-			counter--;
-			if (counter == 0) {
-				endpointCount.remove(endPoint);
-			} else {
-				endpointCount.put(endPoint, counter);
-			}
-		}
+		// Decrement atomically, dropping the entry when the last request leaves.
+		endpointCount.computeIfPresent(getHostColonPort(node),
+				(endPoint, counter) -> counter <= 1 ? null : counter - 1);
 	}
 
 	public Node dispatch(LoadBalancingInterceptor interceptor, AbstractExchange exc) {
 		for (int j = 0; j < 5; j++) {
 			for (Node ep : interceptor.getEndpoints()) {
-				String hostColonPort = getHostColonPort(ep);
-				if (!endpointCount.containsKey(hostColonPort)) {
-					endpointCount.put(hostColonPort, 1);
+				// Claim a slot atomically so concurrent dispatches cannot overshoot the cap.
+				var claimed = new boolean[1];
+				endpointCount.compute(getHostColonPort(ep), (hostColonPort, counter) -> {
+					if (counter == null) {
+						claimed[0] = true;
+						return 1;
+					}
+					if (counter < maxNumberOfThreadsPerEndpoint) {
+						claimed[0] = true;
+						return counter + 1;
+					}
+					return counter;
+				});
+				if (claimed[0])
 					return ep;
-				}
-
-				Integer counter = endpointCount.get(hostColonPort);
-				if (counter < maxNumberOfThreadsPerEndpoint) {
-					counter++;
-					endpointCount.put(hostColonPort, counter);
-					return ep;
-				} else {
-                }
-
 			}
 			try {
 				Thread.sleep(retryTimeOnBusy);
