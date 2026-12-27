@@ -22,11 +22,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_ENCODING;
 import static com.predic8.membrane.core.util.json.JsonUtil.scalarAsJson;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.Charset;
+import java.util.zip.GZIPOutputStream;
 
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_16BE;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JsonUtilTest {
@@ -209,6 +214,84 @@ class JsonUtilTest {
             final var message = Request.post("/").contentType("application/json")
                     .body(new byte[]{0, '"', (byte) 0xD8, 0, 0, '"'}).build();
             assertThrows(InvalidJsonException.class, () -> JsonUtil.getJsonText(message));
+        }
+    }
+
+    @Nested
+    class ReadJson {
+
+        @Test
+        void readsTheBody() throws Exception {
+            assertEquals(7, JsonUtil.readJson(message("{\"id\":7}")).get("id").intValue());
+        }
+
+        @Test
+        void emptyBodyIsMissing() throws Exception {
+            assertTrue(JsonUtil.readJson(message("")).isMissingNode());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"{", "{\"id\":7} {\"id\":8}"})
+        void anythingButOneValueIsRejected(String json) throws Exception {
+            final var message = message(json);
+            assertThrows(InvalidJsonException.class, () -> JsonUtil.readJson(message));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"UTF-8", "UTF-16BE", "UTF-16LE", "UTF-32BE", "UTF-32LE"})
+        void encodingIsDetectedFromTheContent(String encoding) throws Exception {
+            final var message = message("{\"name\":\"lösche\"}".getBytes(Charset.forName(encoding)));
+            assertEquals("lösche", JsonUtil.readJson(message).get("name").textValue());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"0.1234567890123456789", "100.0", "2.50"})
+        void decimalsAreKeptAsSent(String number) throws Exception {
+            assertEquals("[%s]".formatted(number), JsonUtil.readJson(message("[%s]".formatted(number))).toString());
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"1e-2147483648", "1e99999999999"})
+        void exponentOutOfRangeIsRejected(String number) throws Exception {
+            final var message = message("{\"n\":%s}".formatted(number));
+            final var e = assertThrows(InvalidJsonException.class, () -> JsonUtil.readJson(message));
+            assertTrue(e.getMessage().startsWith("Invalid JSON: number out of range at line 1, column "), e.getMessage());
+        }
+
+        @Test
+        void malformedUtf8IsRejected() throws Exception {
+            final var message = message("{\"name\":\"l\u00FFsche\"}".getBytes(ISO_8859_1));
+            assertThrows(InvalidJsonException.class, () -> JsonUtil.readJson(message));
+        }
+
+        @Test
+        void malformedUtf32IsRejected() throws Exception {
+            // The second character is above U+10FFFF
+            final var message = message(new byte[]{0, 0, 0, '"', 0x7F, 0, 0, 0, 0, 0, 0, '"'});
+            assertThrows(InvalidJsonException.class, () -> JsonUtil.readJson(message));
+        }
+
+        @Test
+        void compressedBodyIsDecoded() throws Exception {
+            final var message = message(gzip("{\"id\":7}"));
+            message.getHeader().add(CONTENT_ENCODING, "gzip");
+            assertEquals(7, JsonUtil.readJson(message).get("id").intValue());
+        }
+
+        private static byte[] gzip(String content) throws IOException {
+            final var out = new ByteArrayOutputStream();
+            try (final var gzip = new GZIPOutputStream(out)) {
+                gzip.write(content.getBytes(UTF_8));
+            }
+            return out.toByteArray();
+        }
+
+        private static Request message(byte[] body) throws Exception {
+            return Request.post("/").contentType("application/json").body(body).build();
+        }
+
+        private static Request message(String json) throws Exception {
+            return Request.post("/").contentType("application/json").body(json).build();
         }
     }
 }
