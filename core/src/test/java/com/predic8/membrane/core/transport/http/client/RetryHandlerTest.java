@@ -243,6 +243,29 @@ class RetryHandlerTest {
             assertEquals(1, mock.attempts);
         }
 
+        /**
+         * The interrupted call got a response that would be retried. That response is the outcome of the call.
+         */
+        @ParameterizedTest
+        @ValueSource(ints = {408, 503})
+        void interruptedCallWithRetryableStatusIsNotRetriedOnAnotherNode(int statusCode) throws Exception {
+            rh.setFailOverOn5XX(true);
+            final var mock = new RetryableExchangeCallMock(statusCode);
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/"));
+            final var listener = registerHttpClientStatusEventBus(exc);
+            Thread.currentThread().interrupt();
+            try {
+                rh.executeWithRetries(exc, mock);
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted(); // clear the flag for the next test
+            }
+            assertEquals(1, mock.attempts);
+            assertEquals(statusCode, exc.getResponse().getStatusCode());
+            assertEquals(Map.of("http://node1.example.com/", statusCode), listener.statusCodes);
+        }
+
         @Test
         void socketExceptionPost() {
             RetryableExchangeCallMock mock = new RetryableExchangeCallMock(new SocketException("Problem!"));
