@@ -48,10 +48,20 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 
 	private int retryTimeOnBusy = 1000;
 
+	// Records the node this exchange actually reserved a slot on. A request that
+	// reuses an existing session gets a dispatchedNode without dispatching, so
+	// dispatchedNode alone is not proof that the exchange owns a reservation.
+	private static final String RESERVED_NODE = "byThreadStrategyReservedNode";
+
 	public void done(AbstractExchange exc) {
-		Node node = exc.getProperty("dispatchedNode", Node.class);
-		if (node == null)
-			return;
+		Node node;
+		// Consume the reservation exactly once, even if done() is reached twice.
+		synchronized (exc) {
+			node = exc.getProperty(RESERVED_NODE, Node.class);
+			if (node == null)
+				return;
+			exc.setProperty(RESERVED_NODE, null);
+		}
 		// Decrement atomically, dropping the entry when the last request leaves.
 		endpointCount.computeIfPresent(getHostColonPort(node),
 				(endPoint, counter) -> counter <= 1 ? null : counter - 1);
@@ -73,8 +83,10 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 					}
 					return counter;
 				});
-				if (claimed[0])
+				if (claimed[0]) {
+					exc.setProperty(RESERVED_NODE, ep);
 					return ep;
+				}
 			}
 			try {
 				Thread.sleep(retryTimeOnBusy);

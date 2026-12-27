@@ -17,6 +17,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ByThreadStrategyTest {
@@ -78,6 +80,16 @@ public class ByThreadStrategyTest {
 		first.setProperty("dispatchedNode", node);
 		lb.handleAbort(new Exchange(null));
 
+		// the held slot must still be reserved after the unrelated abort
+		assertThrows(RuntimeException.class, () -> strategy.dispatch(lb, new Exchange(null)));
+
+		// a session-reused request carries the dispatched node but owns no
+		// reservation, so aborting it must not free the first request's slot either
+		var sessionReuse = new Exchange(null);
+		sessionReuse.setProperty("dispatchedNode", node);
+		lb.handleAbort(sessionReuse);
+		assertThrows(RuntimeException.class, () -> strategy.dispatch(lb, new Exchange(null)));
+
 		// the aborted request releases its slot, so the node is reusable
 		lb.handleAbort(first);
 		assertSame(node, strategy.dispatch(lb, new Exchange(null)));
@@ -98,13 +110,16 @@ public class ByThreadStrategyTest {
 
 		var attempts = 50;
 		var admitted = new AtomicInteger();
+		var admittedExchanges = new ConcurrentLinkedQueue<Exchange>();
 		var start = new CountDownLatch(1);
 		try (var pool = Executors.newFixedThreadPool(attempts)) {
 			for (int i = 0; i < attempts; i++) {
 				pool.submit(() -> {
 					start.await();
+					var exc = new Exchange(null);
 					try {
-						strategy.dispatch(lb, new Exchange(null));
+						strategy.dispatch(lb, exc);
+						admittedExchanges.add(exc);
 						admitted.incrementAndGet();
 					} catch (RuntimeException busy) {
 						// expected once the cap is reached
@@ -118,11 +133,19 @@ public class ByThreadStrategyTest {
 		}
 		assertEquals(10, admitted.get());
 
-		// releasing every admitted request makes the full capacity available again
-		for (int i = 0; i < admitted.get(); i++) {
-			var exc = new Exchange(null);
-			exc.setProperty("dispatchedNode", node);
-			strategy.done(exc);
+		// releasing every admitted request concurrently makes the full capacity available again
+		var releaseStart = new CountDownLatch(1);
+		try (var pool = Executors.newFixedThreadPool(admittedExchanges.size())) {
+			for (var exc : admittedExchanges) {
+				pool.submit(() -> {
+					releaseStart.await();
+					strategy.done(exc);
+					return null;
+				});
+			}
+			releaseStart.countDown();
+			pool.shutdown();
+			assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
 		}
 		for (int i = 0; i < 10; i++)
 			assertSame(node, strategy.dispatch(lb, new Exchange(null)));
