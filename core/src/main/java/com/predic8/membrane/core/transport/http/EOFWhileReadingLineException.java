@@ -14,23 +14,29 @@
 
 package com.predic8.membrane.core.transport.http;
 
+/**
+ * The stream ended inside a line of an HTTP message. The message leaves the line out, for the same reason as
+ * {@link LineTooLongException}.
+ */
 public class EOFWhileReadingLineException extends RuntimeException {
 
 	private static final long serialVersionUID = -6998133859472737055L;
 
 	private final String lineSoFar;
 
+	/**
+	 * @param lineSoFar the line as far as it was read
+	 */
 	public EOFWhileReadingLineException(String lineSoFar) {
+		super("The stream ended inside a line after %d characters.".formatted(lineSoFar.length()));
 		this.lineSoFar = lineSoFar;
 	}
 
+	/**
+	 * @return the line as far as it was read. It is untrusted and can hold a secret, so log it at debug level only.
+	 */
 	public String getLineSoFar() {
 		return lineSoFar;
-	}
-
-	@Override
-	public String getMessage() {
-		return "line so far: \"" + lineSoFar + "\"";
 	}
 
 }

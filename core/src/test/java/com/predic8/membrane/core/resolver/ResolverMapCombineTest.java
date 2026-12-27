@@ -102,6 +102,17 @@ public class ResolverMapCombineTest {
                 "file:/chi/elm/gnat"), combine("file:///chi/elm/","gnat"));
     }
 
+    /**
+     * The file resolver decodes the location when it opens it, so combine must keep the escapes of the parent, too.
+     */
+    @Test
+    void fileWithEscapedPercentPlusFile() {
+        assertEquals(wl("file:/C:/100%25/login/index.html",
+                "file:/100%25/login/index.html"), combine("file:///100%25/login/", "index.html"));
+        assertEquals(wl("file:/C:/conf%2541/a%2Bb.json",
+                "file:/conf%2541/a%2Bb.json"), combine("file:///conf%2541/apis.yaml", "a%2Bb.json"));
+    }
+
     @Test
     void fileWithAbsoluteChild() {
         assertEquals(wl(

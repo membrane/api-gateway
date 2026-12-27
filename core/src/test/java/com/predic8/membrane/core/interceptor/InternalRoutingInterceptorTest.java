@@ -71,6 +71,7 @@ class InternalRoutingInterceptorTest {
         internal.setFlow(List.of(plugin));
         final var router = new DummyTestRouter();
         router.add(internal);
+        router.init();
         return route(router, "internal://a");
     }
 

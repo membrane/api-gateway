@@ -62,7 +62,7 @@ public interface Http2MessageHandler {
      * @param streamInfo the reset stream
      * @param cause describes the stream error
      */
-    default void handleStreamError(StreamInfo streamInfo, IOException cause) {
+    default void handleStreamError(StreamInfo streamInfo, Exception cause) {
     }
 
     /**

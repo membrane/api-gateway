@@ -16,11 +16,13 @@ package com.predic8.membrane.core.interceptor.oauth2client.rf;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.exchange.snapshots.AbstractExchangeSnapshot;
+import com.predic8.membrane.core.exchange.snapshots.RequestSnapshot;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.oauth2.authorizationservice.AuthorizationService;
 import com.predic8.membrane.core.interceptor.oauth2client.OriginalExchangeStore;
 import com.predic8.membrane.core.interceptor.oauth2client.rf.token.AccessTokenRevalidator;
 import com.predic8.membrane.core.interceptor.session.Session;
+import com.predic8.membrane.core.util.HttpUtil;
 import com.predic8.membrane.core.util.URIFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +35,7 @@ import static com.predic8.membrane.core.interceptor.oauth2.OAuth2AnswerParameter
 import static com.predic8.membrane.core.interceptor.oauth2.authorizationservice.FlowContext.applyToSession;
 import static com.predic8.membrane.core.interceptor.oauth2client.rf.StateManager.verifyCsrfToken;
 import static com.predic8.membrane.core.interceptor.oauth2client.temp.OAuth2Constants.OA2REDIRECT;
+import static com.predic8.membrane.core.util.HttpUtil.isToken;
 
 public class OAuth2CallbackRequestHandler {
     private static final Logger log = LoggerFactory.getLogger(OAuth2CallbackRequestHandler.class);
@@ -95,8 +98,10 @@ public class OAuth2CallbackRequestHandler {
             AbstractExchangeSnapshot originalRequest;
             try {
                 originalRequest = originalExchangeStore.reconstruct(exc, session, stateFromUri);
+                verifyMethodAndHeaderNames(originalRequest.getRequest());
             } catch (Exception e) {
                 log.warn("Could not reconstruct exchange snapshot '{}'", stateFromUri);
+                log.debug("", e);
                 throw new OAuth2Exception(
                         MEMBRANE_EXCHANGE_NOT_FOUND,
                         MEMBRANE_EXCHANGE_NOT_FOUND_DESCRIPTION,
@@ -141,6 +146,15 @@ public class OAuth2CallbackRequestHandler {
             exc.setResponse(badRequest().body(e.getMessage()).build());
             originalExchangeStore.postProcess(exc);
         }
+    }
+
+    /**
+     * Method and header names are written to the backend as they are, so a line break in one of them would inject
+     * lines into the request. The parser of incoming requests makes the same check.
+     */
+    private static void verifyMethodAndHeaderNames(RequestSnapshot request) {
+        if (!isToken(request.getMethod()) || !request.getHeader().keySet().stream().allMatch(HttpUtil::isToken))
+            throw new IllegalArgumentException("The original request has an invalid method or header name.");
     }
 
     private static void continueOriginalExchange(Exchange exc, AbstractExchangeSnapshot originalRequest, Session session) throws Exception {

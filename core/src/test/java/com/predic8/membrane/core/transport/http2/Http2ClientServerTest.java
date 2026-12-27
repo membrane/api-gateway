@@ -19,6 +19,7 @@ import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ChunkedBody;
+import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
@@ -250,6 +251,26 @@ public class Http2ClientServerTest {
     }
 
     /**
+     * The backend would answer the same way again, so a malformed response is not retried on the same node, as for
+     * HTTP/1.1.
+     */
+    @Test
+    void malformedResponseIsNotRetriedOnTheSameNode() throws Exception {
+        clientConfiguration.getRetryHandler().setRetries(2);
+        clientConfiguration.getRetryHandler().setDelay(1);
+        final var attempts = new AtomicInteger();
+        requestAsserter = req -> attempts.incrementAndGet();
+        response = Response.ok().build();
+        response.getHeader().setValue("Content-Length", "abc");
+
+        final var exc = new Request.Builder().get("https://localhost:3049").buildExchange();
+        final var e = assertThrows(Exception.class, () -> hc.call(exc));
+
+        assertEquals(1, attempts.get());
+        assertInstanceOf(MalformedHeaderException.class, e);
+    }
+
+    /**
      * 30 headers of 1000 characters each: more than the 16 KB maximum frame size, so the header
      * block is split into CONTINUATION frames, and far more than 8 KB in total.
      */
@@ -408,6 +429,32 @@ public class Http2ClientServerTest {
 
     private static String largeHeaderValue(int i) {
         return (i + "-abcdefghijklmnopqrstuvwxyz0123456789").repeat(30).substring(0, 1000);
+    }
+
+    /**
+     * A response sent before the request body was read, e.g. a 413, ends the request with RST_STREAM(NO_ERROR) (RFC
+     * 9113 §8.1). Otherwise the client waits for window to send the rest, and the stream stays open. The reset follows
+     * the response, which arrives complete.
+     */
+    @Test
+    void responseWithoutReadingTheRequestBodyEndsTheStream() throws Exception {
+        // Several DATA frames, but within the stream window: Membrane's client reads the response only after it sent
+        // the request body.
+        final var responseBody = "0123456789abcdef".repeat(6_000);
+        response = Response.statusCode(413).body(responseBody).build();
+        requestAsserter = null;
+        final var exc = new Request.Builder().post("https://localhost:3049/").body("x".repeat(300_000)).buildExchange();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> hc.call(exc));
+
+        assertEquals(413, exc.getResponse().getStatusCode());
+        assertEquals(responseBody, exc.getResponse().getBodyAsStringDecoded());
+        final var streams = ((HttpServerHandler) handler).getHttp2ServerHandler().logic.streams;
+        final var deadline = System.nanoTime() + SECONDS.toNanos(2);
+        while (!streams.isEmpty() && System.nanoTime() < deadline)
+            Thread.sleep(10);
+        assertEquals(Map.of(), streams, "the stream is closed");
+        test200("next request on the connection");
     }
 
     /**

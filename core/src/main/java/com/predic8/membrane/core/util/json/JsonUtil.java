@@ -21,6 +21,7 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -33,6 +34,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
+import java.io.CharConversionException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -43,6 +45,8 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.util.Optional;
 
+import static com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS;
+import static com.fasterxml.jackson.databind.cfg.JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static java.util.Optional.empty;
 
@@ -52,6 +56,14 @@ public class JsonUtil {
 
 
     private static final Limited<ObjectMapper> om = limited(ObjectMapper::new);
+
+    /**
+     * Keeps decimals as sent. Without STRIP_TRAILING_BIGDECIMAL_ZEROES disabled, 100.0 would become 1E+2.
+     */
+    private static final Limited<ObjectMapper> exactDecimals = limited(factory -> JsonMapper.builder(factory)
+            .enable(USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build());
 
     private static final JsonNodeFactory FACTORY = JsonNodeFactory.instance;
 
@@ -128,14 +140,9 @@ public class JsonUtil {
      * @throws InvalidJsonException if the text is not valid JSON or holds more than one value
      */
     public static JsonNode readSingleValue(String json) throws InvalidJsonException {
-        try (final var parser = om.get().createParser(json)) {
-            final var node = readValue(parser);
-            if (node == null)
-                return MissingNode.getInstance();
-            final var after = locationOfInputAfterValue(parser);
-            if (after != null)
-                throw invalidJson("input after the JSON value", after, null);
-            return node;
+        final var mapper = om.get();
+        try (final var parser = mapper.createParser(json)) {
+            return readSingleValue(mapper, parser);
         } catch (InvalidJsonException e) {
             throw e;
         } catch (IOException e) {
@@ -144,13 +151,26 @@ public class JsonUtil {
         }
     }
 
-    private static JsonNode readValue(JsonParser parser) throws IOException {
+    private static JsonNode readSingleValue(ObjectMapper mapper, JsonParser parser) throws IOException {
+        final var node = readValue(mapper, parser);
+        if (node == null)
+            return MissingNode.getInstance();
+        final var after = locationOfInputAfterValue(parser);
+        if (after != null)
+            throw invalidJson("input after the JSON value", after, null);
+        return node;
+    }
+
+    private static JsonNode readValue(ObjectMapper mapper, JsonParser parser) throws IOException {
         try {
-            return om.get().readTree(parser);
+            return mapper.readTree(parser);
         } catch (JsonProcessingException e) {
             // An end-of-input message embeds the start marker as "[Source: REDACTED (...); line: 1, column: 1]".
             final var problem = e.getOriginalMessage().replaceAll("\\[Source: .*?; line: ", "[line: ");
             throw invalidJson(problem, e.getLocation(), e);
+        } catch (NumberFormatException e) {
+            // Jackson throws this for an exponent that BigDecimal cannot hold
+            throw invalidJson("number out of range", parser.currentLocation(), e);
         }
     }
 
@@ -219,6 +239,35 @@ public class JsonUtil {
             return charset.newDecoder().decode(ByteBuffer.wrap(bytes, start, bytes.length - start)).toString();
         } catch (CharacterCodingException e) {
             throw new InvalidJsonException("Invalid JSON: malformed %s".formatted(charset.name()), e);
+        }
+    }
+
+    /**
+     * Reads the decoded body of a message as exactly one JSON value, with the same errors as
+     * {@link #readSingleValue(String)}. The body is parsed from the stream, without a copy as text, and again on
+     * every call. The encoding (UTF-8, UTF-16 or UTF-32) is detected from the content. Decimals keep their precision
+     * and trailing zeros.
+     * <p>
+     * The Content-Type is not checked; callers that depend on it use {@link Message#isJSON()} first.
+     * <p>
+     * Malformed UTF-16 may be replaced with U+FFFD instead of being rejected. Code that checks a body before it is
+     * forwarded should parse {@link #getJsonText(Message)} instead.
+     *
+     * @return the value, or a {@link MissingNode} if the body is empty or only whitespace
+     * @throws InvalidJsonException if the body is not valid JSON or holds more than one value
+     * @throws ReadingBodyException if the body cannot be read or decoded
+     */
+    public static JsonNode readJson(Message msg) throws InvalidJsonException {
+        final var mapper = exactDecimals.get();
+        try (final var parser = mapper.createParser(msg.getBodyAsStreamDecoded())) {
+            return readSingleValue(mapper, parser);
+        } catch (InvalidJsonException e) {
+            throw e;
+        } catch (CharConversionException e) {
+            // Jackson reports malformed UTF-32 this way, not as a JsonProcessingException
+            throw new InvalidJsonException("Invalid JSON: malformed encoding", e);
+        } catch (IOException e) {
+            throw new ReadingBodyException(e, msg);
         }
     }
 

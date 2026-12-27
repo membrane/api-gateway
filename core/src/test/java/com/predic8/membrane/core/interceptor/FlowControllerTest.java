@@ -255,7 +255,7 @@ class FlowControllerTest {
     }
 
     /**
-     * The backend announces more body bytes than it sends and closes the connection, so reading the
+     * The backend announces more body bytes than it sends and resets the connection, so reading the
      * body fails on the gateway's side of the exchange, not the client's. In production the detail
      * is hidden, so the response has to point to the log entry through a log key.
      * <p>
@@ -263,8 +263,7 @@ class FlowControllerTest {
      */
     @Test
     void backendBodyTruncatedOverNetworkInProductionGivesLogKey() throws Exception {
-        HttpResponse<String> response = getThroughGateway(true, socket -> socket.getOutputStream().write(
-                (JSON_HEADER_1000 + "[{\"id\":").getBytes(US_ASCII)));
+        HttpResponse<String> response = getThroughGateway(true, this::resetMidBody);
 
         assertEquals(502, response.statusCode(), response.body());
         assertTrue(response.body().contains("See server log (key:"),
@@ -279,13 +278,7 @@ class FlowControllerTest {
      */
     @Test
     void backendResetsConnectionMidBody() throws Exception {
-        HttpResponse<String> response = getThroughGateway(false, socket -> {
-            drainRequest(socket);
-            socket.getOutputStream().write((JSON_HEADER_1000 + "[{\"id\":").getBytes(US_ASCII));
-            socket.getOutputStream().flush();
-            awaitGatewayReadsBody();
-            socket.setSoLinger(true, 0); // close() sends RST instead of FIN
-        });
+        HttpResponse<String> response = getThroughGateway(false, this::resetMidBody);
 
         assertBackendBodyFailure(response);
         assertTrue(response.body().contains("Connection reset"), response.body());
@@ -406,6 +399,17 @@ class FlowControllerTest {
     }
 
     /**
+     * Sends the headers and the start of the body, then resets the connection once the gateway reads the body.
+     */
+    private void resetMidBody(Socket socket) throws IOException {
+        drainRequest(socket);
+        socket.getOutputStream().write((JSON_HEADER_1000 + "[{\"id\":").getBytes(US_ASCII));
+        socket.getOutputStream().flush();
+        awaitGatewayReadsBody();
+        socket.setSoLinger(true, 0); // close() sends RST instead of FIN
+    }
+
+    /**
      * Reads the request up to the empty line. Closing a socket with unread request bytes makes the
      * OS reset the connection instead of closing it cleanly.
      */
@@ -420,8 +424,8 @@ class FlowControllerTest {
     }
 
     /**
-     * A reset sent before the gateway has read the response headers would discard them, and the
-     * failure would no longer happen while reading the body.
+     * A reset sent before the gateway has read the response headers can discard them, as on Windows, and
+     * the failure would no longer happen while reading the body.
      */
     private void awaitGatewayReadsBody() {
         try {
