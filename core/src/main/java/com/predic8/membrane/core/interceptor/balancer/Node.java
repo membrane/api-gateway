@@ -66,8 +66,9 @@ public class Node extends AbstractXmlElement {
 	private volatile Status status = UP;
 
 	/**
-	 * Whether the last health check of a node in TAKEOUT failed. The takeout is the decision of an administrator, so the
-	 * check must not change the status. Always false for the other statuses. Guarded by this, together with the status.
+	 * Whether a node in TAKEOUT has failed: it was DOWN when it was taken out, or its last health check failed. The
+	 * takeout is the decision of an administrator, so the check must not change the status. Always false for the other
+	 * statuses. Guarded by this, together with the status.
 	 */
 	private boolean failedDuringTakeout;
 
@@ -211,15 +212,15 @@ public class Node extends AbstractXmlElement {
 
 	/**
 	 * @return whether requests of an existing session can still be sent to this node. This includes a node that was
-	 *         taken out, unless its health check fails.
+	 *         taken out, unless it was DOWN before or its health check fails.
 	 */
 	public synchronized boolean canServeExistingSessions() {
 		return !isDown() && !failedDuringTakeout;
 	}
 
 	public synchronized void setStatus(Status status) {
-		if (status != Status.TAKEOUT) // repeating a takeout does not make a failed node healthy
-			failedDuringTakeout = false;
+		// Taking a node out does not make it healthy, whether it was DOWN or already taken out
+		failedDuringTakeout = status == Status.TAKEOUT && !canServeExistingSessions();
 		if (status == DOWN) {
 			threads.set(0);
 		}
