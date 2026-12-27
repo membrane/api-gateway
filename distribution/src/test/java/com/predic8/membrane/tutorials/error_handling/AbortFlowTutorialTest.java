@@ -35,11 +35,7 @@ public class AbortFlowTutorialTest extends AbstractErrorHandlingTutorialTest {
         callAndWaitFor(500, ABORT_FLOW);
         assertFalse(logger.contains("Response flow:"), logger.toString());
 
-        restartWith("""
-                    - setProperty:
-                        name: result
-                        value: ${1/0}
-                """, "");
+        restartWith("value: ${1/0}", "value: ${1}");
 
         callAndWaitFor(200, RESPONSE_FLOW);
         assertFalse(logger.contains("Abort flow:"), logger.toString());
