@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Backend Errors
+#
+# An error status sent by the backend does not abort the flow. It is an ordinary response,
+# so handle it in a response block. In a global block, it applies to all APIs.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 50-Backend-Errors.yaml
+#     Windows:
+#       membrane.cmd -c 50-Backend-Errors.yaml
+#
+# 2.) Let the backend fail with status 500. apibin.io returns the status you ask for:
+#     curl -i "localhost:2000/?status=500"
+#
+#     HTTP/1.1 500 Internal Server Error
+#
+#     {
+#       "status": 500,
+#       "message": "The backend reported an error."
+#     }
+#
+# 3.) Let the backend answer with status 404:
+#     curl -i "localhost:2000/?status=404"
+#
+#     HTTP/1.1 404 Not Found
+#
+#     {
+#       "status": 404,
+#       "message": "The resource does not exist."
+#     }
+#
+# 4.) Without an error, the response is not changed:
+#     curl -i localhost:2000
+
+global:
+  - response:
+      - if:
+          test: statusCode == 404
+          flow:
+            - template:
+                contentType: application/json
+                src: |
+                  {
+                    "status": 404,
+                    "message": "The resource does not exist."
+                  }
+      - if:
+          test: statusCode >= 500
+          flow:
+            - template:
+                contentType: application/json
+                src: |
+                  {
+                    "status": ${statusCode},
+                    "message": "The backend reported an error."
+                  }
+
+---
+api:
+  port: 2000
+  target:
+    url: https://apibin.io
+
+# See also:
+#  - 70-Backend-Not-Reachable.yaml for backends that do not answer at all

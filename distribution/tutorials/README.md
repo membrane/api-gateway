@@ -25,6 +25,12 @@ If your APIs use XML as input or output, this tutorial provides useful configura
 Learn how to use Membrane in more advanced scenarios. Topics include path rewriting, scripting, conditions and more.
 
 
+## [Error Handling](error-handling)
+
+Control what clients see when a request fails. Covers problem details, custom error messages,
+backend errors, SOAP faults and backends that are not reachable.
+
+
 ## [Scripting](scripting)
 
 Extend Membrane with Groovy scripts, e.g. to sign messages with an HMAC and verify the signature.

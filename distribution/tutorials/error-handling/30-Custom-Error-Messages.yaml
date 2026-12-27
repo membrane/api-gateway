@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Custom Error Messages
+#
+# Replaces the error messages of the gateway with your own format.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 30-Custom-Error-Messages.yaml
+#     Windows:
+#       membrane.cmd -c 30-Custom-Error-Messages.yaml
+#
+# 2.) Send invalid JSON:
+#     curl -i -d "{\"a\":}" -H "Content-Type: application/json" localhost:2000
+#
+#     HTTP/1.1 400 Bad Request
+#
+#     {
+#       "error": "The request was rejected.",
+#       "status": 400
+#     }
+#
+# 3.) Send valid JSON:
+#     curl -i -d "{\"a\":1}" -H "Content-Type: application/json" localhost:2000
+
+api:
+  port: 2000
+  flow:
+    - abort:
+        - template:
+            contentType: application/json
+            src: |
+              {
+                "error": "The request was rejected.",
+                "status": ${statusCode}
+              }
+    - jsonProtection: {}
+    - return:
+        status: 200
+
+# NOTE: Place abort before the interceptors whose errors it handles.
+#
+# See also:
+#  - 20-Abort-Flow.yaml for how the abort flow works
+#  - 50-Backend-Errors.yaml for errors that come from the backend

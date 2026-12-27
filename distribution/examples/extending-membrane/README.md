@@ -4,8 +4,8 @@ These examples show how to adapt, customize, and embed Membrane for real-world s
 
 ## Modifying API and Gateway Behavior
 
-* [Error handling](error-handling)
-  Transform backend error messages into a unified format.
+* [Error handling](../../tutorials/error-handling)
+  Tutorials on custom error messages, backend errors and SOAP faults.
 
 ## Extending Membrane with Java
 
