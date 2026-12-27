@@ -113,11 +113,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         updateRequestPath(exchange);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
         if (outcome == ABORT || outcome == RETURN) {
+            // Not called, but ReverseProxyingInterceptor needs it to recognize a redirect to the target
+            setDestination(exchange, getTargetWithoutRequestPath(service));
             return outcome;
         }
-        final var address = getTargetAddress(exchange, service);
-        exchange.getDestinations().clear();
-        exchange.getDestinations().add(address);
+        setDestination(exchange, getTargetAddress(exchange, service));
         if (isTargetInternal(exchange)) {
             return routeService(exchange); // Service calls service, so continue recursively
         }
@@ -198,6 +198,22 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (path != null && !path.isEmpty()) {
             exchange.getRequest().setUri(path);
         }
+    }
+
+    private static void setDestination(Exchange exchange, String destination) {
+        exchange.getDestinations().clear();
+        exchange.getDestinations().add(destination);
+    }
+
+    /**
+     * Does not read the request URI, which may be invalid if the flow did not continue.
+     */
+    private static String getTargetWithoutRequestPath(AbstractServiceProxy service) {
+        if (service.getTargetURL() != null)
+            return service.getTargetURL();
+        if (service.getTargetHost() != null)
+            return "%s://%s:%d".formatted(service.getTargetScheme(), service.getTargetHost(), service.getTargetPort());
+        return "/";
     }
 
     private String getTargetAddress(Exchange exchange, AbstractServiceProxy service) throws MalformedURLException, URISyntaxException {

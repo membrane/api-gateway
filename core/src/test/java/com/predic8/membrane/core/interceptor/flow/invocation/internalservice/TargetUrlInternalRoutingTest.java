@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -25,6 +26,7 @@ import com.predic8.membrane.core.proxies.Target;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.RETURN;
@@ -55,6 +57,8 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         route("internal-path", url("internal://url/fixed"));
         route("rewriter", url(backend), rewriter());
         route("return", url(backend), setUri("/not a uri"), RETURN);
+        route("redirect-url", url(backend), redirect(backend + "/moved"));
+        route("redirect-host", new Target("localhost", ports[1]), redirect(backend + "/moved"));
 
         api(api -> {
             api.setKey(new ServiceProxyKey("*", "*", null, ports[1]));
@@ -100,6 +104,21 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         assertNull(captureRoutingTestInterceptor.uri);
     }
 
+    /**
+     * The client can't reach the backend, so a redirect to it has to lead to the gateway, see ReverseProxyingInterceptor
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/redirect-url/foo", "/redirect-host/foo"})
+    void redirectToTargetLeadsToGatewayIfTheFlowReturns(String path) {
+        given()
+            .redirects().follow(false)
+        .when()
+            .get("http://localhost:" + port + path)
+        .then()
+            .statusCode(307)
+            .header("Location", "http://localhost:" + port + "/moved");
+    }
+
     private int call(String path) {
         return given().get("http://localhost:" + port + path).statusCode();
     }
@@ -114,6 +133,16 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         final var rewriter = new RewriteInterceptor();
         rewriter.getMappings().add(new Mapping("^/rewriter/(.*)", "/rewritten/$1", null));
         return rewriter;
+    }
+
+    private static Interceptor redirect(String location) {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                exc.setResponse(Response.redirect(location).build());
+                return Outcome.RETURN;
+            }
+        };
     }
 
     private static Interceptor setUri(String uri) {
