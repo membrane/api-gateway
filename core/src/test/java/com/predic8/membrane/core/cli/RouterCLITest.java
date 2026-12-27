@@ -17,6 +17,7 @@ package com.predic8.membrane.core.cli;
 import com.predic8.membrane.annot.yaml.ConfigurationParsingException;
 import com.predic8.membrane.annot.yaml.YamlSyntaxException;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.router.YamlRouterBootstrap;
@@ -38,6 +39,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.annot.yaml.spel.PropsPropertyAccessor.setProperties;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
@@ -129,6 +132,51 @@ class RouterCLITest {
 
         assertEquals("Invalid value for -l: the OpenAPI location must not be empty.",
                 assertThrows(InvalidOptionValueException.class, () -> RouterCLI.getLocation(cl)).getMessage());
+    }
+
+    /**
+     * The configuration loaders decode the location, so "conf%41" was read as "confA".
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"100%", "conf%41", "a b", "a+b"})
+    void configurationInWorkingDirectoryIsFound(String name, @TempDir Path dir) throws Exception {
+        final var workingDirectory = Files.createDirectory(dir.resolve(name));
+        Files.copy(Path.of("src/test/resources/configuration/dry-run.apis.yaml"), workingDirectory.resolve("apis.yaml"));
+        Files.copy(Path.of("src/test/resources/proxies.xml"), workingDirectory.resolve("proxies.xml"));
+
+        assertAll(Stream.of(new String[]{"-c", "apis.yaml"}, new String[]{"-c", "proxies.xml"}, new String[]{"-t", "apis.yaml"})
+                .map(args -> () -> assertDoesNotThrow(() -> verifyInWorkingDirectory(workingDirectory, args), String.join(" ", args))));
+        // Without an option
+        assertAll(Stream.of("apis.yaml", "proxies.xml")
+                .map(file -> () -> assertDoesNotThrow(() -> RouterCLI.verifyConfiguration(RouterCLI.tryConfig(workingDirectory.toString(), file)), file)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"100%", "conf%41", "a b", "a+b"})
+    void openApiInWorkingDirectoryIsFound(String name, @TempDir Path dir) throws Exception {
+        final var workingDirectory = Files.createDirectory(dir.resolve(name));
+        Files.writeString(workingDirectory.resolve("api.yaml"), "openapi: 3.0.3");
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"oas", "-l", "api.yaml"});
+
+        try (final var openApi = new ResolverMap().resolve(inWorkingDirectory(workingDirectory, () -> RouterCLI.getLocation(cl)))) {
+            assertEquals("openapi: 3.0.3", new String(openApi.readAllBytes(), UTF_8));
+        }
+    }
+
+    private static void verifyInWorkingDirectory(Path workingDirectory, String... args) throws Exception {
+        final var cl = new MembraneCommandLine();
+        cl.parse(args);
+        RouterCLI.verifyConfiguration(inWorkingDirectory(workingDirectory, () -> RouterCLI.getRulesFile(cl)));
+    }
+
+    private static String inWorkingDirectory(Path workingDirectory, Callable<String> lookup) throws Exception {
+        final var previous = System.setProperty("user.dir", workingDirectory.toString());
+        try {
+            return lookup.call();
+        } finally {
+            System.setProperty("user.dir", previous);
+        }
     }
 
     /**
