@@ -380,7 +380,8 @@ public class RouterCLI {
         File locFile = new File(location);
         if (locFile.isAbsolute()) return locFile.getCanonicalPath();
 
-        return new File(escapePercent(getUserDir()), location).getCanonicalPath();
+        // Escaped last: symbolic links can only be followed in the real path
+        return escapePercent(new File(getUserDir(), pathFromFileURI(location)).getCanonicalPath());
     }
 
     private static Router initRouterByXml(String config) throws Exception {

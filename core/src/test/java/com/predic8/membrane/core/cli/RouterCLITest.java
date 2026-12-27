@@ -156,12 +156,42 @@ class RouterCLITest {
     void openApiInWorkingDirectoryIsFound(String name, @TempDir Path dir) throws Exception {
         final var workingDirectory = Files.createDirectory(dir.resolve(name));
         Files.writeString(workingDirectory.resolve("api.yaml"), "openapi: 3.0.3");
-        final var cl = new MembraneCommandLine();
-        cl.parse(new String[]{"oas", "-l", "api.yaml"});
 
-        try (final var openApi = new ResolverMap().resolve(inWorkingDirectory(workingDirectory, () -> RouterCLI.getLocation(cl)))) {
+        try (final var openApi = new ResolverMap().resolve(getOpenApiLocation(workingDirectory, "api.yaml"))) {
             assertEquals("openapi: 3.0.3", new String(openApi.readAllBytes(), UTF_8));
         }
+    }
+
+    /**
+     * A relative reference in the document is resolved against the directory of the link's target.
+     */
+    @DisabledOnOs(value = WINDOWS, disabledReason = "Creating a symbolic link needs a privilege there")
+    @ParameterizedTest
+    @ValueSource(strings = {"linked/../api.yaml", "link.yaml"})
+    void openApiBehindSymbolicLinkIsFound(String location, @TempDir Path dir) throws Exception {
+        final var workingDirectory = Files.createDirectory(dir.resolve("100%"));
+        final var nested = Files.createDirectories(dir.resolve("target/nested"));
+        final var document = Files.writeString(dir.resolve("target/api.yaml"), "openapi: 3.0.3");
+        Files.createSymbolicLink(workingDirectory.resolve("linked"), nested);
+        Files.createSymbolicLink(workingDirectory.resolve("link.yaml"), document);
+
+        assertEquals(document.toRealPath().toString(), getOpenApiLocation(workingDirectory, location));
+    }
+
+    @Test
+    void openApiLocationIsDecodedOnce(@TempDir Path dir) throws Exception {
+        final var workingDirectory = Files.createDirectory(dir.resolve("100%"));
+        Files.writeString(workingDirectory.resolve("my api.yaml"), "openapi: 3.0.3");
+
+        try (final var openApi = new ResolverMap().resolve(getOpenApiLocation(workingDirectory, "my%20api.yaml"))) {
+            assertEquals("openapi: 3.0.3", new String(openApi.readAllBytes(), UTF_8));
+        }
+    }
+
+    private static String getOpenApiLocation(Path workingDirectory, String location) throws Exception {
+        final var cl = new MembraneCommandLine();
+        cl.parse(new String[]{"oas", "-l", location});
+        return inWorkingDirectory(workingDirectory, () -> RouterCLI.getLocation(cl));
     }
 
     private static void verifyInWorkingDirectory(Path workingDirectory, String... args) throws Exception {
