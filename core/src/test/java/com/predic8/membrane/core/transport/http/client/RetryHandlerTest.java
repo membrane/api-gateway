@@ -203,6 +203,18 @@ class RetryHandlerTest {
         }
 
         @Test
+        void interruptedCallIsNotRetried() {
+            final var mock = new RetryableExchangeCallMock(new SocketException("Closed by interrupt"));
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(SocketException.class, () -> rh.executeWithRetries(get("/foo").buildExchange(), mock));
+            } finally {
+                Thread.interrupted(); // clear the flag for the next test
+            }
+            assertEquals(1, mock.attempts);
+        }
+
+        @Test
         void socketExceptionPost() {
             RetryableExchangeCallMock mock = new RetryableExchangeCallMock(new SocketException("Problem!"));
             assertThrows(SocketException.class, () -> rh.executeWithRetries(post("/foo").buildExchange(), mock));

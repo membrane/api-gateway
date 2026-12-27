@@ -281,6 +281,12 @@ public class RetryHandler {
             log.debug("Connection to {} timed out.", dest);
             return !isIdempotent(exc.getRequest().getMethod()) || !hasMultipleNodes(exc);
         }
+        // Interrupting a virtual thread closes the socket it is blocked on. Whoever cancelled the call does not
+        // want another attempt.
+        if (e instanceof SocketException && Thread.currentThread().isInterrupted()) {
+            log.debug("Call to {} was interrupted.", dest);
+            return true;
+        }
         // Low-level TCP error, e.g., during write or read.
         if (e instanceof SocketException) {
             // A SocketException does not always carry a message, e.g. when the socket was closed while
