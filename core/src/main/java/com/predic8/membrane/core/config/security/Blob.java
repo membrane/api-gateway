@@ -64,7 +64,7 @@ public abstract class Blob {
         if (getLocation() != null) {
             if (getContent() != null && !getContent().isEmpty())
                 throw new IllegalStateException("On <"+getName()+">, ./text() and ./@location cannot be set at the same time.");
-            try (final var is = resolverMap.resolve(ResolverMap.combine(baseLocation, getLocation()))) {
+            try (final var is = resolverMap.resolve(ResolverMap.combineFile(baseLocation, getLocation()))) {
                 return new String(is.readAllBytes());
             }
         } else {
