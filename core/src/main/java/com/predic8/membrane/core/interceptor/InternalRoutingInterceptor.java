@@ -27,8 +27,7 @@ import java.net.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
-import static com.predic8.membrane.core.interceptor.FlowController.recordAbort;
-import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
+import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
 
@@ -71,6 +70,8 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                     .detail(detail)
                     .exception(e)
                     .buildAndSetResponse(exchange);
+            handleAbort(exchange); // Unwind the services entered before the failure
+            exchange.setProxy(currentProxy); // So that the abort handlers of the calling rule are invoked
             return ABORT;
         }
 
@@ -164,6 +165,8 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         Proxy proxy = router.getRuleManager().getRuleByIdOrName(getAuthority(exchange.getDestinations().getFirst()), Proxy.class);
         if (proxy == null)
             throw new RuntimeException("No api found for destination " + exchange.getDestinations().getFirst());
+        if (!proxy.isActive())
+            throw new RuntimeException("API %s is not active. Its initialization failed.".formatted(proxy.getName()));
         if (proxy instanceof AbstractServiceProxy sp)
             return sp;
         throw new RuntimeException("Not a service proxy: " + proxy.getClass().getSimpleName());
