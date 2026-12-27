@@ -135,6 +135,15 @@ public class HttpUtilTest {
             assertEquals(List.of("line:foo", "eof:ba", "rest:"), readAll("foo\r\nba"));
         }
 
+        /** For the same reason as {@link #messageLeavesLineOut()}. */
+        @Test
+        void eofMessageLeavesLineOut() {
+            final var line = "Set-Cookie: SESSION=secret";
+            final var e = assertThrows(EOFWhileReadingLineException.class, () -> readLine(new ByteArrayInputStream(line.getBytes(ISO_8859_1))));
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+            assertEquals(line, e.getLineSoFar());
+        }
+
         @Test
         void bytesAreLatin1() throws IOException {
             byte[] bytes = {'/', (byte) 0xC3, (byte) 0xA4, (byte) 0xFF, 13, 10};
