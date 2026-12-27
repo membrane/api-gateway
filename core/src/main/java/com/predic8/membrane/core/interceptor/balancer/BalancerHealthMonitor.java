@@ -154,8 +154,10 @@ public class BalancerHealthMonitor implements ApplicationContextAware, BeanRegis
     private void updateStatus(Node node) {
         try {
             final var status = checkWithinTimeLimit(node);
-            if (!stopped)
-                node.setStatus(status);
+            synchronized (executor) { // like destroy(), after which the status must not change
+                if (!stopped)
+                    node.setStatus(status);
+            }
         } catch (InterruptedException e) {
             log.debug("Health check of node {}:{} was stopped.", node.getHost(), node.getPort());
         } catch (RuntimeException | ExecutionException e) {
