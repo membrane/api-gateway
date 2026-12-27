@@ -43,6 +43,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketException;
@@ -208,6 +209,34 @@ class RetryHandlerTest {
             Thread.currentThread().interrupt();
             try {
                 assertThrows(SocketException.class, () -> rh.executeWithRetries(get("/foo").buildExchange(), mock));
+            } finally {
+                Thread.interrupted(); // clear the flag for the next test
+            }
+            assertEquals(1, mock.attempts);
+        }
+
+        /**
+         * Waiting for an HTTP/2 response ends with an InterruptedException, which clears the interrupt flag.
+         */
+        @Test
+        void callInterruptedWhileWaitingForResponseIsNotRetried() {
+            final var mock = new RetryableExchangeCallMock(new InterruptedException());
+            assertThrows(InterruptedException.class, () -> rh.executeWithRetries(get("/foo").buildExchange(), mock));
+            assertEquals(1, mock.attempts);
+        }
+
+        /**
+         * Waiting for the HTTP/2 flow-control window ends with an InterruptedIOException and keeps the flag. With
+         * several nodes there is no delay between the attempts that would fail because of the flag.
+         */
+        @Test
+        void callInterruptedWhileSendingIsNotRetriedOnAnotherNode() throws Exception {
+            final var mock = new RetryableExchangeCallMock(new InterruptedIOException("Interrupted"));
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/"));
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedIOException.class, () -> rh.executeWithRetries(exc, mock));
             } finally {
                 Thread.interrupted(); // clear the flag for the next test
             }
