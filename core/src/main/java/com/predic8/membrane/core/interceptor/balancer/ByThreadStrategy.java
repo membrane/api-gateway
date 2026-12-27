@@ -22,8 +22,11 @@ import com.predic8.membrane.core.router.Router;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.XMLStreamWriter;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @description Dispatches each request to a node that has fewer than maxNumberOfThreadsPerEndpoint requests in flight,
@@ -48,19 +51,29 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 
 	private int retryTimeOnBusy = 1000;
 
-	// Records the node this exchange actually reserved a slot on. A request that
+	// Records the nodes this exchange actually reserved slots on with this
+	// strategy instance, one entry per dispatch() invocation. A request that
 	// reuses an existing session gets a dispatchedNode without dispatching, so
 	// dispatchedNode alone is not proof that the exchange owns a reservation.
-	private static final String RESERVED_NODE = "byThreadStrategyReservedNode";
+	// The key is scoped to this instance so that two balancers dispatching the
+	// same exchange (or one balancer re-entered for it) do not overwrite each
+	// other's reservation record and leak a slot.
+	private static final AtomicLong NEXT_INSTANCE_ID = new AtomicLong();
+	private final String reservedNodesProperty =
+			"byThreadStrategyReservedNodes@" + NEXT_INSTANCE_ID.incrementAndGet();
 
 	public void done(AbstractExchange exc) {
 		Node node;
-		// Consume the reservation exactly once, even if done() is reached twice.
+		// Consume one reservation of this instance exactly once, even if
+		// done() is reached more often than dispatch() was.
 		synchronized (exc) {
-			node = exc.getProperty(RESERVED_NODE, Node.class);
-			if (node == null)
+			@SuppressWarnings("unchecked")
+			Deque<Node> reserved = exc.getProperty(reservedNodesProperty, Deque.class);
+			if (reserved == null || reserved.isEmpty())
 				return;
-			exc.setProperty(RESERVED_NODE, null);
+			node = reserved.pop();
+			if (reserved.isEmpty())
+				exc.setProperty(reservedNodesProperty, null);
 		}
 		// Decrement atomically, dropping the entry when the last request leaves.
 		endpointCount.computeIfPresent(getHostColonPort(node),
@@ -84,7 +97,15 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 					return counter;
 				});
 				if (claimed[0]) {
-					exc.setProperty(RESERVED_NODE, ep);
+					synchronized (exc) {
+						@SuppressWarnings("unchecked")
+						Deque<Node> reserved = exc.getProperty(reservedNodesProperty, Deque.class);
+						if (reserved == null) {
+							reserved = new ArrayDeque<>();
+							exc.setProperty(reservedNodesProperty, reserved);
+						}
+						reserved.push(ep);
+					}
 					return ep;
 				}
 			}

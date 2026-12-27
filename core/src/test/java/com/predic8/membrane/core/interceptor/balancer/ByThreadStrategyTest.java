@@ -96,6 +96,42 @@ public class ByThreadStrategyTest {
 	}
 
 	@Test
+	void twoStrategiesDispatchingSameExchangeEachReleaseTheirOwnSlot() {
+		var node = new Node("localhost", 2000);
+		var cluster = new Cluster();
+		cluster.setNodes(List.of(node));
+
+		var lb = new LoadBalancingInterceptor();
+		lb.setClusters(List.of(cluster));
+
+		var first = new ByThreadStrategy();
+		first.setMaxNumberOfThreadsPerEndpoint(1);
+		first.setRetryTimeOnBusy(1);
+		var second = new ByThreadStrategy();
+		second.setMaxNumberOfThreadsPerEndpoint(1);
+		second.setRetryTimeOnBusy(1);
+
+		// both balancers dispatch the same exchange to the same node
+		var exc = new Exchange(null);
+		assertSame(node, first.dispatch(lb, exc));
+		assertSame(node, second.dispatch(lb, exc));
+
+		// each done() releases only its own strategy's slot
+		second.done(exc);
+		assertSame(node, second.dispatch(lb, new Exchange(null)));
+		assertThrows(RuntimeException.class, () -> first.dispatch(lb, new Exchange(null)));
+
+		first.done(exc);
+		assertSame(node, first.dispatch(lb, new Exchange(null)));
+
+		// extra done() calls do not release slots owned by other requests
+		first.done(exc);
+		second.done(exc);
+		assertThrows(RuntimeException.class, () -> first.dispatch(lb, new Exchange(null)));
+		assertThrows(RuntimeException.class, () -> second.dispatch(lb, new Exchange(null)));
+	}
+
+	@Test
 	void concurrentDispatchNeverExceedsCapAndDoneReleasesAll() throws Exception {
 		var node = new Node("localhost", 2000);
 		var cluster = new Cluster();
