@@ -158,7 +158,8 @@ public class ResolverMap implements Cloneable, Resolver {
                 return convertPath2FilePathString(new File(relativeChild).getAbsolutePath());
             }
             try {
-                return FileUtil.resolve(FileUtil.getDirectoryPart(URIUtil.pathFromFileURI(parent)), relativeChild);
+                // The child is still escaped, so a % in the decoded parent is escaped again
+                return FileUtil.resolve(FileUtil.getDirectoryPart(URIUtil.pathFromFileURI(parent).replace("%", "%25")), relativeChild);
             } catch (URISyntaxException e) {
                 throw new RuntimeException("Error combining: " + locations, e);
             }

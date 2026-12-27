@@ -19,12 +19,15 @@ import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.http.Request.get;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -55,6 +58,23 @@ class LoginDialogTest {
                 executables.add(() -> assertEquals("style", getStyle(initDialog(entry.getKey(), base)), base + " " + entry.getKey()));
         }
         assertAll(executables);
+    }
+
+    /**
+     * "conf%41" must not be read as "confA", which exists as well and has a dialog of its own.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"100%", "conf%41"})
+    void dialogInDirectoryWithPercentIsServed(String name, @TempDir Path dir) throws Exception {
+        final var configDir = Files.createDirectory(dir.resolve(name));
+        writeDialog(configDir.resolve("login"));
+        final var otherDialog = Files.createDirectory(dir.resolve("confA")).resolve("login");
+        writeDialog(otherDialog);
+        Files.writeString(otherDialog.resolve("style.css"), "other");
+        final var config = configDir.resolve("apis.yaml");
+
+        assertAll(Stream.of(config.toString().replace("%", "%25"), config.toUri().toString())
+                .map(base -> () -> assertEquals("style", getStyle(initDialog("login", base)), base)));
     }
 
     @Test
