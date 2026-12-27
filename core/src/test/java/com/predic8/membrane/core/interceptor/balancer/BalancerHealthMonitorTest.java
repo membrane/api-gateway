@@ -38,6 +38,7 @@ import java.util.function.BooleanSupplier;
 
 import static com.predic8.membrane.core.interceptor.balancer.BalancerHealthMonitor.getMaxCheckDuration;
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.DOWN;
+import static com.predic8.membrane.core.interceptor.balancer.Node.Status.TAKEOUT;
 import static com.predic8.membrane.core.util.TimerTaskUtil.createTimerTask;
 import static java.lang.System.nanoTime;
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -141,6 +142,24 @@ class BalancerHealthMonitorTest {
         assertEventually(down.node::isDown, "a 500 with an endless body is not healthy");
         assertEventually(() -> up.closedByClient.get() > 0 && down.closedByClient.get() > 0,
                 "the connection must be closed, as the rest of the body is still in it");
+    }
+
+    @Test
+    void takenOutNodeKeepsItsStatus() throws Exception {
+        final var healthy = new Backend(out -> write(out, OK_WITHOUT_BODY));
+        final var failing = new Backend(out -> write(out, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        healthy.node.setStatus(TAKEOUT);
+        failing.node.setStatus(TAKEOUT);
+
+        startMonitor(new ConnectionConfiguration(), healthy.node, failing.node);
+
+        // A node is checked again only after the result of the previous check was handled
+        assertEventually(() -> healthy.requests.get() > 1 && failing.requests.get() > 1, "the nodes must be checked");
+        assertTrue(healthy.node.isTakeOut());
+        assertTrue(failing.node.isTakeOut());
+
+        healthy.node.setStatus(DOWN);
+        assertEventually(healthy.node::isUp, "the monitor must update the status again once the takeout has ended");
     }
 
     @Test
