@@ -153,12 +153,6 @@ public class RetryHandler {
                     reportStatusCode(exc, dest, statusCode);
                     return;
                 }
-                // Whoever cancelled the call does not want another attempt. The response is the outcome of the call.
-                if (Thread.currentThread().isInterrupted()) {
-                    log.debug("Call to {} was interrupted. No retry after status code {}.", dest, statusCode);
-                    reportStatusCode(exc, dest, statusCode);
-                    return;
-                }
                 // This attempt answered with a response rather than an exception, so an exception from
                 // an earlier attempt is no longer the outcome of the last call. E.g.:
                 // 1. attempt #0 fails with a SocketException, which is retryable for a GET
