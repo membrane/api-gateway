@@ -112,11 +112,12 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         RuleMatchingInterceptor.assignRule(exchange, service);
         updateRequestPath(exchange);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
-        exchange.getDestinations().clear();
-        exchange.getDestinations().add(getTargetAsUri(exchange, service));
         if (outcome == ABORT || outcome == RETURN) {
             return outcome;
         }
+        final var address = getTargetAddress(exchange, service);
+        exchange.getDestinations().clear();
+        exchange.getDestinations().add(address);
         if (isTargetInternal(exchange)) {
             return routeService(exchange); // Service calls service, so continue recursively
         }
@@ -158,7 +159,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
     }
 
     private boolean isTargetInternal(Exchange exc) {
-        return exc.getDestinations().getFirst().startsWith("internal:");
+        return isInternal(exc.getDestinations().getFirst());
+    }
+
+    private static boolean isInternal(String url) {
+        return url.startsWith("internal:");
     }
 
     private AbstractServiceProxy getRuleByDest(Exchange exchange) {
@@ -195,14 +200,14 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         }
     }
 
-    private static @Nullable String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {
-        if (service.getTargetURL() != null) {
-            return service.getTargetURL();
-        }
-        if (service.getTarget().getHost() != null) {
-            return service.getTargetScheme() + "://" + service.getTarget().getHost() + ":" + service.getTarget().getPort() + exchange.getRequest().getUri();
-        }
-        return "/";
+    private String getTargetAddress(Exchange exchange, AbstractServiceProxy service) throws MalformedURLException, URISyntaxException {
+        final var url = service.getTargetURL();
+        // Without a path in the destination, the next API gets the request URI unchanged, see updateRequestPath()
+        if (url != null && isInternal(url) && !service.getTarget().isUrlUsedAsIs())
+            return "internal://" + getAuthority(url);
+
+        final var address = DispatchingInterceptor.getTargetAddress(exchange, service, router);
+        return address != null ? address : "/";
     }
 
     @Override

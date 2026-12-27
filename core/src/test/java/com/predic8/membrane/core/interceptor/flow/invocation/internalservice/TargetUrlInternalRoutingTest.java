@@ -1,0 +1,128 @@
+/* Copyright 2026 predic8 GmbH, www.predic8.com
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License. */
+
+package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
+
+import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.interceptor.AbstractInterceptor;
+import com.predic8.membrane.core.interceptor.Interceptor;
+import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor;
+import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Mapping;
+import com.predic8.membrane.core.proxies.ServiceProxyKey;
+import com.predic8.membrane.core.proxies.Target;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.RETURN;
+import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+/**
+ * An internal API builds the address of its backend like an API with a port does.
+ */
+class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
+
+    private int port;
+
+    @Override
+    protected void configure() throws Exception {
+        final var ports = freePorts(2);
+        port = ports[0];
+        final var backend = "http://localhost:" + ports[1];
+
+        route("host", new Target("localhost", ports[1]));
+        route("url", url(backend));
+        route("url-slash", url(backend + "/"));
+        route("url-path", url(backend + "/fixed?x=1"));
+        route("internal", url("internal://url"));
+        route("internal-slash", url("internal://url/"));
+        route("internal-path", url("internal://url/fixed"));
+        route("rewriter", url(backend), rewriter());
+        route("return", url(backend), setUri("/not a uri"), RETURN);
+
+        api(api -> {
+            api.setKey(new ServiceProxyKey("*", "*", null, ports[1]));
+            api.add(captureRoutingTestInterceptor, RETURN);
+        });
+    }
+
+    /**
+     * Routes /name/... to internal://name
+     */
+    private void route(String name, Target target, Interceptor... flow) throws Exception {
+        api(api -> {
+            api.setKey(new ServiceProxyKey("*", "*", "/" + name + "/.*", port));
+            api.getTarget().setUrl("internal://" + name);
+        });
+
+        internal(api -> {
+            api.setName(name);
+            api.add(flow);
+            api.setTarget(target);
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/host/foo,           /host/foo",
+            "/url/foo,            /url/foo",
+            "/url-slash/foo,      /url-slash/foo",
+            "/url-path/foo,       /fixed?x=1",
+            "/internal/foo,       /internal/foo",
+            "/internal-slash/foo, /internal-slash/foo",
+            "/internal-path/foo,  /fixed",
+            "/rewriter/foo,       /rewritten/foo"
+    })
+    void backendGetsPath(String requested, String expected) {
+        assertEquals(200, call(requested));
+        assertEquals(expected, captureRoutingTestInterceptor.uri);
+    }
+
+    @Test
+    void addressIsNotNeededIfTheFlowReturns() {
+        assertEquals(200, call("/return/foo"));
+        assertNull(captureRoutingTestInterceptor.uri);
+    }
+
+    private int call(String path) {
+        return given().get("http://localhost:" + port + path).statusCode();
+    }
+
+    private static Target url(String url) {
+        final var target = new Target();
+        target.setUrl(url);
+        return target;
+    }
+
+    private static RewriteInterceptor rewriter() {
+        final var rewriter = new RewriteInterceptor();
+        rewriter.getMappings().add(new Mapping("^/rewriter/(.*)", "/rewritten/$1", null));
+        return rewriter;
+    }
+
+    private static Interceptor setUri(String uri) {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                exc.getRequest().setUri(uri);
+                return CONTINUE;
+            }
+        };
+    }
+}

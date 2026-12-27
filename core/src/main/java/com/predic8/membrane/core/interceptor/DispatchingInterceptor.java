@@ -17,7 +17,9 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
+import com.predic8.membrane.core.router.Router;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -120,22 +122,30 @@ public class DispatchingInterceptor extends AbstractInterceptor {
     protected String getAddressFromTargetElement(Exchange exc) throws MalformedURLException, URISyntaxException {
         if (!(exc.getProxy() instanceof AbstractServiceProxy asp))
             return null;
+        return getTargetAddress(exc, asp, router);
+    }
 
+    /**
+     * The address of the target for the current request URI.
+     *
+     * @return null if the proxy has no target
+     */
+    static @Nullable String getTargetAddress(Exchange exc, AbstractServiceProxy asp, Router router) throws MalformedURLException, URISyntaxException {
         if (asp.getTargetURL() != null) {
             var targetURL = asp.getTargetURL();
             if (asp.getTarget().isUrlUsedAsIs())
                 return targetURL;
-            return combine(router.getConfiguration().getUriFactory(),targetURL,asPathReference(getUri(exc)));
+            return combine(router.getConfiguration().getUriFactory(),targetURL,asPathReference(getUri(exc, router)));
         }
         if (asp.getTargetHost() != null) {
-            return new URL(asp.getTargetScheme(), asp.getTargetHost(), asp.getTargetPort(), getUri(exc)).toString();
+            return new URL(asp.getTargetScheme(), asp.getTargetHost(), asp.getTargetPort(), getUri(exc, router)).toString();
         }
 
         // That's fine. Maybe it is a <soapProxy> without a target
         return null;
     }
 
-    private String getUri(Exchange exc) throws URISyntaxException {
+    private static String getUri(Exchange exc, Router router) throws URISyntaxException {
         if (exc.getRequest().isCONNECTRequest()) {
             return exc.getRequest().getUri();
         }
