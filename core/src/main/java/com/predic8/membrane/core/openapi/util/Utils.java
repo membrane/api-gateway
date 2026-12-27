@@ -73,7 +73,7 @@ public class Utils {
 
     static final Pattern iso639_1Pattern = Pattern.compile("^[a-zA-Z]{2}$");
 
-    static final Pattern BCP47_PATTERN = Pattern.compile("^[A-Za-z0-9]{1,10}(?:-[A-Za-z0-9]{1,10})*$");
+    static final Pattern BCP47_PATTERN = Pattern.compile("^[A-Za-z0-9]{1,10}(?:-[A-Za-z0-9]{1,10})*+$");
 
     static final Pattern ipv4Pattern = compile("^(([01]?\\d\\d?|2[0-4]\\d|25[0-5])\\.){3}([01]?\\d\\d?|2[0-4]\\d|25[0-5])$");
 
@@ -81,9 +81,13 @@ public class Utils {
 
     static final Pattern hostnamePattern = Pattern.compile("^(?=.{1,253}$)(?:(?!-)[a-z0-9-]{1,63}(?<!-)\\.)+[a-z]{2,63}$");
 
-    static final Pattern jsonPointerPattern = compile("^(/([^~/]|~0|~1)*)*$");
+    // The possessive quantifiers (*+) match without recursion. Java's regex engine recurses for every repetition of
+    // a group otherwise, and overflows the stack on long values.
+    private static final String JSON_POINTER = "(?:/(?:[^~/]++|~[01])*+)*+";
 
-    static final Pattern relativeJsonPointerPattern = compile("^(0|[1-9][0-9]*)(#|(/(([^~/]|~0|~1)*))*)$");
+    static final Pattern jsonPointerPattern = compile("^%s$".formatted(JSON_POINTER));
+
+    static final Pattern relativeJsonPointerPattern = compile("^(0|[1-9][0-9]*)(#|%s)$".formatted(JSON_POINTER));
 
     static final Pattern globalTradeItemNumberPattern = compile("^\\d{13}$");
 
