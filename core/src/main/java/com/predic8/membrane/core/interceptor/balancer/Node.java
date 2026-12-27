@@ -72,6 +72,10 @@ public class Node extends AbstractXmlElement {
 	private volatile boolean takenOut;
 
 	private final AtomicInteger counter = new AtomicInteger();
+
+	/**
+	 * Requests in flight, whatever the status: a node that is DOWN or taken out may still be answering some.
+	 */
 	private final AtomicInteger threads = new AtomicInteger();
 
 	private final ConcurrentHashMap<Integer, StatisticCollector> statusCodes = new ConcurrentHashMap<>();
@@ -204,8 +208,6 @@ public class Node extends AbstractXmlElement {
 	public void reportHealth(Status health) {
 		if (health == UP)
 			lastUpTime = currentTimeMillis();
-		else
-			threads.set(0);
 		healthy = health == UP;
 	}
 
@@ -269,12 +271,10 @@ public class Node extends AbstractXmlElement {
 	}
 
 	public void addThread() {
-		if (!isUp()) return;
 		threads.incrementAndGet();
 	}
 
 	public void removeThread() {
-		if (!isUp()) return;
 		threads.decrementAndGet();
 	}
 

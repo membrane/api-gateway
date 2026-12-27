@@ -24,6 +24,7 @@ import java.util.List;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.*;
 import static com.predic8.membrane.test.TestUtil.*;
@@ -135,6 +136,54 @@ public class ClusterBalancerTest {
         sticky.reportHealth(UP);
         assertTrue(sticky.isTakeOut());
         assertSame(other, dispatchSession(balancer), "the session must not move back");
+    }
+
+    @Test
+    void abortedRequestIsNoLongerInFlight() throws Exception {
+        final var node = new Node("localhost", 2000);
+        final var balancer = balancerWith(node);
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        assertEquals(1, node.getThreads());
+
+        balancer.handleAbort(exc);
+        assertEquals(0, node.getThreads());
+        assertEquals(1, node.getLost());
+    }
+
+    @Test
+    void abortWithoutDispatchedNode() throws Exception {
+        final var node = new Node("localhost", 2000);
+
+        balancerWith(node).handleAbort(getExchangeWithOutSession());
+        assertEquals(0, node.getThreads());
+    }
+
+    @Test
+    void requestIsNoLongerInFlightWhenSessionExtractionFromResponseFails() throws Exception {
+        final var node = new Node("localhost", 2000);
+        final var balancer = balancerWith(node);
+        balancer.init(r);
+        balancer.setSessionIdExtractor((exchange, flow) -> {
+            if (flow.isResponse())
+                throw new IOException("unreadable response");
+            return null;
+        });
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        exc.setResponse(getResponse());
+        assertEquals(ABORT, balancer.handleResponse(exc));
+        assertEquals(0, node.getThreads());
+    }
+
+    private static LoadBalancingInterceptor balancerWith(Node node) {
+        final var cluster = new Cluster();
+        cluster.setNodes(List.of(node));
+        final var balancer = new LoadBalancingInterceptor();
+        balancer.setClusters(List.of(cluster));
+        return balancer;
     }
 
     private Node dispatchSession(LoadBalancingInterceptor balancer) throws IOException {

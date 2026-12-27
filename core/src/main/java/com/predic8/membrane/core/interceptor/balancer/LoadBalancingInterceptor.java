@@ -145,6 +145,8 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
+        exc.getProperty("dispatchedNode", Node.class).removeThread(); // first, handleAbort is not called if this aborts
+
         if (sessionIdExtractor != null) {
             String sessionId;
             try {
@@ -169,6 +171,13 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         return CONTINUE;
     }
 
+    @Override
+    public void handleAbort(Exchange exc) {
+        final var node = exc.getProperty("dispatchedNode", Node.class);
+        if (node != null) // null if the request never reached this balancer
+            node.removeThread();
+    }
+
     /**
      * Add secondary destinations in case the primary fails.
      */
@@ -185,7 +194,6 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     private void updateDispatchedNode(Exchange exc) {
         Node n = exc.getProperty("dispatchedNode", Node.class);
-        n.removeThread();
         // exc.timeResSent will be overridden later as exc really
         // completes, but to collect the statistics we use the current time
         exc.setTimeResSent(System.currentTimeMillis());

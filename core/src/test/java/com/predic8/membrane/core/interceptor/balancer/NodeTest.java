@@ -58,6 +58,25 @@ class NodeTest {
         assertTrue(node.canServeExistingSessions());
     }
 
+    @Test
+    void requestsInFlightAreCountedWhateverTheStatus() {
+        final var node = new Node("localhost", 2001);
+        node.addThread();
+
+        node.setStatus(TAKEOUT);
+        node.addThread(); // request of an existing session
+        assertEquals(2, node.getThreads());
+        node.removeThread();
+        assertEquals(1, node.getThreads());
+
+        node.setStatus(DOWN);
+        assertEquals(1, node.getThreads());
+
+        node.setStatus(UP);
+        node.removeThread();
+        assertEquals(0, node.getThreads());
+    }
+
     private static Exchange exchange() {
         var exc = new Exchange(null);
         exc.setRequest(new Request());
