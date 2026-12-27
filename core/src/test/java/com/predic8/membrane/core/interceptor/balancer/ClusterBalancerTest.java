@@ -128,6 +128,7 @@ public class ClusterBalancerTest {
         assertSame(sticky, dispatchSession(balancer));
 
         sticky.reportHealth(DOWN);
+        sticky.setStatus(TAKEOUT); // e.g. a repeated cluster notification, says nothing about the health
         assertTrue(sticky.isTakeOut());
         assertSame(other, dispatchSession(balancer));
 
