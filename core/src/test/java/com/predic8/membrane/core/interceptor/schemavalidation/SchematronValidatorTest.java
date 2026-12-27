@@ -157,7 +157,7 @@ class SchematronValidatorTest {
 
     private static SchematronValidator createValidator(ErrorDetailsPolicy policy, BeanFactory beanFactory) throws Exception {
         return new SchematronValidator(SCHEMATRON, ValidatorInterceptor.FailureHandler.VOID,
-                new TestRouter(), beanFactory, policy);
+                new TestRouter().getResolverMap(), beanFactory, policy);
     }
 
     private static BeanFactory transformerFactoryBean() {

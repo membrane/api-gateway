@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.flow;
 
+import org.springframework.expression.spel.SpelEvaluationException;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
@@ -22,10 +23,12 @@ import com.predic8.membrane.core.router.DummyTestRouter;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.SPEL;
 import static java.util.List.of;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 public class ForInterceptorTest {
 
@@ -122,5 +125,19 @@ public class ForInterceptorTest {
             assertEquals(ABORT, forOverThreeItems(nested).handleResponse(exc));
             assertEquals(1, nested.responseCalls);
         }
+    }
+
+    @Test
+    void failedExpressionIsTheAbortionReason() {
+        final var exc = new Exchange(null);
+        exc.setRequest(new Request.Builder().build());
+        final var fi = new ForInterceptor();
+        fi.setLanguage(SPEL);
+        fi.setIn("foo.bar");
+        fi.setFlow(of(new CountingInterceptor()));
+        fi.init(new DummyTestRouter());
+
+        assertEquals(ABORT, fi.handleRequest(exc));
+        assertInstanceOf(SpelEvaluationException.class, exc.getProperty(ABORTION_REASON));
     }
 }

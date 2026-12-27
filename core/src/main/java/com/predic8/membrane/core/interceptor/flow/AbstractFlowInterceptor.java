@@ -21,6 +21,8 @@ import com.predic8.membrane.core.interceptor.Interceptor;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
+
 public abstract class AbstractFlowInterceptor extends AbstractInterceptor {
 
     protected List<Interceptor> interceptors = new ArrayList<>();
@@ -41,6 +43,7 @@ public abstract class AbstractFlowInterceptor extends AbstractInterceptor {
     }
 
     protected void createProblemDetails(Flow flow, Interceptor interceptor, Exchange exc, Exception e) {
+        recordAbortionReason(exc, e);
         router.getFlowController().setErrorResponse(exc, interceptor.getDisplayName(), flow, e);
     }
 }

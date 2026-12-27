@@ -1,0 +1,105 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Debugging TLS Connections
+#
+# Find out why a TLS connection from a client or to a backend fails.
+#
+# 1.) Start Membrane:
+#     Linux/Mac:
+#       ./membrane.sh -c 50-Debugging.yaml
+#     Windows:
+#       membrane.cmd -c 50-Debugging.yaml
+#
+# 2.) Show the TLS version, the cipher and the certificate with curl:
+#     curl -v -k https://localhost:8443
+#
+#     * SSL connection using TLSv1.3 / ...
+#     * Server certificate:
+#     *   subject: CN=membrane
+#
+# 3.) Show the certificate chain and check it with openssl. Press Ctrl+C to quit:
+#     openssl s_client -connect localhost:8443 -servername localhost
+#
+#     Verify return code: 18 (self-signed certificate)
+#
+# 4.) Connect with a client that only supports TLS 1.2:
+#     curl -v -k --tls-max 1.2 https://localhost:8443
+#
+#     curl only reports a protocol version alert. The Membrane log has the reason:
+#     TLS handshake with client failed: (protocol_version) Client requested protocol TLSv1.2 is not enabled ...
+#
+# 5.) Now Membrane is the client. Call a backend with an expired certificate:
+#     curl http://localhost:2000/expired
+#
+#     "message" : "(certificate_expired) PKIX path validation failed: ...
+#
+#     Try /wrong-host, /untrusted and /old-tls too. The message field tells you what is wrong.
+
+configuration:
+  # Error responses contain details, e.g. why the TLS connection to a backend failed.
+  # That is the default. Set it to true in production, the details are then only in the log.
+  production: false
+
+---
+api:
+  port: 8443
+  ssl:
+    # Adds the stack trace to the log message of a failed handshake
+    showSSLExceptions: true
+    # Rejects clients that only support older versions, see step 4
+    protocols: TLSv1.3
+    key:
+      private:
+        location: membrane-key.pem
+      certificates:
+        - location: membrane.pem
+  flow:
+    - static:
+        src: TLS works!
+    - return:
+        status: 200
+
+---
+api:
+  port: 2000
+  path:
+    uri: /expired
+  target:
+    url: https://expired.badssl.com
+
+---
+api:
+  port: 2000
+  path:
+    uri: /wrong-host
+  target:
+    url: https://wrong.host.badssl.com
+
+---
+api:
+  port: 2000
+  path:
+    uri: /untrusted
+  target:
+    # The API above. Its self-signed certificate is not trusted
+    url: https://localhost:8443
+
+---
+api:
+  port: 2000
+  path:
+    uri: /old-tls
+  target:
+    # Only supports TLS 1.0
+    url: https://tls-v1-0.badssl.com:1010
+
+# Troubleshooting:
+#   - The client reports an error but the Membrane log is empty: the client probably rejected
+#     the certificate. Look at the output of curl -v or openssl s_client.
+#
+# NOTE:
+#   - badssl.com is a public site for testing TLS clients. Calling it needs internet access.
+#   - Turn showSSLExceptions off on ports that are reachable from the internet. Scanners
+#     would fill the log with stack traces. The one-line reason is logged either way.
+#   - openssl s_client also helps with TLS problems between Membrane and a backend:
+#       openssl s_client -connect api.predic8.de:443 -servername api.predic8.de

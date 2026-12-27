@@ -30,6 +30,12 @@ Learn how to use Membrane in more advanced scenarios. Topics include path rewrit
 Extend Membrane with Groovy scripts, e.g. to sign messages with an HMAC and verify the signature.
 
 
+## [Extending Membrane](extending-membrane)
+
+Write your own interceptors in Java, build them with Maven and use them in the flow of an API,
+or embed Membrane into your own Java application.
+
+
 ## [Routing](routing)
 
 Route API traffic with Membrane, e.g. as an outgoing API gateway that controls which headers

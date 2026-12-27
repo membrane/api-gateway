@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.groovy;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
@@ -309,6 +310,18 @@ public class GroovyInterceptorTest {
 		assertEquals(500, exc.getResponse().getStatusCode());
 		var reason = assertInstanceOf(RuntimeException.class, exc.getProperty(ABORTION_REASON));
 		assertEquals("Something went wrong", reason.getMessage());
+	}
+
+	@Test
+	void unserializableResultIsAbortionReason() throws Exception {
+		GroovyInterceptor i = new GroovyInterceptor() {{
+			src = "[value: new Object()]";
+		}};
+		i.init(router);
+
+		assertEquals(ABORT, i.handleRequest(exc));
+		assertEquals(500, exc.getResponse().getStatusCode());
+		assertInstanceOf(JsonProcessingException.class, exc.getProperty(ABORTION_REASON));
 	}
 
 	@Test

@@ -28,12 +28,14 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.SPEL;
 import static com.predic8.membrane.core.lang.ExchangeExpression.expression;
+import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
 
 /**
  * @description Iterates over a collection and runs its nested flow once per element. The
@@ -98,6 +100,7 @@ public class ForInterceptor extends AbstractFlowWithChildrenInterceptor {
         try {
             o = exchangeExpression.evaluate(exc, flow, Object.class);
         } catch (ExchangeExpressionException e) {
+            recordAbortionReason(exc, getRootCause(e));
             e.problemDetails(router.getConfiguration().isProduction(), getDisplayName(), exc)
                     .title("Error evaluating expression on exchange.")
                     .buildAndSetResponse(exc);

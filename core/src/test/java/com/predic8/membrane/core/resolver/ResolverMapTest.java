@@ -14,10 +14,15 @@
 
 package com.predic8.membrane.core.resolver;
 
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,8 +32,12 @@ import java.util.Set;
 import static com.predic8.membrane.core.resolver.HTTPSchemaResolverTest.clientAnswering;
 import static com.predic8.membrane.core.util.ThreadTestUtil.assertNoTimerThreadStartedSince;
 import static com.predic8.membrane.core.util.ThreadTestUtil.liveTimerThreads;
+import static com.predic8.membrane.core.util.URIUtil.pathFromFileURI;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.condition.OS.WINDOWS;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
@@ -103,6 +112,72 @@ class ResolverMapTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"client#1.p12", "client[1].p12", "a b+c.p12"})
+    void combineFileTakesNamesLiterally(String name, @TempDir Path dir) throws Exception {
+        final var conf = Files.createDirectory(dir.resolve("conf#1"));
+        Files.writeString(conf.resolve(name), "expected");
+        final var config = conf.resolve("apis.yaml").toString();
+
+        for (final var location : List.of(name, "../conf#1/" + name, conf.resolve(name).toString())) {
+            try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(config, location))) {
+                assertEquals("expected", new String(in.readAllBytes(), UTF_8), location);
+            }
+        }
+    }
+
+    /**
+     * The OS follows the link before it goes up, so "link/.." is the parent of the link's target.
+     */
+    @Test
+    @DisabledOnOs(value = WINDOWS, disabledReason = "Creating symbolic links needs a privilege")
+    void combineFileFollowsSymbolicLinkInAbsoluteLocation(@TempDir Path dir) throws Exception {
+        final var target = Files.createDirectories(dir.resolve("real/sub"));
+        Files.createSymbolicLink(dir.resolve("link"), target);
+        Files.writeString(dir.resolve("real/client.p12"), "expected");
+        Files.writeString(dir.resolve("client.p12"), "other");
+
+        try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(dir.resolve("apis.yaml").toString(), dir + "/link/../client.p12"))) {
+            assertEquals("expected", new String(in.readAllBytes(), UTF_8));
+        }
+    }
+
+    @Test
+    void combineFileDecodesEscapesOnce(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("a#b.p12"), "expected");
+
+        try (final var in = new ResolverMap().resolve(ResolverMap.combineFile(dir.resolve("apis.yaml").toString(), "a%23b.p12"))) {
+            assertEquals("expected", new String(in.readAllBytes(), UTF_8));
+        }
+    }
+
+    @Test
+    void combineFileNamesPathWithMalformedEscape() {
+        final var e = assertThrows(ConfigurationException.class, () -> ResolverMap.combineFile("/conf/apis.yaml", "%zz.p12"));
+        assertTrue(e.getMessage().contains("/conf/apis.yaml"));
+        assertTrue(e.getMessage().contains("%zz.p12"));
+        assertTrue(e.getMessage().contains("%25"));
+    }
+
+    @Test
+    void combineFileKeepsLocationWithScheme() {
+        assertEquals("classpath:/a.p12", ResolverMap.combineFile("/conf/apis.yaml", "classpath:/a.p12"));
+        assertEquals("kubernetes:secret:default/tls/key", ResolverMap.combineFile("/conf/apis.yaml", "kubernetes:secret:default/tls/key"));
+    }
+
+    @Test
+    @DisabledOnOs(value = WINDOWS, disabledReason = "A path without drive is not absolute")
+    void combineFileKeepsAbsoluteLocationForRelativeBase() {
+        assertEquals("/etc/client#1.p12", ResolverMap.combineFile("conf/proxies.xml", "/etc/client#1.p12"));
+        assertEquals("/etc/client.p12", ResolverMap.combineFile("proxies.xml", "/etc/client.p12"));
+    }
+
+    @Test
+    void combineFileWithoutAbsoluteBaseIsLikeCombine() {
+        assertEquals("client#1.p12", ResolverMap.combineFile(null, "client#1.p12"));
+        assertEquals("classpath:/a/c.p12", ResolverMap.combineFile("classpath:/a/b.xml", "c.p12"));
+    }
+
     /**
      * #3941: a one-letter top-level directory is no Windows drive.
      */
@@ -158,6 +233,29 @@ class ResolverMapTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    /**
+     * In {@code file://C:/schemas/2.xsd} the drive is formally the host of the URI. An import relative to it must
+     * stay on the drive.
+     */
+    @Test
+    void schemaImportRelativeToWindowsDriveUri() {
+        assertEquals("C:\\schemas\\1.xsd", pathOfImport("file://C:/schemas/2.xsd", "1.xsd"));
+        assertEquals("C:\\common\\1.xsd", pathOfImport("file://C:/schemas/2.xsd", "../common/1.xsd"));
+        assertEquals("C:\\schemas\\1.xsd", pathOfImport("file:///C:/schemas/2.xsd", "1.xsd"));
+    }
+
+    private static String pathOfImport(String baseUri, String schemaLocation) {
+        final var resolverMap = new ResolverMap();
+        resolverMap.addSchemaResolver(new FileSchemaResolver() {
+            @Override
+            public InputStream resolve(String fileUrl) {
+                return InputStream.nullInputStream();
+            }
+        });
+        return pathFromFileURI(resolverMap.toLSResourceResolver()
+                .resolveResource(null, null, null, schemaLocation, baseUri).getSystemId());
     }
 
     @Test

@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Exchanging an API Key for a JWT
+#
+# The token server accepts an API key and issues a JWT that carries the scopes of the key.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 40-API-Key-to-JWT.yaml
+#       Windows:
+#         run-docker.cmd -c 40-API-Key-to-JWT.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 40-API-Key-to-JWT.yaml
+#       Windows:
+#         membrane.cmd -c 40-API-Key-to-JWT.yaml
+#
+# 2.) Request a token with an API key:
+#     curl localhost:2000 -H "X-Api-Key: 123456"
+#
+#     eyJ0eXAiOiJKV1Qi...
+#
+# 3.) Paste the token into https://jwt.io to see the scope of the key:
+#     "scope": ["finance"]
+
+api:
+  port: 2000
+  name: Token Server
+  flow:
+    - apiKey:
+        stores:
+          - simple:
+              - secret:
+                  value: "123456"
+                  scopes:
+                    - finance
+    - request:
+        # scopes() returns the scopes of the API key; jwtSign adds iat/exp/nbf.
+        - template:
+            contentType: application/json
+            src: |
+              {
+                "sub": "finance-app",
+                "aud": "demo-resource",
+                "scope": ${scopes()}
+              }
+        - jwtSign:
+            jwk:
+              location: jwk.json
+    - return:
+        status: 200
+
+# See also:
+#  - 20-JWT-Signing.yaml for validating the token

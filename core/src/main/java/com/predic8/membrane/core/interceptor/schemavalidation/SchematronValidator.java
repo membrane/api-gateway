@@ -20,7 +20,7 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
-import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.util.xml.parser.HardenedSaxParser;
 import org.apache.commons.text.StringEscapeUtils;
 import org.slf4j.Logger;
@@ -65,7 +65,7 @@ public class SchematronValidator extends AbstractMessageValidator {
 		return "Schematron Validator";
 	}
 
-	public SchematronValidator(String schematron, ValidatorInterceptor.FailureHandler failureHandler, Router router, BeanFactory beanFactory, ErrorDetailsPolicy errorDetailsPolicy) throws Exception {
+	public SchematronValidator(String schematron, ValidatorInterceptor.FailureHandler failureHandler, ResolverMap resolverMap, BeanFactory beanFactory, ErrorDetailsPolicy errorDetailsPolicy) throws Exception {
 		this.failureHandler = failureHandler;
 		this.errorDetailsPolicy = errorDetailsPolicy;
 
@@ -75,7 +75,7 @@ public class SchematronValidator extends AbstractMessageValidator {
 
 		// transform schematron-XML into XSLT
 		DOMResult r = new DOMResult();
-		t.transform(new StreamSource(router.getResolverMap().resolve(schematron)), r);
+		t.transform(new StreamSource(resolverMap.resolve(schematron)), r);
 
 		// compile the XSLT once; Templates is thread-safe, the Transformers created from it are not
 		fac.setURIResolver(null);

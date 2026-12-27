@@ -45,14 +45,6 @@
             <fileMode>0755</fileMode>
         </fileSet>
         <fileSet>
-            <!-- examples fileSet: build folder -->
-            <directory>${project.build.directory}/examples-filtered</directory>
-            <outputDirectory>/examples</outputDirectory>
-            <includes>
-                <include>custom-interceptor/build/**/*</include>
-            </includes>
-        </fileSet>
-        <fileSet>
             <!-- router folder fileSet without the .sh launchers -->
             <directory>router</directory>
             <outputDirectory>/</outputDirectory>
@@ -76,6 +68,7 @@
             <outputDirectory>/tutorials</outputDirectory>
             <excludes>
                 <exclude>**/build/</exclude>
+                <exclude>**/target/**</exclude>
                 <exclude>**/*.sh</exclude>
             </excludes>
         </fileSet>

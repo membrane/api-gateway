@@ -110,6 +110,38 @@ public class SSLParser {
 				serverName, showSSLExceptions, useAsDefault, useExperimentalHttp2);
 	}
 
+	/**
+	 * True if a key and certificate are configured, which a client presents when the server asks for them.
+	 */
+	public boolean hasIdentity() {
+		return keyStore != null || key != null;
+	}
+
+	/**
+	 * Copy without the {@link #hasIdentity() identity}. All other settings, including the trusted certificates, are
+	 * shared with this configuration.
+	 */
+	public SSLParser withoutIdentity() {
+		final var copy = new SSLParser();
+		copy.acme = acme;
+		copy.keyGenerator = keyGenerator;
+		copy.trustStore = trustStore;
+		copy.trust = trust;
+		copy.algorithm = algorithm;
+		copy.protocol = protocol;
+		copy.protocols = protocols;
+		copy.ciphers = ciphers;
+		copy.clientAuth = clientAuth;
+		copy.ignoreTimestampCheckFailure = ignoreTimestampCheckFailure;
+		copy.insecureValidation = insecureValidation;
+		copy.endpointIdentificationAlgorithm = endpointIdentificationAlgorithm;
+		copy.serverName = serverName;
+		copy.showSSLExceptions = showSSLExceptions;
+		copy.useAsDefault = useAsDefault;
+		copy.useExperimentalHttp2 = useExperimentalHttp2;
+		return copy;
+	}
+
 	public KeyStore getKeyStore() {
 		return keyStore;
 	}

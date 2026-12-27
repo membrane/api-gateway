@@ -40,6 +40,8 @@ import org.springframework.context.ApplicationContext;
 
 import java.util.Collection;
 
+import static com.predic8.membrane.core.util.BeanDefinitionBasePathUtil.resolveBaseLocation;
+
 public class DefaultMainComponents implements MainComponents {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultMainComponents.class);
@@ -53,7 +55,7 @@ public class DefaultMainComponents implements MainComponents {
     protected Transport transport;
 
     private final TimerManager timerManager = new TimerManager();
-    private final HttpClientFactory httpClientFactory = new HttpClientFactory(timerManager);
+    private final HttpClientFactory httpClientFactory = new HttpClientFactory(timerManager, this::getBaseLocation);
 
     private HttpClient httpClient = httpClientFactory.createClient(null);
 
@@ -167,6 +169,10 @@ public class DefaultMainComponents implements MainComponents {
     @Override
     public KubernetesClientFactory getKubernetesClientFactory() {
         return kubernetesClientFactory;
+    }
+
+    private String getBaseLocation(HttpClientConfiguration configuration) {
+        return resolveBaseLocation(configuration, router);
     }
 
     public HttpClientFactory getHttpClientFactory() {

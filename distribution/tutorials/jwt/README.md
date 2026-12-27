@@ -19,12 +19,20 @@ The tutorials build on each other, from simple to advanced:
    jwtSign interceptor, a lightweight alternative to a full OAuth2 token endpoint.
 3. [30-JWT-OpenAPI-Scopes.yaml](30-JWT-OpenAPI-Scopes.yaml) — enforce the scopes an
    OpenAPI document requires for each operation against the scopes in the JWT.
+4. [40-API-Key-to-JWT.yaml](40-API-Key-to-JWT.yaml) — exchange an API key for a JWT that
+   carries the scopes of the key.
 
 ## Next Steps
 
 Start with [10-JWT-Requesting-Token.md](10-JWT-Requesting-Token.md), then run
-[20-JWT-Signing.yaml](20-JWT-Signing.yaml) and
-[30-JWT-OpenAPI-Scopes.yaml](30-JWT-OpenAPI-Scopes.yaml).
+[20-JWT-Signing.yaml](20-JWT-Signing.yaml),
+[30-JWT-OpenAPI-Scopes.yaml](30-JWT-OpenAPI-Scopes.yaml) and
+[40-API-Key-to-JWT.yaml](40-API-Key-to-JWT.yaml).
 
 For a full OAuth2 setup — an authorization server and a token-validating gateway — see the
 [OAuth2 tutorial](../oauth2).
+
+More recipes on membrane-api.io:
+
+- [Secure APIs with JWT and scope validation](https://www.membrane-api.io/recipes/jwt-scope-check.html)
+- [Forward a custom claim from a JWT into an HTTP header](https://www.membrane-api.io/recipes/jwt-payload-to-http-header.html)

@@ -39,6 +39,7 @@ import java.util.Optional;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_XML;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.lang.ScriptingUtils.createParameterBindings;
@@ -120,6 +121,7 @@ public class TemplateInterceptor extends AbstractTemplateInterceptor {
             process(exc, flow);
         } catch (GroovyRuntimeException e) {
             log.warn("Groovy error executing template: {}", e.getMessage());
+            recordAbortionReason(exc, ExceptionUtil.getRootCause(e));
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .title("Error executing template.")
                     .addSubSee("groovy")
@@ -137,6 +139,7 @@ public class TemplateInterceptor extends AbstractTemplateInterceptor {
                     .stacktrace(false)
                     .addSubSee("execution");
             Throwable root = ExceptionUtil.getRootCause(tee);
+            recordAbortionReason(exc, root);
             if (root instanceof MissingPropertyException mpe) {
                 log.warn("{}\n{}" ,root.getMessage(),tee.getMessage());
                 pd.detail(root.getMessage())
@@ -157,6 +160,7 @@ public class TemplateInterceptor extends AbstractTemplateInterceptor {
             return ABORT;
         } catch (Exception e) {
             log.warn("Error executing template"  , e);
+            recordAbortionReason(exc, ExceptionUtil.getRootCause(e));
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .title("Error executing template.")
                     .addSubSee("rendering")

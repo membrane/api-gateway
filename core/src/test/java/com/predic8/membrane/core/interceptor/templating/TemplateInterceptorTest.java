@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.interceptor.templating;
 
+import groovy.lang.MissingPropertyException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
@@ -43,6 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.exchange.Exchange.SECURITY_SCHEMES;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.post;
@@ -368,5 +370,17 @@ public class TemplateInterceptorTest {
         i.setContentType(mimeType);
         i.init(router);
         i.handleRequest(exchange);
+    }
+
+    @Test
+    void failedTemplateIsTheAbortionReason() {
+        invokeInterceptor(exc, "${1/0}", TEXT_PLAIN);
+        assertInstanceOf(ArithmeticException.class, exc.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void missingPropertyIsTheAbortionReason() {
+        invokeInterceptor(exc, "${doesNotExist}", TEXT_PLAIN);
+        assertInstanceOf(MissingPropertyException.class, exc.getProperty(ABORTION_REASON));
     }
 }

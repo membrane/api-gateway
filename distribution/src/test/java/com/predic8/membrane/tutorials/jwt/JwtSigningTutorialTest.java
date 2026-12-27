@@ -17,8 +17,13 @@ package com.predic8.membrane.tutorials.jwt;
 import org.junit.jupiter.api.Test;
 
 import static io.restassured.RestAssured.given;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.Base64.getUrlDecoder;
+import static java.util.Base64.getUrlEncoder;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class JwtSigningTutorialTest extends AbstractJwtTutorialTest {
 
@@ -71,5 +76,35 @@ public class JwtSigningTutorialTest extends AbstractJwtTutorialTest {
             .body("client", equalTo("alice"))
             .body("scope", equalTo("read write"));
         // @formatter:on
+    }
+
+    @Test
+    void rejectsTokenWithManipulatedPayload() {
+        // @formatter:off
+        final String token =
+        given()
+            .auth().preemptive().basic("alice", "alice-secret")
+        .when()
+            .post("http://localhost:2000/token")
+        .then()
+            .statusCode(200)
+        .extract().path("access_token");
+
+        given()
+            .header("Authorization", "Bearer " + replaceSubject(token, "alice", "admin"))
+        .when()
+            .get("http://localhost:2000/resource")
+        .then()
+            .statusCode(401)
+            .body(containsString("JWT signature is invalid."));
+        // @formatter:on
+    }
+
+    private static String replaceSubject(String token, String from, String to) {
+        final var parts = token.split("\\.");
+        final var payload = new String(getUrlDecoder().decode(parts[1]), UTF_8);
+        assertTrue(payload.contains(from));
+        parts[1] = getUrlEncoder().withoutPadding().encodeToString(payload.replace(from, to).getBytes(UTF_8));
+        return String.join(".", parts);
     }
 }

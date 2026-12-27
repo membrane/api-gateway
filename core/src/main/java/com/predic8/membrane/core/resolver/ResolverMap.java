@@ -23,6 +23,7 @@ import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.util.*;
 import com.predic8.membrane.core.util.functionalInterfaces.ExceptionThrowingConsumer;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.w3c.dom.ls.LSResourceResolver;
@@ -33,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.Path;
 import java.security.InvalidParameterException;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -110,6 +112,39 @@ public class ResolverMap implements Cloneable, Resolver {
         return combine(DEFAULT_URI_FACTORY,locations);
     }
 
+    /**
+     * Like {@link #combine(String...)}, but for a location that names a file and is no URI reference, e.g. a keystore.
+     * Below an absolute path, characters like {@code #}, {@code ?} and {@code [} are part of the file name.
+     * {@link #combine(String...)} would cut {@code client#production.p12} to {@code client}, which may be another file.
+     * <p>
+     * Escapes are kept, because {@link FileSchemaResolver} decodes them when it opens the file.
+     *
+     * @param baseLocation file or, if it ends with a slash, directory the location is relative to, can be null
+     * @param location     path of the file or a location with its own scheme
+     * @return combined path
+     */
+    public static String combineFile(@Nullable String baseLocation, String location) {
+        if (baseLocation == null || hasScheme(baseLocation) || hasScheme(location) || isKubernetesLocation(location))
+            return combine(baseLocation, location);
+        final var file = Path.of(location.replace('\\', '/'));
+        // combine() would append an absolute location to a relative base, e.g. conf/proxies.xml
+        if (!file.isAbsolute() && !baseLocation.startsWith("/"))
+            return combine(baseLocation, location);
+        // An absolute location is not normalized: after a symbolic link, ".." is the parent of the link's target
+        final var path = (file.isAbsolute() ? file : FileUtil.getDirectoryPart(baseLocation).toPath().resolve(file).normalize()).toString();
+        try {
+            decodePath(path); // Opening the file would fail without naming it
+        } catch (IllegalArgumentException e) {
+            throw new ConfigurationException("""
+                    Invalid escape in the path of a file. Write a literal %% as %%25.
+
+                    Parent path: %s
+                    Child path: %s
+                    """.formatted(baseLocation, location), e);
+        }
+        return path;
+    }
+
     private static String combineInternal(URIFactory factory,String... locations) {
         if (locations.length < 2)
             throw new InvalidParameterException();
@@ -130,6 +165,11 @@ public class ResolverMap implements Cloneable, Resolver {
      * parameter (e.g. "/foo?a=http://dummy") is not mistaken for the child's own scheme.
      */
     private static final Pattern SCHEME = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*:[/\\\\]");
+
+    /**
+     * A file URI with a Windows drive in the place of the host, e.g. "file://C:/schemas/a.xsd".
+     */
+    private static final Pattern DRIVE_AS_HOST = Pattern.compile("^file://(?=[a-zA-Z]:/)");
 
     static boolean hasScheme(String location) {
         return SCHEME.matcher(location).find();
@@ -153,7 +193,8 @@ public class ResolverMap implements Cloneable, Resolver {
                 return convertPath2FilePathString(new File(relativeChild).getAbsolutePath());
             }
             try {
-                return FileUtil.resolve(FileUtil.getDirectoryPart(URIUtil.pathFromFileURI(parent)), relativeChild);
+                // The child is still escaped, so a % in the decoded parent is escaped again
+                return FileUtil.resolve(FileUtil.getDirectoryPart(URIUtil.pathFromFileURI(parent).replace("%", "%25")), relativeChild);
             } catch (URISyntaxException e) {
                 throw new RuntimeException("Error combining: " + locations, e);
             }
@@ -284,13 +325,21 @@ public class ResolverMap implements Cloneable, Resolver {
         return getSchemaResolver("file:");
     }
 
+    /**
+     * Turns "file://C:/schemas/a.xsd" into "file:///C:/schemas/a.xsd". {@link URI} reads the "C:" of the first form
+     * as a host with an empty port and drops the colon when it resolves a relative reference.
+     */
+    private static String driveToPath(String uri) {
+        return DRIVE_AS_HOST.matcher(uri).replaceFirst("file:///");
+    }
+
     public LSResourceResolver toLSResourceResolver() {
         return (type, namespaceURI, publicId, systemId, baseURI) -> {
             if (systemId == null)
                 return null;
             try {
                 if (!systemId.contains("://"))
-                    systemId = new URI(baseURI).resolve(systemId).toString();
+                    systemId = new URI(driveToPath(baseURI)).resolve(systemId).toString();
                 return new LSInputImpl(publicId, systemId, resolve(systemId));
             } catch (Exception e) {
                 throw new RuntimeException(e);

@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.flow;
 
+import java.net.ConnectException;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.HeaderField;
@@ -43,6 +44,8 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.Request.get;
@@ -684,5 +687,11 @@ class CallInterceptorTest {
         ci.init(router);
         ci.handleRequest(exc);
         assertEquals(expected, exc.getRequest().getBodyAsStringDecoded());
+    }
+
+    @Test
+    void unreachableResourceIsTheAbortionReason() throws Exception {
+        assertEquals(ABORT, call("GET", "http://localhost:" + freePort() + "/").handleRequest(exc));
+        assertInstanceOf(ConnectException.class, exc.getProperty(ABORTION_REASON));
     }
 }

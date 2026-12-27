@@ -36,6 +36,7 @@ public class ApiTestingGreasingTutorialTest extends AbstractMiscTutorialTest {
             final var response = get("http://localhost:2000");
             assertEquals(200, response.statusCode());
             if (response.header("X-Grease") != null) {
+                assertEquals("JSON fields shuffled, Added random JSON fields", response.header("X-Grease"));
                 assertNotNull(response.path("grease"));
                 return;
             }

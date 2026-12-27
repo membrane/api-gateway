@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.annot.beanregistry.BeanDefinition;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.Router;
 
 import java.io.File;
@@ -33,13 +34,18 @@ public final class BeanDefinitionBasePathUtil {
         return null;
     }
 
+    /**
+     * Location against which relative locations of the bean are resolved, to be used with {@link ResolverMap#combine}.
+     * A {@code %} in the name of the directory is escaped, because the resolver decodes the combined location when it
+     * opens the file. The base location of the configuration is still escaped, too.
+     */
     public static String resolveBaseLocation(BeanDefinition beanDefinition, Router router) {
         if (beanDefinition != null) {
             var sourceMetadata = beanDefinition.getSourceMetadata();
             if (sourceMetadata != null && sourceMetadata.sourceFile() != null) {
                 var sourceDirectory = sourceMetadata.sourceFile().getParent();
                 if (sourceDirectory != null) {
-                    return ensureDirectorySemantics(sourceDirectory.toAbsolutePath().normalize().toString());
+                    return ensureDirectorySemantics(sourceDirectory.toAbsolutePath().normalize().toString().replace("%", "%25"));
                 }
             }
         }

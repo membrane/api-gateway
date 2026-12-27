@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.interceptor.flow.choice;
 
+import org.springframework.expression.spel.SpelEvaluationException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
@@ -32,6 +33,7 @@ import java.io.StringReader;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_XML;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
@@ -76,7 +78,8 @@ class ChooseInterceptorTest {
             () -> assertEquals("https://membrane-api.io/problems/internal/choose/expression-evaluation",
                 problem.path("see").asText()),
             () -> assertEquals("Error evaluating expression on exchange in choose plugin.",
-                problem.path("title").asText())
+                problem.path("title").asText()),
+            () -> assertInstanceOf(SpelEvaluationException.class, exc.getProperty(ABORTION_REASON))
         );
     }
 

@@ -376,7 +376,7 @@ public class StaticSSLContext extends SSLContext {
             log.info("Ignoring password on a truststore with type: PEM - a bare certificate file has none.");
         KeyStore ks = KeyStore.getInstance(PKCS_12);
         ks.load(null, "".toCharArray());
-        try (InputStream is = resourceResolver.resolve(ResolverMap.combine(baseLocation, store.getLocation()))) {
+        try (InputStream is = resourceResolver.resolve(ResolverMap.combineFile(baseLocation, store.getLocation()))) {
             Collection<? extends Certificate> certificates = CertificateFactory.getInstance("X.509").generateCertificates(is);
             int i = 0;
             for (Certificate certificate : certificates)

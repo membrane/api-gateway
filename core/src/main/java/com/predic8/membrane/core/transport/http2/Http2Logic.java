@@ -73,6 +73,12 @@ public class Http2Logic {
     static final int MAX_HEADER_BLOCK_FRAMES = 64;
 
     /**
+     * How many header blocks may arrive on a stream after we reset it: interim responses, the response and a trailer
+     * can still be in flight. More of them close the connection.
+     */
+    static final int MAX_LATE_HEADER_BLOCKS = 16;
+
+    /**
      * How many streams the peer may make end in a reset within {@link #RESET_WINDOW_NANOS}, by resetting them or
      * by opening them beyond the concurrent stream limit, before the connection is closed (CVE-2023-44487).
      */
@@ -466,6 +472,8 @@ public class Http2Logic {
             rejectDataAfterEndStream(streamInfo);
         } else if (streamInfo.exceedsReceiveWindow(dataFrame.getFrame().getLength(), maxInitialWindowSize())) {
             rejectDataBeyondWindow(streamInfo);
+        } else if (streamInfo.getMessage() == null && !streamInfo.isRefused()) {
+            rejectDataBeforeHeaders(streamInfo);
         } else if (!streamInfo.keepsContentLength(dataFrame.getDataLength(), dataFrame.isEndStream())) {
             rejectBody(streamInfo);
         } else {
@@ -569,9 +577,16 @@ public class Http2Logic {
             // streams with even ids, beyond the concurrent stream limit counted for the odd ones.
             if (streamId1 % 2 == 0)
                 throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
-            // Like HEADERS on a stream in the CLOSED state, which receivedHeaders() rejects.
-            if (isClosed(streamId1))
-                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+            if (isClosed(streamId1)) {
+                // A stream that closed normally, or an id the peer skipped, which is an unexpected stream
+                // identifier (RFC 9113 §5.1.1)
+                if (!sender.wasResetByUs(streamId1))
+                    throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+                // Still in flight when we reset the stream, e.g. request trailers after an early response, or a
+                // response to a call we cancelled. Ignored (RFC 9113 §5.1).
+                ignoreHeaderBlock(headers, streamId1);
+                return;
+            }
             refused = exceedsConcurrentStreamLimit(streamId1);
             streamInfo = openStream(streamId1);
         }
@@ -579,42 +594,18 @@ public class Http2Logic {
 
         boolean isTrailer = streamInfo.isTrailer();
 
-        streamInfo.receivedHeaders();
+        if (!streamInfo.receivedHeaders()) {
+            // Closed by our reset after this frame's stream was looked up
+            ignoreHeaderBlock(headers, streamId1);
+            return;
+        }
 
         // Priority signaling is deprecated (RFC 9113 §5.3.2) and not used for sending, so only its validity is
         // checked: a stream cannot depend on itself (RFC 9113 §5.3.1).
         if (headers.isPriority() && headers.getStreamDependency() == streamId1)
             throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
 
-        List<HeaderBlockFragment> headerFrames = new ArrayList<>();
-        headerFrames.add(headers);
-
-        HeaderBlockFragment last = headers;
-        var headerBlockLength = headers.getHeaderBlockLength();
-
-        while (!last.isEndHeaders()) {
-            Frame frame = new Frame(ourSettings);
-            frame.read(srcIn);
-
-            if (frame.getType() != TYPE_CONTINUATION)
-                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
-
-            last = frame.asContinuation();
-
-            int streamId = frame.getStreamId();
-            if (streamId != streamId1)
-                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
-
-            headerFrames.add(last);
-            headerBlockLength += last.getHeaderBlockLength();
-            // The fragments are buffered until the block ends, so one that does not end would use up the memory
-            // (CONTINUATION flood). It cannot be skipped either: the HPACK table must be updated by every block.
-            if (headerBlockLength > MAX_HEADER_BLOCK_SIZE || headerFrames.size() > MAX_HEADER_BLOCK_FRAMES) {
-                log.info("Closing HTTP/2 connection from {}: the header block on stream {} exceeds {} bytes or {} frames.",
-                        remoteAddr, streamId1, MAX_HEADER_BLOCK_SIZE, MAX_HEADER_BLOCK_FRAMES);
-                throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
-            }
-        }
+        final var headerFrames = readHeaderBlock(headers, streamId1);
 
         if (refused || streamInfo.isRefused() || streamInfo.isResetForStreamError()) {
             // Decoded all the same, so the HPACK dynamic table stays in sync.
@@ -634,6 +625,13 @@ public class Http2Logic {
         Header header;
         if (isTrailer) {
             request = streamInfo.getMessage();
+            if (request == null) {
+                // The stream was closed meanwhile, by our reset after our END_STREAM. The block is read already.
+                log.debug("Ignoring trailer for stream {}, closed meanwhile.", streamId1);
+                decoder.decode(getPackedHeaderStream(headerFrames), (name, value, sensitive) -> {});
+                decoder.endHeaderBlock();
+                return;
+            }
             header = new Header();
         } else {
             request = messageHandler.createMessage();
@@ -687,7 +685,7 @@ public class Http2Logic {
                 }
             } else {
                 regularFieldReceived[0] = true;
-                if (request instanceof Request && isConnectionSpecific(key, val)) {
+                if (isConnectionSpecific(request, key, val)) {
                     malformedField[0] = true;
                     return;
                 }
@@ -733,6 +731,10 @@ public class Http2Logic {
                 && (!hasRequiredPseudoHeaders(req.getMethod(), pseudoHeaders) || !expectContentLength(streamInfo, header, headers.isEndStream())))
             malformedField[0] = true;
 
+        if (!isTrailer && request instanceof Response response && !malformedField[0]
+                && !expectResponseContentLength(streamInfo, response, header, headers.isEndStream()))
+            malformedField[0] = true;
+
         // Trailers end the message: HEADERS without END_STREAM after it make it malformed (RFC 9113 §8.1).
         final var trailerWithoutEndStream = isTrailer && !headers.isEndStream();
         if (trailerWithoutEndStream)
@@ -746,7 +748,7 @@ public class Http2Logic {
             // The block's END_STREAM is not applied: it could close the stream before the reset is sent, and the
             // frame sender drops frames for closed streams. Writing the reset closes the stream instead. Until then,
             // frames still in flight for the stream are dropped.
-            streamInfo.resetForStreamError();
+            streamInfo.resetForMalformedMessage("HTTP/2 headers on stream %d are malformed.".formatted(streamId1));
             sender.send(streamId1, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId1, ERROR_PROTOCOL_ERROR)));
             if (isTrailer)
                 streamInfo.abortReceiving(new IOException((trailerWithoutEndStream
@@ -789,16 +791,78 @@ public class Http2Logic {
                 rejectBody(streamInfo);
                 return;
             }
-            request.getBody().setTrailer(header);
+            // Ends the stream as well: a trailer without END_STREAM has been rejected above.
+            streamInfo.receivedTrailer(request, header);
+            return;
         } else {
             if (!headers.isEndStream())
                 request.setBody(streamInfo.createBody());
+            else if (request instanceof Request) {
+                // Before the exchange starts: a fast response would otherwise find the client's side still open and
+                // reset it. Not for a response, as this may close its stream before the call has got it.
+                streamInfo.receivedEndStream(false);
+                messageHandler.handleExchange(streamInfo, request, showSSLExceptions, remoteAddr);
+                return;
+            }
 
             messageHandler.handleExchange(streamInfo, request, showSSLExceptions, remoteAddr);
         }
 
         if (headers.isEndStream())
             streamInfo.receivedEndStream(false);
+    }
+
+    /**
+     * Reads and decodes a header block for a stream closed by our reset, to keep the HPACK dynamic table in sync, and
+     * drops it. Only a few blocks can still be in flight: a peer that keeps sending them would occupy the receiver.
+     */
+    private void ignoreHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
+        log.debug("Ignoring HEADERS for closed stream {}.", streamId1);
+        if (!sender.acceptLateHeaderBlock(streamId1, headers.isEndStream())) {
+            log.info("Closing HTTP/2 connection from {}: too many header blocks arrived on streams after their reset, the last on stream {}.",
+                    remoteAddr, streamId1);
+            throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
+        }
+        decoder.decode(getPackedHeaderStream(readHeaderBlock(headers, streamId1)), (name, value, sensitive) -> {});
+        decoder.endHeaderBlock();
+    }
+
+    /**
+     * Reads the CONTINUATION frames that complete the header block started by {@code headers}.
+     *
+     * @return the fragments of the block, HEADERS first
+     */
+    private List<HeaderBlockFragment> readHeaderBlock(HeadersFrame headers, int streamId1) throws IOException {
+        List<HeaderBlockFragment> headerFrames = new ArrayList<>();
+        headerFrames.add(headers);
+
+        HeaderBlockFragment last = headers;
+        var headerBlockLength = headers.getHeaderBlockLength();
+
+        while (!last.isEndHeaders()) {
+            Frame frame = new Frame(ourSettings);
+            frame.read(srcIn);
+
+            if (frame.getType() != TYPE_CONTINUATION)
+                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+
+            last = frame.asContinuation();
+
+            int streamId = frame.getStreamId();
+            if (streamId != streamId1)
+                throw new FatalConnectionException(ERROR_PROTOCOL_ERROR);
+
+            headerFrames.add(last);
+            headerBlockLength += last.getHeaderBlockLength();
+            // The fragments are buffered until the block ends, so one that does not end would use up the memory
+            // (CONTINUATION flood). It cannot be skipped either: the HPACK table must be updated by every block.
+            if (headerBlockLength > MAX_HEADER_BLOCK_SIZE || headerFrames.size() > MAX_HEADER_BLOCK_FRAMES) {
+                log.info("Closing HTTP/2 connection from {}: the header block on stream {} exceeds {} bytes or {} frames.",
+                        remoteAddr, streamId1, MAX_HEADER_BLOCK_SIZE, MAX_HEADER_BLOCK_FRAMES);
+                throw new FatalConnectionException(ERROR_ENHANCE_YOUR_CALM);
+            }
+        }
+        return headerFrames;
     }
 
     /**
@@ -839,10 +903,11 @@ public class Http2Logic {
 
     /**
      * Whether the field is connection-specific, which HTTP/2 does not allow (RFC 9113 §8.2.2). TE is allowed
-     * with the value "trailers" only.
+     * in requests only, with the value "trailers".
      */
-    private static boolean isConnectionSpecific(String name, String value) {
-        return CONNECTION_SPECIFIC_FIELDS.contains(name) || ("te".equals(name) && !"trailers".equalsIgnoreCase(value));
+    private static boolean isConnectionSpecific(Message message, String name, String value) {
+        return CONNECTION_SPECIFIC_FIELDS.contains(name)
+                || ("te".equals(name) && !(message instanceof Request && "trailers".equalsIgnoreCase(value)));
     }
 
     /**
@@ -874,12 +939,35 @@ public class Http2Logic {
     }
 
     /**
+     * Checks the response's content-length as {@link #expectContentLength(StreamInfo, Header, boolean)} does a
+     * request's. A response without content, to HEAD or with a 1xx, 204 or 304 status, may declare the
+     * content-length a GET would get (RFC 9113 &sect;8.1.1, RFC 9110 &sect;8.6): only its syntax is checked then,
+     * and its DATA, if any, must be empty.
+     *
+     * @return false if the content-length is invalid, or the response declares content but ends with its headers
+     */
+    private static boolean expectResponseContentLength(StreamInfo streamInfo, Response response, Header header, boolean endStream) {
+        final var status = response.getStatusCode();
+        if (!streamInfo.isHeadRequest() && status >= 200 && status != 204 && status != 304)
+            return expectContentLength(streamInfo, header, endStream);
+        try {
+            header.getContentLength();
+        } catch (MalformedHeaderException e) {
+            return false;
+        }
+        streamInfo.expectContentLength(0);
+        return true;
+    }
+
+    /**
      * Resets a stream whose body is not as long as its content-length, a stream error of type PROTOCOL_ERROR
      * (RFC 9113 §8.1.1). The request has already been handed over, so its body fails.
      */
     private void rejectBody(StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         log.info("Rejecting body on stream {}: its length differs from its content-length (RFC 9113 §8.1.1).", streamId);
+        // DATA still in flight is dropped then: its END_STREAM could close the stream before the reset is written.
+        streamInfo.resetForStreamError();
         sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_PROTOCOL_ERROR)));
         streamInfo.abortReceiving(new IOException("HTTP/2 stream %d carries a body that differs from its content-length.".formatted(streamId)));
     }
@@ -897,6 +985,21 @@ public class Http2Logic {
         final var cause = new IOException("HTTP/2 stream %d received DATA beyond its flow-control window.".formatted(streamId));
         streamInfo.abortReceiving(cause);
         messageHandler.handleStreamError(streamInfo, cause);
+    }
+
+    /**
+     * Resets a stream that receives DATA before the HEADERS of its message, e.g. before the final response or after
+     * an interim one, which carries no content (RFC 9113 §8.1). A stream error of type PROTOCOL_ERROR. Otherwise the
+     * DATA would become part of the body without being counted against its content-length.
+     */
+    private void rejectDataBeforeHeaders(StreamInfo streamInfo) throws IOException {
+        final var streamId = streamInfo.getStreamId();
+        log.info("Resetting stream {} from {}: the peer sent DATA before the HEADERS of its message (RFC 9113 §8.1).", streamId, remoteAddr);
+        final var message = "HTTP/2 stream %d received DATA before the HEADERS of its message.".formatted(streamId);
+        streamInfo.resetForMalformedMessage(message);
+        sender.send(streamId, (encoder, peerSettings) -> List.of(RstStreamFrame.construct(streamId, ERROR_PROTOCOL_ERROR)));
+        streamInfo.abortReceiving(new IOException(message));
+        messageHandler.handleStreamError(streamInfo, new MalformedHeaderException(message));
     }
 
     /**

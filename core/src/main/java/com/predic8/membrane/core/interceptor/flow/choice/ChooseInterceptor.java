@@ -27,11 +27,13 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_RESPONSE_ABORT_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
 import static java.util.stream.Stream.concat;
 import static java.util.stream.Stream.empty;
 
@@ -109,6 +111,7 @@ public class ChooseInterceptor extends AbstractFlowInterceptor {
         try {
             matchingCase = findTrueCase(exc, flow);
         } catch (ExchangeExpressionException e) {
+            recordAbortionReason(exc, getRootCause(e));
             handleExpressionProblemDetails(e, exc);
             return ABORT;
         }

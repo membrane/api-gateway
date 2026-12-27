@@ -52,7 +52,8 @@ import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
  * <p>
  * When {@link Outcome#ABORT} is hit, or an interceptor throws, the chain is walked backwards the
  * same way, calling {@link Interceptor#handleAbort(Exchange)} instead. An exception is turned
- * into an error response first and is kept in the exchange property {@link #ABORTION_REASON}.
+ * into an error response first and is kept in the exchange property {@link #ABORTION_REASON}. If an
+ * interceptor returns ABORT without a cause, the property holds a {@link FlowAbortedException}.
  * <p>
  * This applies to the response flow as well: an interceptor that returns {@link Outcome#ABORT}
  * from {@link Interceptor#handleResponse(Exchange)}, or throws there, switches the rest of the
@@ -94,6 +95,7 @@ public class FlowController {
                 }
                 if (o == ABORT) {
                     log.debug("Interceptor {} returned ABORT. Aborting!", interceptor.getDisplayName());
+                    recordAbort(exchange, interceptor, REQUEST);
                     invokeAbortHandlers(exchange, interceptors, i);
                     return ABORT;
                 }
@@ -106,14 +108,33 @@ public class FlowController {
 
     /**
      * Turns an exception thrown by the interceptor at the given position into an error response,
-     * records it in the {@link #ABORTION_REASON} property and unwinds the interceptors before it
+     * records it with {@link #recordAbortionReason} and unwinds the interceptors before it
      * by calling their {@link Interceptor#handleAbort(Exchange)}.
      */
     private Outcome abortWithError(Exchange exchange, List<Interceptor> interceptors, int pos, Flow flow, Exception e) {
         setErrorResponse(exchange, interceptors.get(pos).getDisplayName(), flow, e);
-        exchange.setProperty(ABORTION_REASON, e);
+        recordAbortionReason(exchange, e);
         invokeAbortHandlers(exchange, interceptors, pos);
         return ABORT;
+    }
+
+    /**
+     * Keeps the cause of an abort in the {@link #ABORTION_REASON} property. For interceptors that turn an exception
+     * into an error response themselves and return {@link Outcome#ABORT}. A reason that is already set is kept, so an
+     * error while handling the abort does not hide the original cause.
+     */
+    public static void recordAbortionReason(Exchange exchange, Throwable reason) {
+        if (exchange.getProperty(ABORTION_REASON) == null)
+            exchange.setProperty(ABORTION_REASON, reason);
+    }
+
+    /**
+     * Records that the given interceptor returned {@link Outcome#ABORT}. A cause the interceptor recorded itself is
+     * kept. Has to be called wherever interceptors are run without the FlowController.
+     */
+    public static void recordAbort(Exchange exchange, Interceptor interceptor, Flow flow) {
+        recordAbortionReason(exchange, new FlowAbortedException(
+                "%s aborted the %s flow.".formatted(interceptor.getDisplayName(), flow)));
     }
 
     /**
@@ -167,6 +188,7 @@ public class FlowController {
             try {
                 if (interceptor.handleResponse(exchange) == ABORT) {
                     log.debug("Interceptor {} returned ABORT. Aborting!", interceptor.getDisplayName());
+                    recordAbort(exchange, interceptor, RESPONSE);
                     invokeAbortHandlers(exchange, interceptors, i);
                     return ABORT;
                 }

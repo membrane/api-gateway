@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.flow;
 
+import org.springframework.expression.spel.SpelEvaluationException;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
 import com.predic8.membrane.core.http.Request.*;
@@ -23,6 +24,7 @@ import com.predic8.membrane.core.util.*;
 import org.jetbrains.annotations.*;
 import org.junit.jupiter.api.*;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.lang.ExchangeExpression.Language.*;
@@ -131,6 +133,13 @@ public class IfInterceptorSpELTest extends ConditionalEvaluationTestContext {
 
     private static Outcome eval(String condition, Object builder) {
         return performEval(condition, builder, SPEL,true);
+    }
+
+    @Test
+    void failedTestIsTheAbortionReason() {
+        final var exc = new Exchange(null);
+        assertEquals(ABORT, performEval(exc, "foo.bar", new Builder(), SPEL, false));
+        assertInstanceOf(SpelEvaluationException.class, exc.getProperty(ABORTION_REASON));
     }
 }
 

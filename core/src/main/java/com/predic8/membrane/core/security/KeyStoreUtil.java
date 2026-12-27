@@ -100,7 +100,7 @@ public class KeyStoreUtil {
             ks = KeyStore.getInstance(type, store.getProvider());
         else
             ks = KeyStore.getInstance(type);
-        try (InputStream in = resourceResolver.resolve(ResolverMap.combine(baseLocation, store.getLocation()))) {
+        try (InputStream in = resourceResolver.resolve(ResolverMap.combineFile(baseLocation, store.getLocation()))) {
             ks.load(in, password);
         }
         return ks;

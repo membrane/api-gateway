@@ -25,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -63,6 +64,7 @@ public abstract class AbstractSetterInterceptor extends AbstractExchangeExpressi
                 var bodyFailure = throwableOfType(e, MessageException.class);
                 if (bodyFailure != null)
                     throw bodyFailure;
+                recordAbortionReason(exchange, ExceptionUtil.getRootCause(e));
                 if (e instanceof ExchangeExpressionException eee) {
                     var pd = prepareProblemDetails(eee.emptyProblemDetails(isProduction(), getDisplayName(), exchange), msg);
                     eee.provideDetails(pd);

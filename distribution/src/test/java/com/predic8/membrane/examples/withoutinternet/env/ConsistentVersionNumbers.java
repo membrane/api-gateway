@@ -139,8 +139,8 @@ public class ConsistentVersionNumbers {
 	private static void transformRecursively(File baseDirectory, VersionTransformer versionTransformer) throws Exception {
 		recurse(baseDirectory, versionTransformer, 2);
 
-		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/extending-membrane/embedding-java/pom.xml"), false, versionTransformer);
-		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/extending-membrane/custom-interceptor/pom.xml"), false, versionTransformer);
+		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/tutorials/extending-membrane/embedding-membrane/pom.xml"), false, versionTransformer);
+		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/tutorials/extending-membrane/custom-interceptors/pom.xml"), false, versionTransformer);
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/websockets/custom-websocket-interceptor/standalone/pom.xml"), false, versionTransformer);
 		handlePOM(new File(baseDirectory.getAbsolutePath(), "/distribution/examples/websockets/custom-websocket-interceptor/embedded/pom.xml"), false, versionTransformer);
 

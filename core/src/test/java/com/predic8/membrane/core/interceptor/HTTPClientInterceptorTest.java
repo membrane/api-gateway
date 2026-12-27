@@ -322,6 +322,33 @@ class HTTPClientInterceptorTest {
             assertTrue(body.contains("socket-closed"), body);
         }
 
+        /** Production hides the reason, so the response has to point to the log entry. */
+        @Test
+        void connectionResetInProductionGivesLogKey() throws Exception {
+            router.getConfiguration().setProduction(true);
+
+            final var exc = callFailingClient(new SocketException("Connection reset"));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("See server log (key:"), body);
+            assertFalse(body.contains("Connection reset"), body);
+            assertFalse(body.contains("example.com"), body);
+        }
+
+        @Test
+        void connectionClosedBeforeTheResponseInProductionGivesLogKey() throws Exception {
+            router.getConfiguration().setProduction(true);
+
+            final var exc = callFailingClient(new EOFWhileReadingLineException("Set-Cookie: session=secret"));
+
+            assertEquals(502, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("See server log (key:"), body);
+            assertFalse(body.contains("secret"), body);
+            assertFalse(body.contains("example.com"), body);
+        }
+
         /** The request exceeds the backend's HTTP/2 SETTINGS_MAX_HEADER_LIST_SIZE and was not sent: like a refused connection. */
         @Test
         void requestOverTheBackendHeaderListLimitYields502() throws Exception {
