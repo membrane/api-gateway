@@ -204,6 +204,10 @@ public class BalancerHealthMonitor implements ApplicationContextAware, BeanRegis
         if (healthUrl != null) {
             try {
                 return getStatus(node, doCall(healthUrl));
+            } catch (InterruptedException e) {
+                // Thrown while waiting for an HTTP/2 response. The check was cancelled, so nobody uses the result.
+                Thread.currentThread().interrupt();
+                return DOWN;
             } catch (Exception e) {
                 logFailure("Calling health endpoint failed: {}, {}", healthUrl, e.getMessage());
                 return DOWN;
