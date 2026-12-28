@@ -21,6 +21,7 @@ import org.junit.jupiter.api.*;
 
 import java.io.*;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
@@ -175,6 +176,26 @@ public class ClusterBalancerTest {
         assertEquals(CONTINUE, balancer.handleRequest(exc));
         exc.setResponse(getResponse());
         assertEquals(ABORT, balancer.handleResponse(exc));
+        assertEquals(0, node.getThreads());
+    }
+
+    @Test
+    void requestIsInFlightWhileSessionIdIsExtractedFromResponse() throws Exception {
+        final var node = new Node("localhost", 2000);
+        final var threadsDuringExtraction = new AtomicInteger();
+        final var balancer = balancerWith(node);
+        balancer.init(r);
+        balancer.setSessionIdExtractor((exchange, flow) -> {
+            if (flow.isResponse())
+                threadsDuringExtraction.set(node.getThreads());
+            return null;
+        });
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        exc.setResponse(getResponse());
+        assertEquals(CONTINUE, balancer.handleResponse(exc));
+        assertEquals(1, threadsDuringExtraction.get());
         assertEquals(0, node.getThreads());
     }
 

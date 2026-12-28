@@ -145,30 +145,34 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
-        exc.getProperty("dispatchedNode", Node.class).removeThread(); // first, handleAbort is not called if this aborts
+        final var node = exc.getProperty("dispatchedNode", Node.class);
+        try {
+            if (sessionIdExtractor != null) {
+                String sessionId;
+                try {
+                    sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
+                } catch (Exception e) {
+                    internal(router.getConfiguration().isProduction(),getDisplayName())
+                            .addSubSee("sessionid-extraction")
+                            .detail("Could not get session id!")
+                            .exception(e)
+                            .buildAndSetResponse(exc);
+                    return ABORT;
+                }
 
-        if (sessionIdExtractor != null) {
-            String sessionId;
-            try {
-                sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
-            } catch (Exception e) {
-                internal(router.getConfiguration().isProduction(),getDisplayName())
-                        .addSubSee("sessionid-extraction")
-                        .detail("Could not get session id!")
-                        .exception(e)
-                        .buildAndSetResponse(exc);
-                return ABORT;
+                if (sessionId != null) {
+                    balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), node);
+                }
             }
 
-            if (sessionId != null) {
-                balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), exc.getProperty("dispatchedNode", Node.class));
-            }
+            updateDispatchedNode(exc);
+            strategy.done(exc);
+
+            return CONTINUE;
+        } finally {
+            // Also if this aborts, because handleAbort is not called then
+            node.removeThread();
         }
-
-        updateDispatchedNode(exc);
-        strategy.done(exc);
-
-        return CONTINUE;
     }
 
     @Override
