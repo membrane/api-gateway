@@ -208,6 +208,16 @@
 - Remove SOAP2REST XSLT Interceptor (?):
   - rm HTTP2XMLInterceptor
   - rm com.predic8.membrane.core.http.xml
+- Remove `AbstractXmlElement` and `XMLElement` (`com.predic8.membrane.core.config`)
+  - Story: `AbstractXmlElement` is the hand-written StAX parser and writer of the old configuration (`parse`, `write`, `toXml`, `parseAttributes`, `getElementName`). Today the configuration is read with the annotations (`@MCElement`, `@MCAttribute`, ...), for XML and for YAML. 29 classes still extend it, directly or indirectly, 13 of them without using it.
+  - Unused, remove `extends AbstractXmlElement` and the overridden methods. `core` and its tests compile without them:
+    - `interceptor.balancer`: `ByThreadStrategy`, `RoundRobinStrategy`, `PriorityStrategy`, `faultmonitoring.FaultMonitoringStrategy`, `Node`, `JSESSIONIDExtractor`, `XMLElementSessionIdExtractor`, `PolyglotSessionIdExtractor`
+    - `interceptor.authentication.session`: `SessionManager` (with its subclass `JwtSessionManager`), `AccountBlocker`
+    - `interceptor.formvalidation`: `FormValidationInterceptor.Field`
+    - `interceptor.rest`: `REST2SOAPInterceptor.Mapping`
+  - Still used, all in `com.predic8.membrane.core.http.xml`: `Component`, `Exchange`, `Header`, `Headers`, `Host`, `JSONBody`, `Message` (with `Request` and `Response`), `Param`, `Path`, `PlainBody`, `Port`, `Query`, `URI`, `XMLBody`. They describe an HTTP message as XML for `http2xml`, `rest2Soap` and `soap2Rest`.
+  - The two base types can go once the `http.xml` package is removed (see "Remove SOAP2REST XSLT Interceptor") or no longer needs them. Removing `http2xml` and `soap2Rest` is not enough, as `rest2Soap` uses the package too.
+  - **Breaking** only for code outside Membrane that calls these methods or extends the base class. The configuration does not change.
 - Log harmonization:
   - Decide if log message start with uppercase or lowercase.
      - e.g.:  Error loading log configuration., Started 1 API:, Closing server port:, listening at '*:2000'
