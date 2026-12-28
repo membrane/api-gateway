@@ -25,6 +25,8 @@ import javax.xml.stream.XMLStreamWriter;
 import java.util.Hashtable;
 import java.util.Map;
 
+import static com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor.DISPATCHED_NODE;
+
 /**
  * @description Dispatches each request to a node that has fewer than maxNumberOfThreadsPerEndpoint requests in flight,
  * capping concurrency per node. When every node is at capacity it waits retryTimeOnBusy milliseconds and retries, up to
@@ -49,7 +51,7 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 	private int retryTimeOnBusy = 1000;
 
 	public void done(AbstractExchange exc) {
-		Node node = exc.getProperty("dispatchedNode", Node.class);
+		Node node = exc.getProperty(DISPATCHED_NODE, Node.class);
 		if (node == null)
 			return;
 		String endPoint = getHostColonPort(node);

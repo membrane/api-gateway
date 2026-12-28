@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor.DISPATCHED_NODE;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 public class ByThreadStrategyTest {
@@ -44,7 +45,7 @@ public class ByThreadStrategyTest {
 		assertSame(node, strategy.dispatch(lb, first));
 
 		// the balancer records the dispatched node and sets the original request URI; then the request completes
-		first.setProperty("dispatchedNode", node);
+		first.setProperty(DISPATCHED_NODE, node);
 		first.setOriginalRequestUri("http://localhost:2000/");
 		strategy.done(first);
 

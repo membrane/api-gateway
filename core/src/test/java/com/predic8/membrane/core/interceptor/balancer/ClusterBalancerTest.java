@@ -27,6 +27,7 @@ import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor.DISPATCHED_NODE;
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.*;
 import static com.predic8.membrane.test.TestUtil.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -101,7 +102,7 @@ public class ClusterBalancerTest {
         lb.handleRequest(exc);
         assertNull(BalancerUtil.getSessions(r, "Default", "Default").get("444444"));
 
-        Node stickyNode = (Node) exc.getProperty("dispatchedNode");
+        Node stickyNode = (Node) exc.getProperty(DISPATCHED_NODE);
         assertNotNull(stickyNode);
 
         exc.setResponse(getResponse());
@@ -210,7 +211,7 @@ public class ClusterBalancerTest {
     private Node dispatchSession(LoadBalancingInterceptor balancer) throws IOException {
         final var exc = getExchangeWithSession();
         assertEquals(CONTINUE, balancer.handleRequest(exc));
-        return exc.getProperty("dispatchedNode", Node.class);
+        return exc.getProperty(DISPATCHED_NODE, Node.class);
     }
 
     @Test

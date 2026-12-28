@@ -73,6 +73,11 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(LoadBalancingInterceptor.class.getName());
 
     /**
+     * Exchange property with the {@link Node} the request was dispatched to.
+     */
+    static final String DISPATCHED_NODE = "membrane.balancer.dispatchednode";
+
+    /**
      * Round-robin is the default, but it's configurable.
      */
     private DispatchingStrategy strategy = new RoundRobinStrategy();
@@ -127,7 +132,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         dispatchedNode.incCounter();
         dispatchedNode.addThread();
 
-        exc.setProperty("dispatchedNode", dispatchedNode);
+        exc.setProperty(DISPATCHED_NODE, dispatchedNode);
 
         exc.setOriginalRequestUri(dispatchedNode.getDestinationURL(exc));
 
@@ -145,7 +150,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
-        final var node = exc.getProperty("dispatchedNode", Node.class);
+        final var node = exc.getProperty(DISPATCHED_NODE, Node.class);
         try {
             if (sessionIdExtractor != null) {
                 String sessionId;
@@ -177,7 +182,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     @Override
     public void handleAbort(Exchange exc) {
-        final var node = exc.getProperty("dispatchedNode", Node.class);
+        final var node = exc.getProperty(DISPATCHED_NODE, Node.class);
         if (node != null) // null if the request never reached this balancer
             node.removeThread();
     }
@@ -197,7 +202,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
     }
 
     private void updateDispatchedNode(Exchange exc) {
-        Node n = exc.getProperty("dispatchedNode", Node.class);
+        Node n = exc.getProperty(DISPATCHED_NODE, Node.class);
         // exc.timeResSent will be overridden later as exc really
         // completes, but to collect the statistics we use the current time
         exc.setTimeResSent(System.currentTimeMillis());
