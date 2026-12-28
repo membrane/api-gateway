@@ -200,6 +200,26 @@ public class ClusterBalancerTest {
         assertEquals(0, node.getThreads());
     }
 
+    @Test
+    void answeredRequestIsNotSubtractedTwiceFromLost() throws Exception {
+        final var lostAfterStatistics = new AtomicInteger();
+        final var node = new Node("localhost", 2000) {
+            @Override
+            public void collectStatisticsFrom(Exchange exc) {
+                super.collectStatisticsFrom(exc);
+                lostAfterStatistics.set(getLost());
+            }
+        };
+        final var balancer = balancerWith(node);
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        exc.setResponse(getResponse());
+        assertEquals(CONTINUE, balancer.handleResponse(exc));
+        assertEquals(0, lostAfterStatistics.get());
+        assertEquals(0, node.getLost());
+    }
+
     private static LoadBalancingInterceptor balancerWith(Node node) {
         final var cluster = new Cluster();
         cluster.setNodes(List.of(node));

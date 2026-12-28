@@ -105,7 +105,9 @@ public class Node extends AbstractXmlElement {
 		for ( StatisticCollector statisticCollector : statusCodes.values() ) {
 			received += statisticCollector.getCount();
 		}
-		return counter.get() - received - threads.get();
+		// Read in the reverse order of the updates, so that a request is never subtracted without being counted
+		final int inFlight = threads.get();
+		return counter.get() - received - inFlight;
 	}
 
 	public double getErrors() {

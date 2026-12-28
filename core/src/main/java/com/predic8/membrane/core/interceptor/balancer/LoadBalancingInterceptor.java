@@ -169,15 +169,16 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
                     balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), node);
                 }
             }
-
-            updateDispatchedNode(exc);
-            strategy.done(exc);
-
-            return CONTINUE;
         } finally {
-            // Also if this aborts, because handleAbort is not called then
+            // Also if this aborts, because handleAbort is not called then. Before the statistics are updated, because
+            // Node.getLost() would subtract the request twice otherwise.
             node.removeThread();
         }
+
+        updateDispatchedNode(exc);
+        strategy.done(exc);
+
+        return CONTINUE;
     }
 
     @Override
