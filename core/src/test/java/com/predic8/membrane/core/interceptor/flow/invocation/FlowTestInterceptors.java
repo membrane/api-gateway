@@ -19,6 +19,7 @@ package com.predic8.membrane.core.interceptor.flow.invocation;
 import com.predic8.membrane.core.interceptor.EchoInterceptor;
 import com.predic8.membrane.core.interceptor.GlobalInterceptor;
 import com.predic8.membrane.core.interceptor.Interceptor;
+import com.predic8.membrane.core.interceptor.chain.ChainInterceptor;
 import com.predic8.membrane.core.interceptor.flow.*;
 import com.predic8.membrane.core.interceptor.flow.choice.AbstractCaseOtherwise;
 import com.predic8.membrane.core.interceptor.flow.choice.Case;
@@ -28,6 +29,7 @@ import com.predic8.membrane.core.interceptor.flow.invocation.testinterceptors.Ab
 import com.predic8.membrane.core.interceptor.flow.invocation.testinterceptors.ExceptionTestInterceptor;
 import com.predic8.membrane.core.interceptor.flow.invocation.testinterceptors.FlowTestInterceptor;
 import com.predic8.membrane.core.interceptor.groovy.GroovyInterceptor;
+import com.predic8.membrane.core.interceptor.opentelemetry.TimingInterceptor;
 import com.predic8.membrane.core.router.DummyTestRouter;
 
 import java.util.ArrayList;
@@ -112,5 +114,17 @@ public class FlowTestInterceptors {
         var gi = new GlobalInterceptor();
         gi.setFlow(asList(interceptors));
         return gi;
+    }
+
+    public static ChainInterceptor CHAIN(Interceptor... interceptors) {
+        final var chain = new ChainInterceptor();
+        chain.setFlow(asList(interceptors));
+        return chain;
+    }
+
+    public static TimingInterceptor TIME(Interceptor... interceptors) {
+        final var time = new TimingInterceptor();
+        time.setFlow(asList(interceptors));
+        return time;
     }
 }
