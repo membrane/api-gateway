@@ -253,7 +253,10 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 			return createReadOnlyErrorResponse();
 
 		switch (RuleUtil.resolveRuleIdentifier(router, params.get("name"))) {
-			case Found(var proxy) -> router.getRuleManager().replaceRule(proxy, proxy.clone());
+			case Found(var proxy) -> {
+				if (!router.getRuleManager().replaceRule(proxy, proxy.clone()))
+					return createNotRegisteredAnymoreResponse();
+			}
 			case Ambiguous ambiguous -> {
 				return createAmbiguousIdentifierResponse();
 			}
@@ -1010,5 +1013,9 @@ public class DynamicAdminPageInterceptor extends AbstractInterceptor {
 	 */
 	private static Response createAmbiguousIdentifierResponse() {
 		return fromStatusCode(409, "Several proxies have this name and port. Give the proxies ids.").build();
+	}
+
+	private static Response createNotRegisteredAnymoreResponse() {
+		return fromStatusCode(409, "The proxy was removed or replaced in the meantime.").build();
 	}
 }
