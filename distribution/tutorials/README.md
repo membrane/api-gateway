@@ -112,8 +112,8 @@ forward encrypted connections to the backend untouched and route them by their T
 
 ## [Security](security)
 
-Protect an API against common threats. Covers Basic Authentication, access control lists, and
-JSON/XML/GraphQL/SQL-injection protection.
+Protect an API against common threats. Covers Basic Authentication, access control lists, form
+validation, and JSON/XML/GraphQL/SQL-injection protection.
 
 
 ## [CORS](cors)
