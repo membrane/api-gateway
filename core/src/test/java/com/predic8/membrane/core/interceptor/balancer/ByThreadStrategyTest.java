@@ -14,6 +14,7 @@
 package com.predic8.membrane.core.interceptor.balancer;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.router.DummyTestRouter;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,6 +24,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,7 +39,7 @@ public class ByThreadStrategyTest {
 	 * capacity forever and dispatch() eventually fails with "All available servers are busy."
 	 */
 	@Test
-	void releasesSlotOnDoneSoNodeIsReusable() {
+	void releasesSlotOnDoneSoNodeIsReusable() throws Exception {
 		var node = new Node("localhost", 2000);
 		var cluster = new Cluster();
 		cluster.setNodes(List.of(node));
@@ -61,7 +65,7 @@ public class ByThreadStrategyTest {
 	}
 
 	@Test
-	void handleAbortReleasesSlotAndToleratesNoDispatchedNode() {
+	void handleAbortReleasesSlotAndToleratesNoDispatchedNode() throws Exception {
 		var node = new Node("localhost", 2000);
 		var cluster = new Cluster();
 		cluster.setNodes(List.of(node));
@@ -96,7 +100,7 @@ public class ByThreadStrategyTest {
 	}
 
 	@Test
-	void twoStrategiesDispatchingSameExchangeEachReleaseTheirOwnSlot() {
+	void twoStrategiesDispatchingSameExchangeEachReleaseTheirOwnSlot() throws Exception {
 		var node = new Node("localhost", 2000);
 		var cluster = new Cluster();
 		cluster.setNodes(List.of(node));
@@ -185,5 +189,108 @@ public class ByThreadStrategyTest {
 		}
 		for (int i = 0; i < 10; i++)
 			assertSame(node, strategy.dispatch(lb, new Exchange(null)));
+	}
+
+	/**
+	 * A request of an existing session gets its node without dispatch().
+	 */
+	@Test
+	void requestOfExistingSessionReleasesNothing() throws Exception {
+		final var strategy = strategy(1);
+		final var balancer = balancer(strategy, new Node("localhost", 2000));
+		balancer.setSessionIdExtractor((exc, flow) -> "session1");
+		assertEquals(CONTINUE, balancer.handleRequest(exchange()));
+
+		final var sameSession = exchange();
+		assertEquals(CONTINUE, balancer.handleRequest(sameSession));
+		balancer.handleAbort(sameSession);
+
+		assertBusy(strategy, balancer);
+	}
+
+	@Test
+	void failedSessionIdExtractionFromResponseReleasesSlot() throws Exception {
+		final var node = new Node("localhost", 2000);
+		final var strategy = strategy(1);
+		final var balancer = balancer(strategy, node);
+		balancer.setSessionIdExtractor((exc, flow) -> {
+			if (flow.isResponse())
+				throw new IllegalStateException("broken response");
+			return null;
+		});
+		balancer.init(new DummyTestRouter());
+		final var exc = exchange();
+		assertEquals(CONTINUE, balancer.handleRequest(exc));
+
+		assertEquals(ABORT, balancer.handleResponse(exc));
+
+		assertSame(node, strategy.dispatch(balancer, new Exchange(null)));
+	}
+
+	@Test
+	void sameExchangeDispatchedTwiceReleasesBothSlots() throws Exception {
+		final var node1 = new Node("node1", 2000);
+		final var node2 = new Node("node2", 2000);
+		final var strategy = strategy(1);
+		final var balancer = balancer(strategy, node1, node2);
+		final var exc = new Exchange(null);
+		assertSame(node1, strategy.dispatch(balancer, exc));
+		assertSame(node2, strategy.dispatch(balancer, exc));
+
+		strategy.done(exc);
+		assertSame(node2, strategy.dispatch(balancer, new Exchange(null)));
+
+		strategy.done(exc);
+		assertSame(node1, strategy.dispatch(balancer, new Exchange(null)));
+
+		strategy.done(exc);
+		assertBusy(strategy, balancer);
+	}
+
+	@Test
+	void noNodeAvailable() {
+		final var strategy = strategy(1);
+		assertThrows(EmptyNodeListException.class, () -> strategy.dispatch(balancer(strategy), new Exchange(null)));
+	}
+
+	@Test
+	void interruptEndsWaiting() throws Exception {
+		final var strategy = strategy(1);
+		strategy.setRetryTimeOnBusy(60_000);
+		final var balancer = balancer(strategy, new Node("localhost", 2000));
+		strategy.dispatch(balancer, new Exchange(null));
+
+		Thread.currentThread().interrupt();
+		try {
+			final var e = assertThrows(RuntimeException.class, () -> strategy.dispatch(balancer, new Exchange(null)));
+			assertSame(InterruptedException.class, e.getCause().getClass());
+		} finally {
+			assertTrue(Thread.interrupted(), "interrupt flag is kept"); // also clears it for the next test
+		}
+	}
+
+	private static void assertBusy(ByThreadStrategy strategy, LoadBalancingInterceptor balancer) {
+		final var e = assertThrows(RuntimeException.class, () -> strategy.dispatch(balancer, new Exchange(null)));
+		assertEquals("All available servers are busy.", e.getMessage());
+	}
+
+	private static ByThreadStrategy strategy(int maxNumberOfThreadsPerEndpoint) {
+		final var strategy = new ByThreadStrategy();
+		strategy.setMaxNumberOfThreadsPerEndpoint(maxNumberOfThreadsPerEndpoint);
+		strategy.setRetryTimeOnBusy(1);
+		return strategy;
+	}
+
+	private static LoadBalancingInterceptor balancer(ByThreadStrategy strategy, Node... nodes) {
+		final var cluster = new Cluster();
+		cluster.setNodes(List.of(nodes));
+		final var balancer = new LoadBalancingInterceptor();
+		balancer.setClusters(List.of(cluster));
+		balancer.setDispatchingStrategy(strategy);
+		return balancer;
+	}
+
+	private static Exchange exchange() throws Exception {
+		return get("/").buildExchange();
 	}
 }

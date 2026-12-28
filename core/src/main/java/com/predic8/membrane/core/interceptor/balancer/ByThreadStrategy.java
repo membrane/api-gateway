@@ -15,23 +15,20 @@ package com.predic8.membrane.core.interceptor.balancer;
 
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
-import com.predic8.membrane.core.config.AbstractXmlElement;
 import com.predic8.membrane.core.exchange.AbstractExchange;
 import com.predic8.membrane.core.router.Router;
 
-import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamReader;
-import javax.xml.stream.XMLStreamWriter;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.Semaphore;
 
 /**
  * @description Dispatches each request to a node that has fewer than maxNumberOfThreadsPerEndpoint requests in flight,
- * capping concurrency per node. When every node is at capacity it waits retryTimeOnBusy milliseconds and retries, up to
- * five times, then fails the request with an error.
+ * capping concurrency per node. When every node is at capacity it waits retryTimeOnBusy milliseconds and tries again.
+ * After five attempts it fails the request with an error.
  * @yaml <pre><code>
  * balancer:
  *   byThreadStrategy:
@@ -43,80 +40,80 @@ import java.util.concurrent.atomic.AtomicLong;
  * </code></pre>
  */
 @MCElement(name="byThreadStrategy")
-public class ByThreadStrategy extends AbstractXmlElement implements DispatchingStrategy {
+public class ByThreadStrategy implements DispatchingStrategy {
+
+	private static final int MAX_ATTEMPTS = 5;
 
 	private int maxNumberOfThreadsPerEndpoint = 5;
-
-	private final Map<String, Integer> endpointCount = new ConcurrentHashMap<>();
-
 	private int retryTimeOnBusy = 1000;
 
-	// Records the nodes this exchange actually reserved slots on with this
-	// strategy instance, one entry per dispatch() invocation. A request that
-	// reuses an existing session gets a dispatchedNode without dispatching, so
-	// dispatchedNode alone is not proof that the exchange owns a reservation.
-	// The key is scoped to this instance so that two balancers dispatching the
-	// same exchange (or one balancer re-entered for it) do not overwrite each
-	// other's reservation record and leak a slot.
-	private static final AtomicLong NEXT_INSTANCE_ID = new AtomicLong();
-	private final String reservedNodesProperty =
-			"byThreadStrategyReservedNodes@" + NEXT_INSTANCE_ID.incrementAndGet();
+	/** Free slots per node, by host:port. */
+	private final Map<String, Semaphore> slots = new ConcurrentHashMap<>();
 
-	public void done(AbstractExchange exc) {
-		Node node;
-		// Consume one reservation of this instance exactly once, even if
-		// done() is reached more often than dispatch() was.
-		synchronized (exc) {
-			@SuppressWarnings("unchecked")
-			Deque<Node> reserved = exc.getProperty(reservedNodesProperty, Deque.class);
-			if (reserved == null || reserved.isEmpty())
-				return;
-			node = reserved.pop();
-			if (reserved.isEmpty())
-				exc.setProperty(reservedNodesProperty, null);
-		}
-		// Decrement atomically, dropping the entry when the last request leaves.
-		endpointCount.computeIfPresent(getHostColonPort(node),
-				(endPoint, counter) -> counter <= 1 ? null : counter - 1);
-	}
+	/**
+	 * Exchange property with the slots the exchange holds in this strategy. Unique per instance, because an
+	 * exchange can pass several balancers.
+	 */
+	private final String heldSlotsProperty = "membrane.balancer.bythread.heldslots." + UUID.randomUUID();
 
-	public Node dispatch(LoadBalancingInterceptor interceptor, AbstractExchange exc) {
-		for (int j = 0; j < 5; j++) {
-			for (Node ep : interceptor.getEndpoints()) {
-				// Claim a slot atomically so concurrent dispatches cannot overshoot the cap.
-				var claimed = new boolean[1];
-				endpointCount.compute(getHostColonPort(ep), (hostColonPort, counter) -> {
-					if (counter == null) {
-						claimed[0] = true;
-						return 1;
-					}
-					if (counter < maxNumberOfThreadsPerEndpoint) {
-						claimed[0] = true;
-						return counter + 1;
-					}
-					return counter;
-				});
-				if (claimed[0]) {
-					synchronized (exc) {
-						@SuppressWarnings("unchecked")
-						Deque<Node> reserved = exc.getProperty(reservedNodesProperty, Deque.class);
-						if (reserved == null) {
-							reserved = new ArrayDeque<>();
-							exc.setProperty(reservedNodesProperty, reserved);
-						}
-						reserved.push(ep);
-					}
-					return ep;
+	@Override
+	public Node dispatch(LoadBalancingInterceptor interceptor, AbstractExchange exc) throws EmptyNodeListException {
+		for (int attempt = 1; ; attempt++) {
+			final var nodes = interceptor.getEndpoints();
+			if (nodes.isEmpty())
+				throw new EmptyNodeListException();
+
+			for (final var node : nodes) {
+				final var slot = slotsOf(node);
+				if (slot.tryAcquire()) {
+					heldSlots(exc).push(slot);
+					return node;
 				}
 			}
-			try {
-				Thread.sleep(retryTimeOnBusy);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
-		}
 
-		throw new RuntimeException("All available servers are busy.");
+			if (attempt == MAX_ATTEMPTS)
+				throw new RuntimeException("All available servers are busy.");
+			waitForFreeSlot();
+		}
+	}
+
+	/**
+	 * Releases the slot taken last. Does nothing if the exchange holds none, e.g. because its node came from a
+	 * session or its slot is already released.
+	 */
+	@Override
+	public void done(AbstractExchange exc) {
+		final var slot = heldSlots(exc).poll();
+		if (slot != null)
+			slot.release();
+	}
+
+	private Semaphore slotsOf(Node node) {
+		return slots.computeIfAbsent(node.getHost() + ":" + node.getPort(),
+				key -> new Semaphore(maxNumberOfThreadsPerEndpoint));
+	}
+
+	/**
+	 * A stack, because internal routing can send an exchange through the same balancer again before the first
+	 * pass is done. The response flow runs in reverse, so the slot taken last is released first.
+	 */
+	@SuppressWarnings("unchecked")
+	private Deque<Semaphore> heldSlots(AbstractExchange exc) {
+		Deque<Semaphore> held = exc.getProperty(heldSlotsProperty, Deque.class);
+		if (held == null) {
+			held = new ArrayDeque<>();
+			exc.setProperty(heldSlotsProperty, held);
+		}
+		return held;
+	}
+
+	private void waitForFreeSlot() {
+		try {
+			Thread.sleep(retryTimeOnBusy);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new RuntimeException("Interrupted while waiting for a free server.", e);
+		}
 	}
 
 	/**
@@ -143,33 +140,6 @@ public class ByThreadStrategy extends AbstractXmlElement implements DispatchingS
 
 	public int getRetryTimeOnBusy() {
 		return retryTimeOnBusy;
-	}
-
-	private String getHostColonPort(Node ep) {
-		return ep.getHost()+":"+ep.getPort();
-	}
-
-	@Override
-	public void write(XMLStreamWriter out)
-			throws XMLStreamException {
-
-		out.writeStartElement("byThreadStrategy");
-
-		out.writeAttribute("retryTimeOnBusy", ""+retryTimeOnBusy);
-		out.writeAttribute("maxNumberOfThreadsPerEndpoint", ""+maxNumberOfThreadsPerEndpoint);
-
-		out.writeEndElement();
-	}
-
-	@Override
-	protected void parseAttributes(XMLStreamReader token) {
-		retryTimeOnBusy = Integer.parseInt(token.getAttributeValue("", "retryTimeOnBusy"));
-		maxNumberOfThreadsPerEndpoint = Integer.parseInt(token.getAttributeValue("", "maxNumberOfThreadsPerEndpoint"));
-	}
-
-	@Override
-	protected String getElementName() {
-		return "byThreadStrategy";
 	}
 
 	@Override

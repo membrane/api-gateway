@@ -2,4 +2,5 @@
 type: fix
 area: Plugins
 ---
-- Balancer: `byThreadStrategy` counts the requests in flight per node atomically, so concurrent requests cannot overshoot `maxNumberOfThreadsPerEndpoint`, and a request that leaves the balancer through an abort releases its slot instead of keeping the node at capacity.
+- `balancer`: `byThreadStrategy` counts the requests in progress per node correctly. Concurrent requests could exceed `maxNumberOfThreadsPerEndpoint`, aborted requests kept their slot until the node was permanently busy, and requests of an existing session released the slot of another request.
+- `balancer`: with `byThreadStrategy` and no available node, a request is rejected at once instead of after all retries.

@@ -57,11 +57,6 @@ public class ChainInterceptor extends AbstractFlowWithChildrenInterceptor {
     }
 
     @Override
-    public void handleAbort(Exchange exc) {
-        router.getFlowController().invokeAbortHandlers(exc, interceptors);
-    }
-
-    @Override
     public String getDisplayName() {
         return "chain";
     }
