@@ -155,6 +155,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
                         .detail("Could not get session id!")
                         .exception(e)
                         .buildAndSetResponse(exc);
+                strategy.done(exc);
                 return ABORT;
             }
 
@@ -167,6 +168,14 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         strategy.done(exc);
 
         return CONTINUE;
+    }
+
+    /**
+     * The request leaves the balancer without a response.
+     */
+    @Override
+    public void handleAbort(Exchange exc) {
+        strategy.done(exc);
     }
 
     /**
