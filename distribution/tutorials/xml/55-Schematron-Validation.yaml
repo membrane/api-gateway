@@ -2,7 +2,7 @@
 #
 # Tutorial: Schematron Validation
 #
-# Schematron checks business rules that an XML Schema cannot express, e.g. that the
+# Schematron checks business rules that XML Schema 1.0 cannot express, e.g. that the
 # number of legs fits the species.
 #
 # 1.) Inspect the rules in animals.sch
