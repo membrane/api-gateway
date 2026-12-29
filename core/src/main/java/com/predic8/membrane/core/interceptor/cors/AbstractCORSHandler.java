@@ -148,6 +148,9 @@ public abstract class AbstractCORSHandler {
         ResponseHeaderBuilder allowCredentials(boolean allowCredentials) {
             if (credentialsNeeded(requestHeader)) {
                 responseHeader.setValue(ACCESS_CONTROL_ALLOW_CREDENTIALS, String.valueOf(allowCredentials));
+            } else if (!allowCredentials) {
+                // The backend may have set it, and a plugin may have removed the credentials from the request
+                responseHeader.removeFields(ACCESS_CONTROL_ALLOW_CREDENTIALS);
             }
             return this;
         }

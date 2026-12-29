@@ -318,6 +318,26 @@ class CorsInterceptorTest {
             assertEquals(WILDCARD, getAllowOrigin(callInterceptors(get("/foo").buildExchange(), responseWithGrants())));
         }
 
+        /**
+         * The request may have had credentials that a plugin removed before it went to the backend.
+         */
+        @Test
+        void credentialsRemovedIfNotConfigured() throws URISyntaxException {
+            assertNull(allowCredentialsOf(callInterceptors(
+                    get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(), responseWithGrants())));
+        }
+
+        @Test
+        void credentialsKeptIfConfigured() throws URISyntaxException {
+            i.setCredentials(true);
+            assertEquals("true", allowCredentialsOf(callInterceptors(
+                    get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(), responseWithGrants())));
+        }
+
+        private static String allowCredentialsOf(Exchange exc) {
+            return exc.getResponse().getHeader().getFirstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS);
+        }
+
         private static Response responseWithGrants() {
             return ok("OK")
                     .header(ACCESS_CONTROL_ALLOW_ORIGIN, WILDCARD)
