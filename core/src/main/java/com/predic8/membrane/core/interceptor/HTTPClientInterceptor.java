@@ -148,6 +148,10 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (MalformedURLException e) {
+            if (isTargetMissing(exc)) {
+                createNoTargetResponse(exc);
+                return ABORT;
+            }
             log.info("Malformed URL. Requested path is: {} {}", escapeControlCharsForLog(exc.getRequest().getUri()), escapeControlCharsForLog(e.getMessage()));
             log.debug("", e);
             user(router.getConfiguration().isProduction(), getDisplayName())
@@ -244,6 +248,30 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         }
+    }
+
+    /**
+     * Without a target the destination is the request URI, see DispatchingInterceptor. If that is only a path, there is
+     * no backend to call. A forward proxy is not an AbstractServiceProxy: there the client has to send a complete URL.
+     */
+    private boolean isTargetMissing(Exchange exc) {
+        return exc.getProxy() instanceof AbstractServiceProxy asp
+               && asp.getTargetURL() == null
+               && asp.getTargetHost() == null
+               && getDestination(exc).startsWith("/");
+    }
+
+    private void createNoTargetResponse(Exchange exc) {
+        final var msg = "The flow of %s ended without a response, and there is no target to send the request to. End the flow with 'return' or configure a 'target'."
+                .formatted(exc.getProxy().getName());
+        log.warn(msg);
+        internal(router.getConfiguration().isProduction(), getDisplayName())
+                .title("No target configured")
+                .addSubSee("no-target")
+                .internal("proxy", exc.getProxy().getName())
+                .internal("url", exc.getRequest().getUri())
+                .detail(msg)
+                .buildAndSetResponse(exc);
     }
 
     // Used to update the httpClientConfig in tests

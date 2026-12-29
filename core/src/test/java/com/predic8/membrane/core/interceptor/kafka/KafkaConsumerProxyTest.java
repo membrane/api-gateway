@@ -210,6 +210,17 @@ class KafkaConsumerProxyTest {
     }
 
     /**
+     * The configuration is wrong, not the message, so the message is not skipped.
+     */
+    @Test
+    void flowWithoutTargetAndReturnRetriesMessage() throws Exception {
+        final var stub = new StubConsumer();
+        startRouter(consumer(stub, null));
+
+        assertEquals(RETRY, stub.handler.handle(message()));
+    }
+
+    /**
      * Too Many Requests and Request Timeout are client errors, but they go away, so the message is not skipped.
      */
     @Test

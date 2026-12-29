@@ -21,6 +21,8 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
 import com.predic8.membrane.core.proxies.NullProxy;
+import com.predic8.membrane.core.proxies.Proxy;
+import com.predic8.membrane.core.proxies.ProxyRule;
 import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
@@ -533,6 +535,45 @@ class HTTPClientInterceptorTest {
                     // the test fails on the missing response
                 }
             });
+        }
+    }
+
+    @Nested
+    class noTarget {
+
+        @Test
+        void flowWithoutReturnYields500NamingBothWaysOut() throws Exception {
+            final var api = new APIProxy();
+            api.setName("orders");
+
+            final var exc = call(api);
+
+            assertEquals(500, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("No target configured"), body);
+            assertTrue(body.contains("orders"), body);
+            assertTrue(body.contains("'return'"), body);
+            assertTrue(body.contains("'target'"), body);
+        }
+
+        /**
+         * A forward proxy never has a target. There the client has to send the complete URL.
+         */
+        @Test
+        void requestWithoutHostToForwardProxyStaysAClientError() throws Exception {
+            assertEquals(400, call(new ProxyRule()).getResponse().getStatusCode());
+        }
+
+        private Exchange call(Proxy proxy) throws Exception {
+            final var exc = get("/foo").buildExchange();
+            exc.getDestinations().clear();
+            exc.setProxy(proxy);
+            final var dispatching = new DispatchingInterceptor();
+            dispatching.init(router);
+            assertEquals(Outcome.CONTINUE, dispatching.handleRequest(exc));
+            hci.init(router);
+            assertEquals(Outcome.ABORT, hci.handleRequest(exc));
+            return exc;
         }
     }
 
