@@ -56,8 +56,9 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  * server error.</p>
  *
  * <p>By default the delivery semantics are at least once: a message is acknowledged to Kafka only after it was
- * delivered or skipped, so no message is lost, but it can be delivered more than once and the target should handle
- * duplicates. With automatic acknowledgement, Kafka commits received messages in the background instead.</p>
+ * delivered or skipped. A failure in between can lead to a second delivery, so the target should handle duplicates. A
+ * skipped message is not delivered again. With automatic acknowledgement, Kafka commits received messages in the
+ * background instead.</p>
  *
  * <p>The API does not support retryInit, which is off by default.</p>
  *
