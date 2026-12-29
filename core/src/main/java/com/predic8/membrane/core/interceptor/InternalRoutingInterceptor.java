@@ -54,7 +54,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         try {
          outcome = routeService(exchange);
             if (outcome == RETURN) { // An interceptor returned RETURN, so shortcut flow and return
-                outcome = getFlowController().invokeResponseHandlers(exchange, getBackInterceptors(exchange));
+                outcome = getFlowController().invokeResponseHandlers(exchange, takeBackInterceptors(exchange));
                 if (outcome == CONTINUE) {
                     outcome = RETURN; // Signal that the flow reversed, even when during response flow an interceptor returns CONTINUE
                 }
@@ -81,13 +81,13 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
 
     @Override
     public void handleAbort(Exchange exc) {
-        getFlowController().invokeAbortHandlers(exc, getBackInterceptors(exc));
+        getFlowController().invokeAbortHandlers(exc, takeBackInterceptors(exc));
     }
 
     @Override
     public Outcome handleResponse(Exchange exc) {
         try {
-            return getFlowController().invokeResponseHandlers(exc, getBackInterceptors(exc));
+            return getFlowController().invokeResponseHandlers(exc, takeBackInterceptors(exc));
         } catch (Exception e) {
             String detail = "Could not invoke response handler for internal route.";
             log.error(detail, e); // Most should be handled inside the interceptors
@@ -188,6 +188,16 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         var l = new ArrayList<Interceptor>();
         exc.setProperty(REVERSE_INTERCEPTOR_LIST, l);
         return l;
+    }
+
+    /**
+     * Removes the interceptors from the exchange, so that they are unwound only once: with internalRouting in a flow,
+     * several InternalRoutingInterceptors are called on the way back, and one of them can be in the list itself.
+     */
+    private static List<Interceptor> takeBackInterceptors(final Exchange exc) {
+        final var interceptors = getBackInterceptors(exc);
+        exc.getProperties().remove(REVERSE_INTERCEPTOR_LIST);
+        return interceptors;
     }
 
     private static void updateRequestPath(Exchange exchange) throws URISyntaxException {
