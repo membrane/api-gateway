@@ -122,6 +122,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             final var problem = noTarget(router.getConfiguration().isProduction(), getDisplayName(), exchange, service);
             log.warn(problem.getDetail());
             problem.buildAndSetResponse(exchange);
+            recordAbort(exchange, this, Flow.REQUEST);
             return ABORT;
         }
         if (isTargetInternal(exchange)) {

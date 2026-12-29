@@ -16,17 +16,21 @@
 
 package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
 
+import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.proxies.*;
 import org.junit.jupiter.api.*;
 
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
 import static io.restassured.RestAssured.*;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * The flow of the internal API orders ends without a response, and orders has no target.
  */
 class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
+
+    private final CaptureAbortionReasonInterceptor captureAbortionReason = new CaptureAbortionReasonInterceptor();
 
     @Override
     protected void configure() throws Exception {
@@ -52,7 +56,7 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
 
         internal(api -> {
             api.setId("orders");
-            api.add(C);
+            api.add(C, captureAbortionReason);
         });
     }
 
@@ -77,5 +81,7 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
                 .body(containsString("No target configured"))
                 .body(containsString("The flow of orders ended without a response"))
                 .body(endsWith(abortHandlers));
+        assertEquals("Internal routing aborted the REQUEST flow.",
+                assertInstanceOf(FlowAbortedException.class, captureAbortionReason.reason).getMessage());
     }
 }
