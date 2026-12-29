@@ -73,6 +73,18 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
             api.getTarget().setUrl("internal://orders");
         });
 
+        api(api -> {
+            api.setKey(new ServiceProxyKey("*", "*", "/empty-host", 2000));
+            api.add(A);
+            api.getTarget().setUrl("internal://empty-host");
+        });
+
+        internal(api -> {
+            api.setId("empty-host");
+            api.add(C, captureAbortionReason);
+            api.getTarget().setHost("");
+        });
+
         internal(api -> {
             api.setId("orders");
             api.add(C, captureAbortionReason);
@@ -87,6 +99,11 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
     @Test
     void calledByInternalApi() {
         assertNoTarget("/indirect", "}?c?b?a");
+    }
+
+    @Test
+    void internalApiWithEmptyTargetHost() {
+        assertNoTarget("/empty-host", "}?c?a");
     }
 
     /**
@@ -116,7 +133,7 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
                 .post("http://localhost:2000/destination-after-routing")
         .then()
                 .statusCode(500)
-                .body(containsString("'/backend' names no host"));
+                .body(containsString("'/backend' is not a complete URL"));
     }
 
     private static DestinationInterceptor destination(String url) {

@@ -37,7 +37,6 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
-import static com.predic8.membrane.core.util.URLUtil.isAbsoluteUrl;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 /**
@@ -252,19 +251,17 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * Without a target the destination is the request URI, see DispatchingInterceptor, or "/", see
-     * InternalRoutingInterceptor. A destination set by the flow can lack a host, too. In both cases the configuration is
-     * wrong and not the request. That is different for a forward proxy, which is no AbstractServiceProxy, and for a target
-     * with an expression: there the host can come from the request.
+     * To be called if the destination is malformed. Its host comes from the target or the flow, since
+     * RuleMatchingInterceptor reduces the URI of the request to its path. So the configuration is wrong and not the
+     * request, e.g. because there is no target. That is different for a forward proxy, which is no AbstractServiceProxy,
+     * and for a target with an expression: there the host can come from the request.
      */
     private boolean isBackendMissingInConfiguration(Exchange exc) {
-        return exc.getProxy() instanceof AbstractServiceProxy asp
-               && !asp.getTarget().isUrlIsTemplate()
-               && !isAbsoluteUrl(getDestination(exc));
+        return exc.getProxy() instanceof AbstractServiceProxy asp && !asp.getTarget().isUrlIsTemplate();
     }
 
     private void createNoTargetResponse(Exchange exc) {
-        final var msg = "The flow of %s ended without a response, and the destination '%s' names no host to send the request to. End the flow with 'return', configure a 'target' with a 'url' or 'host', or set a 'destination' with a complete URL. If an internal API is called, check its flow and target as well."
+        final var msg = "The flow of %s ended without a response, and the destination '%s' is not a complete URL to send the request to. End the flow with 'return', configure a 'target' with a 'url' or 'host', or set a 'destination' with a complete URL. If an internal API is called, check its flow and target as well."
                 .formatted(exc.getProxy().getName(), uriForLog(getDestination(exc)));
         log.warn(msg);
         internal(router.getConfiguration().isProduction(), getDisplayName())

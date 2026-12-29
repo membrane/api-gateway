@@ -15,22 +15,11 @@
 package com.predic8.membrane.core.util;
 
 import java.net.*;
-import java.util.regex.*;
 
 import static com.predic8.membrane.core.util.URIValidationUtil.isAlpha;
 import static com.predic8.membrane.core.util.URIValidationUtil.isDigit;
 
 public class URLUtil {
-
-    private static final Pattern ABSOLUTE_URL = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://");
-
-    /**
-     * Whether the URL starts with a scheme followed by "://" (RFC 3986 section 3.1). A "://" later on, e.g. in the
-     * query, does not count.
-     */
-    public static boolean isAbsoluteUrl(final String url) {
-        return ABSOLUTE_URL.matcher(url).find();
-    }
 
     /**
      * The authority of a URI, e.g. "example.com:8080" of "http://example.com:8080/x". It ends at the first '/', '?' or

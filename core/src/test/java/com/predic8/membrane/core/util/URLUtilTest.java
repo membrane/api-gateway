@@ -45,23 +45,6 @@ public class URLUtilTest {
     }
 
 
-    @ParameterizedTest
-    @CsvSource({
-            "http://example.com/a, true",
-            "HTTPS://example.com, true",
-            "internal://orders, true",
-            "/a, false",
-            "a, false",
-            "*, false",
-            "//example.com/a, false",
-            "example.com:8080/a, false",
-            "a?url=http://example.com, false",
-            "'', false",
-    })
-    void absoluteUrl(String url, boolean expected) {
-        assertEquals(expected, isAbsoluteUrl(url));
-    }
-
     @Test
     void schemeAndAuthority() {
         assertEquals("", getSchemeAndAuthority(""));

@@ -587,6 +587,22 @@ class HTTPClientInterceptorTest {
         }
 
         /**
+         * The destination has a scheme and a port then, but no host.
+         */
+        @Test
+        void emptyTargetHostYields500() throws Exception {
+            final var api = new APIProxy();
+            api.getTarget().setHost("");
+
+            final var exc = call(api);
+
+            assertEquals(500, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("No target configured"), body);
+            assertTrue(body.contains("http://:80/foo"), body);
+        }
+
+        /**
          * The internal fields are logged in production mode.
          */
         @Test
