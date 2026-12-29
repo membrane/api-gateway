@@ -226,7 +226,13 @@ class KafkaConsumerProxyTest {
         final var stub = new StubConsumer();
         startRouter(consumer(stub, "internal://no-target-handler"));
 
-        assertEquals(RETRY, stub.handler.handle(message()));
+        final var exc = message();
+        assertEquals(RETRY, stub.handler.handle(exc));
+
+        // An internal API that is not found yields RETRY as well
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("No target configured"), body);
+        assertTrue(body.contains("no-target-handler"), body);
     }
 
     /**
