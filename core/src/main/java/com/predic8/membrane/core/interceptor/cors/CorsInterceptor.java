@@ -328,7 +328,8 @@ public class CorsInterceptor extends AbstractInterceptor {
      * in cross-origin requests. This also requires the client to set <code>withCredentials: true</code>
      * in their request configuration.</p>
      *
-     * <p>When disabled, an <code>Access-Control-Allow-Credentials: true</code> set by the backend is not passed on.</p>
+     * <p>When disabled, an <code>Access-Control-Allow-Credentials: true</code> set by the backend is removed from
+     * responses to CORS requests, i.e. requests with an <code>Origin</code> header.</p>
      *
      * <p><strong>Security Restriction:</strong> Cannot be used with wildcard origins (*) due to security risks.</p>
      *
