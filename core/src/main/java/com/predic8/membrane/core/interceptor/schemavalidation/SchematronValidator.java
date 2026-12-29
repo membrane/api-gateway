@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.interceptor.schemavalidation;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
@@ -143,6 +144,9 @@ public class SchematronValidator extends AbstractMessageValidator {
 			setErrorMessage(exc, e.getMessage(), true, getSourceOfError(msg));
 			invalid.incrementAndGet();
 			return ABORT;
+		} catch (InvalidContentTypeException e) {
+			// Not a validation verdict, answered by the ValidatorInterceptor
+			throw e;
 		} catch (Exception e) {
 			log.error("", e);
 			setErrorMessage(exc, "internal error", true, getSourceOfError(msg));

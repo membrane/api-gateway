@@ -16,6 +16,7 @@ package com.predic8.membrane.core.interceptor.xslt;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -131,6 +132,9 @@ public class XSLTInterceptor extends AbstractInterceptor {
             if (handleSAXException(e, exc, msg))
                 return ABORT;
             return createErrorResponse(exc, cause, flow);
+        } catch (InvalidContentTypeException e) {
+            // Not a transformation error. The flow controller answers it, depending on whose message it is.
+            throw e;
         } catch (Exception e) {
             log.info("", e);
             if (handleSAXException(e, exc, msg))

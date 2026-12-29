@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.interceptor.schemavalidation;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -207,6 +208,9 @@ public abstract class AbstractXMLSchemaValidator extends AbstractMessageValidato
                     if (validateOnce(validator, source.get(), errors)) {
                         return true;
                     }
+                } catch (InvalidContentTypeException e) {
+                    // Not a validation verdict, answered by the ValidatorInterceptor
+                    throw e;
                 } catch (Exception e) {
                     logValidatorFailure(e);
                     if (!errors.contains(e)) {
