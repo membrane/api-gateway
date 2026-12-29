@@ -19,8 +19,8 @@ Connect HTTP APIs with message queues: send requests to a queue and process mess
 
    The console of the broker is at http://localhost:8161. User and password are `artemis`.
 
-The same preparation is needed if you start Membrane with `run-docker.sh` or `run-docker.cmd`: they mount the two
-jars from the `lib` folder into the container.
+The same preparation is needed if you start Membrane with `run-docker-jms.sh` or `run-docker-jms.cmd`: they mount the
+`lib` folder of Membrane into the container.
 
 Started with Java, Membrane logs the warning `Environment variable 'BROKER_HOST' not found`. You can ignore it: the
 tutorials then use the broker on `localhost`.

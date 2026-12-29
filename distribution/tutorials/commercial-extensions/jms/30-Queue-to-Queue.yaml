@@ -9,9 +9,9 @@
 # 2.) Start Membrane:
 #     with Docker:
 #       Linux/Mac:
-#         ./run-docker.sh -c 30-Queue-to-Queue.yaml
+#         ./run-docker-jms.sh -c 30-Queue-to-Queue.yaml
 #       Windows:
-#         run-docker.cmd -c 30-Queue-to-Queue.yaml
+#         run-docker-jms.cmd -c 30-Queue-to-Queue.yaml
 #
 #     or with Java:
 #       Linux/Mac:
@@ -31,7 +31,7 @@ components:
   broker:
     jmsConnection:
       connectionFactory: org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
-      # Set by run-docker: inside the container, localhost is not the broker
+      # Set by run-docker-jms: inside the container, localhost is not the broker
       brokerURL: "tcp://#{env.BROKER_HOST ?: 'localhost'}:61616"
       username: artemis
       password: artemis
