@@ -16,6 +16,7 @@ package com.predic8.membrane.core.interceptor.xslt;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -154,6 +155,18 @@ public class XSLTInterceptorTest {
     @EnumSource
     void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
         contentType.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
     }
 
     private static XSLTInterceptor customer2person() {

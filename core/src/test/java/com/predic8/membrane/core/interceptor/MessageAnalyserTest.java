@@ -16,6 +16,7 @@ package com.predic8.membrane.core.interceptor;
 import com.predic8.membrane.annot.Constants;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -102,6 +103,18 @@ public class MessageAnalyserTest {
 	@EnumSource
 	void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
 		contentType.assertResponseIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+		undecodable.assertRequestIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+		undecodable.assertResponseIsRejected(analyser, "<foo/>");
 	}
 
 	private Exchange getResponse(String path) {

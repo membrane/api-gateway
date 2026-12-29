@@ -27,6 +27,7 @@ import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -537,6 +538,46 @@ public class ValidatorInterceptorTest {
     void schematronRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
         contentType.assertResponseIsRejected(createSchematronValidatorInterceptor(),
                 "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsRequestWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleRequest.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleResponse.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsRequestWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsRequestWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(createSchematronValidatorInterceptor(), "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(createSchematronValidatorInterceptor(), "<order><item/></order>");
     }
 
     private ValidatorInterceptor createSchematronValidatorInterceptor() {
