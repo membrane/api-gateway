@@ -186,8 +186,9 @@ public class CorsInterceptor extends AbstractInterceptor {
      * <p>Origins must be specified as complete URLs including protocol (http/https).
      * Use '*' to allow all origins, or 'null' to allow requests with no origin header (from file).</p>
      *
-     * <p>For any other origin, the response carries no CORS headers. Those set by the backend or by the
-     * <code>cors</code> of an internal API are removed.</p>
+     * <p>For any other origin, <code>Access-Control-Allow-Origin</code>, <code>Access-Control-Allow-Credentials</code>
+     * and <code>Access-Control-Expose-Headers</code> are removed from the response, also when the backend or the
+     * <code>cors</code> of an internal API has set them.</p>
      *
      * @param origins space-separated list of allowed origins
      * @default "*" (allow all origins)

@@ -26,7 +26,7 @@ import static org.springframework.http.HttpHeaders.*;
 /**
  * Handles CORS response processing by setting appropriate CORS headers
  * on the response when the origin is allowed or when all origins are permitted.
- * For other origins, CORS headers that are already on the response are removed.
+ * For other origins, the {@link #GRANT_HEADERS} that are already on the response are removed.
  * <p>
  * This handler is typically used in the response phase of CORS processing
  * to add necessary headers like Access-Control-Allow-Origin,

@@ -449,10 +449,48 @@ class CorsInterceptorTest {
             checkAllowHeaders(h, Set.of(ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_ALLOW_CREDENTIALS));
 
         }
+
+        /**
+         * E.g. a login: the browser has no cookie yet, but only accepts the one from the response with the grant.
+         */
+        @Test
+        void credentialsAllowedWithoutCredentialsInRequest() throws URISyntaxException {
+            i.setOrigins("http://trusted.example.com");
+            i.setCredentials(true);
+
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "http://trusted.example.com").buildExchange());
+
+            assertEquals("true", exc.getResponse().getHeader().getFirstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        }
+
+        @Test
+        void noCredentialsHeaderIfNotConfigured() throws URISyntaxException {
+            i.setOrigins("http://trusted.example.com");
+
+            final var exc = callInterceptors(get("/foo")
+                    .header(ORIGIN, "http://trusted.example.com")
+                    .header(COOKIE, "sessionid=123")
+                    .buildExchange());
+
+            checkAllowHeaders(exc.getResponse().getHeader(), Set.of(ACCESS_CONTROL_ALLOW_ORIGIN));
+        }
     }
 
     @Nested
     class Preflight {
+
+        /**
+         * Browsers never send credentials with a preflight, but need the grant to send them with the actual request.
+         */
+        @Test
+        void credentialsAllowedPreflight() throws Exception {
+            i.setOrigins("https://trusted.example.com");
+            i.setCredentials(true);
+
+            final var exc = makePreflight(createPreflight("https://trusted.example.com", METHOD_POST));
+
+            assertEquals("true", exc.getResponse().getHeader().getFirstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        }
 
         @Test
         void allowAllWithHeaderPreflight() throws Exception {
