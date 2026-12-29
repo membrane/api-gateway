@@ -48,6 +48,7 @@ import static com.predic8.membrane.core.util.BeanDefinitionBasePathUtil.resolveB
 import static com.predic8.membrane.core.util.FileUtil.startsWithSlash;
 import static com.predic8.membrane.core.util.OSUtil.isWindowsAbsolutePath;
 import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 
 /**
@@ -279,14 +280,17 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     /**
      * A body that could not be read is not a validation verdict on it. Which end of the exchange it is
      * charged to is decided centrally: this runs in both flows, so the exception decides rather than
-     * the flow it surfaced in. A request body is logged at info, since a sender that keeps posting
-     * undecodable bodies would otherwise fill the log with stack traces for its own mistake.
+     * the flow it surfaced in. Logged at info without a stack trace if the message explains the failure,
+     * since a sender or backend that keeps sending such bodies would otherwise fill the log with
+     * stack traces for its own mistake.
      */
     private Outcome reportBodyFailure(Exchange exc, MessageException e) {
         if (e.isRequestFailure(exc))
-            log.info("Could not read the request body: {}", e.getMessage());
+            log.info("Could not read the request body: {}", escapeControlCharsForLog(e.getMessage()));
+        else if (e.exceptionMessageIsSufficient())
+            log.info("Could not read the response body: {}", escapeControlCharsForLog(e.getMessage()));
         else
-            log.error("", e);
+            log.error("Could not read the response body.", e);
         bodyFailure(router.getConfiguration().isProduction(), getDisplayName(), exc, e)
                 .buildAndSetResponse(exc);
         return ABORT;
