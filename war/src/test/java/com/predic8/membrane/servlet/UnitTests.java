@@ -21,7 +21,7 @@ import org.junit.platform.suite.api.Suite;
  * Tests that run without a servlet container. The ones that need Jetty are in ServletIntegrationTests.
  */
 @Suite
-@SelectPackages("com.predic8.membrane.servlet.embedded")
+@SelectPackages({"com.predic8.membrane.servlet.embedded", "com.predic8.membrane.servlet.config.spring"})
 @SelectClasses(FileSchemaWebAppResolverTest.class)
 public class UnitTests {
 }
