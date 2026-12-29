@@ -43,6 +43,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Type.*;
 import static com.predic8.membrane.core.util.URIFactory.ALLOW_ILLEGAL_CHARACTERS_URI_FACTORY;
 import static com.predic8.membrane.core.util.URLUtil.getSchemeAndAuthority;
+import static com.predic8.membrane.core.util.URLUtil.isAbsoluteUrl;
 import static com.predic8.membrane.core.util.text.TextUtil.capitalizeFirstCharacter;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.text.TextUtil.toEnglishList;
@@ -80,11 +81,6 @@ public class RewriteInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(RewriteInterceptor.class.getName());
 
     public static final String URL_NOT_PROCESSABLE = "The URL may be invalid, or the server could not process it.";
-
-    /**
-     * Scheme followed by "://" at the start (RFC 3986 section 3.1). A "://" later on, e.g. in the query, does not count.
-     */
-    private static final Pattern ABSOLUTE_URL = Pattern.compile("^[a-zA-Z][a-zA-Z0-9+.-]*://");
 
     public enum Type {
         REWRITE,
@@ -283,10 +279,6 @@ public class RewriteInterceptor extends AbstractInterceptor {
      */
     private static boolean isTargetUrlUsedAsIs(Exchange exc) {
         return exc.getProxy() instanceof AbstractServiceProxy asp && asp.getTarget().isUrlUsedAsIs();
-    }
-
-    private static boolean isAbsoluteUrl(String url) {
-        return ABSOLUTE_URL.matcher(url).find();
     }
 
     /**

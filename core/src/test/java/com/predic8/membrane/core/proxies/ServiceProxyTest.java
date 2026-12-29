@@ -14,6 +14,8 @@
 package com.predic8.membrane.core.proxies;
 
 import com.predic8.membrane.core.config.*;
+import com.predic8.membrane.core.interceptor.flow.*;
+import com.predic8.membrane.core.interceptor.lang.*;
 import com.predic8.membrane.core.openapi.serviceproxy.*;
 import com.predic8.membrane.core.router.*;
 import org.hamcrest.*;
@@ -34,8 +36,24 @@ class ServiceProxyTest {
         var proxyWithOutTarget = new APIProxy() {{
             key = new APIProxyKey(2000);
         }};
+        router.add(proxyAnsweringWithItsProperties());
         router.add(proxyWithOutTarget);
         router.start();
+    }
+
+    private static APIProxy proxyAnsweringWithItsProperties() {
+        final var setProperty = new SetPropertyInterceptor();
+        setProperty.setFieldName("user");
+        setProperty.setValue("alice");
+        final var setBody = new SetBodyInterceptor();
+        setBody.setValue("${toJSON(property)}");
+        final var api = new APIProxy();
+        api.setKey(new APIProxyKey(2000));
+        api.setPath(new Path(false, "/properties"));
+        api.getFlow().add(setProperty);
+        api.getFlow().add(setBody);
+        api.getFlow().add(new ReturnInterceptor());
+        return api;
     }
 
     @AfterAll
@@ -58,6 +76,21 @@ class ServiceProxyTest {
         // @formatter:on
     }
     
+    /**
+     * That the target is missing is no property the flow can see.
+     */
+    @Test
+    void propertiesOfAFlowWithoutTarget() {
+        // @formatter:off
+        when()
+            .get("http://localhost:2000/properties")
+        .then()
+            .log().ifValidationFails()
+            .statusCode(200)
+            .body(equalTo("{\"user\":\"alice\"}"));
+        // @formatter:on
+    }
+
     @Test
     void getNameDefault() {
         assertEquals("0.0.0.0:80", new ServiceProxy().getName());

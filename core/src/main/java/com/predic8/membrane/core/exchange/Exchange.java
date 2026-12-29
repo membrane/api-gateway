@@ -17,6 +17,7 @@ package com.predic8.membrane.core.exchange;
 import com.predic8.membrane.core.http.BodyCollectingMessageObserver;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 import com.predic8.membrane.core.proxies.Proxy;
 import com.predic8.membrane.core.proxies.SSLableProxy;
 import com.predic8.membrane.core.transport.http.AbstractHttpHandler;
@@ -55,12 +56,6 @@ public class Exchange extends AbstractExchange {
      * and the tunnel starts when the exchange is completed.
      */
     public static final String TUNNELED_WITHOUT_RESPONSE = "membrane.tunneled.without.response";
-    /**
-     * The {@link com.predic8.membrane.core.proxies.AbstractServiceProxy} that should have determined the destination
-     * but has no target, so that the destination is only a placeholder without a host. With internal routing that is
-     * not {@link #getProxy()}. Not set if the destination comes from a target or was set by the flow.
-     */
-    public static final String MISSING_TARGET = "membrane.missing.target";
 
     private AbstractHttpHandler handler;
 
@@ -71,6 +66,10 @@ public class Exchange extends AbstractExchange {
     private Connection targetConnection;
     private String responseDestination;
 
+    /**
+     * No property, because the flow can read those, e.g. with <code>${toJSON(property)}</code>.
+     */
+    private AbstractServiceProxy proxyWithoutTarget;
 
     private long id;
 
@@ -88,6 +87,7 @@ public class Exchange extends AbstractExchange {
         super(original);
         this.handler = handler;
         originalHostHeader = original.originalHostHeader;
+        proxyWithoutTarget = original.proxyWithoutTarget;
         id = hashCode();
     }
 
@@ -170,12 +170,29 @@ public class Exchange extends AbstractExchange {
 
     /**
      * Replaces the destinations, e.g. from a script. They no longer depend on a target then, see
-     * {@link #MISSING_TARGET}.
+     * {@link #getProxyWithoutTarget()}.
      */
     @Override
-    public void setDestinations(List<String> destinations) {
+    public void setDestinations(final List<String> destinations) {
         super.setDestinations(destinations);
-        properties.remove(MISSING_TARGET);
+        proxyWithoutTarget = null;
+    }
+
+    /**
+     * The proxy that should have determined the destination but has no target, so that the destination is only a
+     * placeholder without a host. With internal routing that is not {@link #getProxy()}.
+     *
+     * @return null if the destination comes from a target or was set by the flow
+     */
+    public AbstractServiceProxy getProxyWithoutTarget() {
+        return proxyWithoutTarget;
+    }
+
+    /**
+     * @param proxyWithoutTarget null if the destination does not depend on a missing target
+     */
+    public void setProxyWithoutTarget(final AbstractServiceProxy proxyWithoutTarget) {
+        this.proxyWithoutTarget = proxyWithoutTarget;
     }
 
     public Map<String, String> getStringProperties() {
@@ -188,6 +205,7 @@ public class Exchange extends AbstractExchange {
     public void detach() {
         super.detach();
         handler = null;
+        proxyWithoutTarget = null;
     }
 
     /**

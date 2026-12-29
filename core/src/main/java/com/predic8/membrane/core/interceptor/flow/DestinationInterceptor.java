@@ -21,7 +21,6 @@ import org.slf4j.*;
 
 import java.util.*;
 
-import static com.predic8.membrane.core.exchange.Exchange.MISSING_TARGET;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 
 /**
@@ -44,7 +43,7 @@ public class DestinationInterceptor extends AbstractInterceptor {
     public Outcome handleRequest(Exchange exc) {
         exc.getDestinations().clear();
         exc.getDestinations().add(url);
-        exc.getProperties().remove(MISSING_TARGET); // The destination no longer depends on a target
+        exc.setProxyWithoutTarget(null); // The destination no longer depends on a target
         exc.setOriginalRequestUri(url);
         log.debug("Set destination to: {}", url);
         return CONTINUE;

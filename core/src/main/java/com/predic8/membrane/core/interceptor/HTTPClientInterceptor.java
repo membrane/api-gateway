@@ -33,12 +33,12 @@ import java.net.*;
 
 import static com.predic8.membrane.core.exceptions.NoTargetProblem.noTarget;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
-import static com.predic8.membrane.core.exchange.Exchange.MISSING_TARGET;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_FLOW;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
 import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
+import static com.predic8.membrane.core.util.URLUtil.isAbsoluteUrl;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 /**
@@ -92,8 +92,8 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
-        // Read first: applyTargetModifications() sets the destinations again, which removes the property
-        final var withoutTarget = exc.getProperty(MISSING_TARGET, AbstractServiceProxy.class);
+        // Read first: applyTargetModifications() sets the destinations again, which resets it
+        final var withoutTarget = exc.getProxyWithoutTarget();
         try {
             applyTargetModifications(exc);
             httpClient.call(exc);
@@ -153,9 +153,9 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
             return ABORT;
         } catch (MalformedURLException e) {
             // Without a target the destination is the request URI, see DispatchingInterceptor, or "/", see
-            // InternalRoutingInterceptor. If that names no host, there is no backend to call. For a forward proxy it is
-            // never recorded: there the client has to send a complete URL.
-            if (withoutTarget != null && isPathOrAsterisk(getDestination(exc))) {
+            // InternalRoutingInterceptor, maybe changed by a rewriter. If that names no host, there is no backend to
+            // call. For a forward proxy it is never recorded: there the client has to send a complete URL.
+            if (withoutTarget != null && !isAbsoluteUrl(getDestination(exc))) {
                 final var problem = noTarget(router.getConfiguration().isProduction(), getDisplayName(), exc, withoutTarget);
                 log.warn(problem.getDetail());
                 problem.buildAndSetResponse(exc);
@@ -286,14 +286,6 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
     private String getDestination(Exchange exc) {
         final var used = exc.getUsedDestination();
         return used != null ? used : exc.getDestinations().getFirst();
-    }
-
-    /**
-     * Whether the destination is a request target without a host: the origin-form <code>/path?q</code> or the
-     * asterisk-form <code>*</code> of OPTIONS (RFC 9112 3.2). Anything else was set by the flow.
-     */
-    private static boolean isPathOrAsterisk(String destination) {
-        return destination.startsWith("/") || "*".equals(destination);
     }
 
     public boolean isFailOverOn5XX() {

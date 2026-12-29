@@ -20,6 +20,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
+import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
 
 /**
  * Problem details for an API whose flow ended without a response although it has no target to send the request to.
@@ -31,13 +32,13 @@ public final class NoTargetProblem {
     /**
      * @param proxy the API without a target. With internal routing that is not the proxy the client called.
      */
-    public static ProblemDetails noTarget(boolean production, String component, Exchange exchange, AbstractServiceProxy proxy) {
+    public static ProblemDetails noTarget(final boolean production, final String component, final Exchange exchange, final AbstractServiceProxy proxy) {
         return internal(production, component)
                 .title("No target configured")
                 .addSubSee("no-target")
                 .internal("proxy", proxy.getName())
-                .internal("url", exchange.getRequest().getUri())
-                .detail("The flow of %s ended without a response, and there is no target to send the request to. End the flow with 'return' or configure a 'target'."
+                .internal("url", uriForLog(exchange.getRequest().getUri()))
+                .detail("The flow of %s ended without a response, and there is no target to send the request to. End the flow with 'return' or configure a 'target' with a 'url' or 'host'."
                         .formatted(proxy.getName()));
     }
 }

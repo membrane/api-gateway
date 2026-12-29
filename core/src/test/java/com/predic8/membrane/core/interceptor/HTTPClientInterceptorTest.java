@@ -41,6 +41,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -560,6 +562,32 @@ class HTTPClientInterceptorTest {
         }
 
         /**
+         * A target with only a port is there, but it names no backend.
+         */
+        @Test
+        void messageSaysWhatTheTargetNeeds() throws Exception {
+            final var api = new APIProxy();
+            api.getTarget().setPort(8080);
+
+            final var body = call(api).getResponse().getBodyAsStringDecoded();
+
+            assertTrue(body.contains("'url'"), body);
+            assertTrue(body.contains("'host'"), body);
+        }
+
+        /**
+         * The internal fields are logged in production mode.
+         */
+        @Test
+        void queryValuesAreMasked() throws Exception {
+            final var exc = call(get("/foo?access_token=secret").buildExchange(), new APIProxy());
+
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("/foo?access_token="), body);
+            assertFalse(body.contains("secret"), body);
+        }
+
+        /**
          * OPTIONS * is routed to an API without a path. Its target is no path, but no backend either.
          */
         @Test
@@ -605,10 +633,11 @@ class HTTPClientInterceptorTest {
         /**
          * A rewriter only changes the path, there is still no backend.
          */
-        @Test
-        void rewrittenPathYields500() throws Exception {
+        @ParameterizedTest
+        @ValueSource(strings = {"/bar", "bar", "bar?url=http://example.com/"})
+        void rewrittenPathYields500(String rewritten) throws Exception {
             final var rewriter = new RewriteInterceptor();
-            rewriter.getMappings().add(new RewriteInterceptor.Mapping("^/foo", "/bar", "rewrite"));
+            rewriter.getMappings().add(new RewriteInterceptor.Mapping("^/foo", rewritten, "rewrite"));
             rewriter.init(router);
 
             assertEquals(500, call(get("/foo").buildExchange(), new APIProxy(), rewriter).getResponse().getStatusCode());
