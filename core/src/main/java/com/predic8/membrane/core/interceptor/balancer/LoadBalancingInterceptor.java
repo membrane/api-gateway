@@ -145,28 +145,39 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
-        if (sessionIdExtractor != null) {
-            String sessionId;
-            try {
-                sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
-            } catch (Exception e) {
-                internal(router.getConfiguration().isProduction(),getDisplayName())
-                        .addSubSee("sessionid-extraction")
-                        .detail("Could not get session id!")
-                        .exception(e)
-                        .buildAndSetResponse(exc);
-                return ABORT;
+        try {
+            if (sessionIdExtractor != null) {
+                String sessionId;
+                try {
+                    sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
+                } catch (Exception e) {
+                    internal(router.getConfiguration().isProduction(),getDisplayName())
+                            .addSubSee("sessionid-extraction")
+                            .detail("Could not get session id!")
+                            .exception(e)
+                            .buildAndSetResponse(exc);
+                    return ABORT;
+                }
+
+                if (sessionId != null) {
+                    balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), exc.getProperty("dispatchedNode", Node.class));
+                }
             }
 
-            if (sessionId != null) {
-                balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), exc.getProperty("dispatchedNode", Node.class));
-            }
+            updateDispatchedNode(exc);
+
+            return CONTINUE;
+        } finally {
+            // Also if this aborts or fails, because handleAbort is not called then.
+            strategy.done(exc);
         }
+    }
 
-        updateDispatchedNode(exc);
+    @Override
+    public void handleAbort(Exchange exc) {
+        // The request leaves the balancer without a response, so release its slot here.
+        // There may be no dispatched node; the strategy tolerates that.
         strategy.done(exc);
-
-        return CONTINUE;
     }
 
     /**
