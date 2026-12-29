@@ -660,6 +660,43 @@ public class ValidatorInterceptorTest {
                 "<order><item/></order>");
     }
 
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaPassesOnEmptyGzipRequest(EmptyGzipBody empty, @TempDir Path dir) throws Exception {
+        empty.assertRequestIsPassedOn(createJsonSchemaValidatorInterceptor(dir));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaPassesOnEmptyGzipResponse(EmptyGzipBody empty, @TempDir Path dir) throws Exception {
+        empty.assertResponseIsPassedOn(createJsonSchemaValidatorInterceptor(dir));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff, @TempDir Path dir) throws Exception {
+        brokenOff.assertRequestIsRejected(createJsonSchemaValidatorInterceptor(dir), """
+                {"name": "Lion"}""");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff, @TempDir Path dir) throws Exception {
+        brokenOff.assertResponseIsRejected(createJsonSchemaValidatorInterceptor(dir), """
+                {"name": "Lion"}""");
+    }
+
+    private ValidatorInterceptor createJsonSchemaValidatorInterceptor(Path dir) throws IOException {
+        final var schema = dir.resolve("animal.schema.json");
+        Files.writeString(schema, """
+                {"type": "object", "required": ["name"]}""");
+        final var interceptor = new ValidatorInterceptor();
+        interceptor.setResourceResolver(new ResolverMap());
+        interceptor.setJsonSchema(schema.toUri().toString());
+        interceptor.init(router);
+        return interceptor;
+    }
+
     private ValidatorInterceptor createSchematronValidatorInterceptor() {
         final var interceptor = new ValidatorInterceptor();
         interceptor.setResourceResolver(new ResolverMap());
