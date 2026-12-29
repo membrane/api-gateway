@@ -273,6 +273,70 @@ class CorsInterceptorTest {
     }
 
     /**
+     * The backend or the cors of an internal API has already set CORS headers. For an origin this cors does not
+     * allow, they must not reach the browser.
+     */
+    @Nested
+    class GrantsSetFurtherIn {
+
+        @BeforeEach
+        void restrictOrigins() {
+            i.setOrigins("https://trusted.example.com");
+        }
+
+        @Test
+        void removedForDisallowedOrigin() throws URISyntaxException {
+            checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, "https://untrusted.example.com").buildExchange(),
+                    responseWithGrants()));
+        }
+
+        @Test
+        void removedForNullOrigin() throws URISyntaxException {
+            checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants()));
+        }
+
+        @Test
+        void removedFromAbortedResponse() throws URISyntaxException {
+            i.init();
+            final var exc = get("/foo").header(ORIGIN, "https://untrusted.example.com").buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            exc.setResponse(responseWithGrants());
+            i.handleAbort(exc);
+            checkNoGrants(exc);
+        }
+
+        @Test
+        void replacedForAllowedOrigin() throws URISyntaxException {
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(),
+                    responseWithGrants());
+            assertEquals(List.of("https://trusted.example.com"),
+                    exc.getResponse().getHeader().getSingleValues(ACCESS_CONTROL_ALLOW_ORIGIN).toList());
+        }
+
+        @Test
+        void keptWithoutOrigin() throws URISyntaxException {
+            assertEquals(WILDCARD, getAllowOrigin(callInterceptors(get("/foo").buildExchange(), responseWithGrants())));
+        }
+
+        private static Response responseWithGrants() {
+            return ok("OK")
+                    .header(ACCESS_CONTROL_ALLOW_ORIGIN, WILDCARD)
+                    .header(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true")
+                    .header(ACCESS_CONTROL_EXPOSE_HEADERS, "X-Request-ID")
+                    .header("X-Request-ID", "99")
+                    .build();
+        }
+
+        private static void checkNoGrants(Exchange exc) {
+            final var h = exc.getResponse().getHeader();
+            checkAllowHeaders(h, emptySet());
+            assertNull(h.getFirstValue(ACCESS_CONTROL_EXPOSE_HEADERS));
+            assertEquals("99", h.getFirstValue("X-Request-ID"));
+            assertEquals(List.of(ORIGIN), h.getSingleValues(VARY).toList());
+        }
+    }
+
+    /**
      * The flow is aborted after cors, e.g. with a 502 when the backend is unreachable. The browser can only read
      * the error if it carries the CORS headers.
      */
