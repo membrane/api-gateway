@@ -19,6 +19,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.headerfilter.HeaderFilterInterceptor;
+import com.predic8.membrane.core.interceptor.headerfilter.HeaderFilterRule;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.util.CollectionsUtil;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -353,6 +355,118 @@ class CorsInterceptorTest {
             assertNull(h.getFirstValue(ACCESS_CONTROL_EXPOSE_HEADERS));
             assertEquals("99", h.getFirstValue("X-Request-ID"));
             assertEquals(List.of(ORIGIN), h.getSingleValues(VARY).toList());
+        }
+    }
+
+    /**
+     * A plugin after cors changes the Origin of the request, e.g. to hide it from the backend. The browser still
+     * checks the response against the origin it has sent.
+     */
+    @Nested
+    class OriginChangedAfterCors {
+
+        private static final String TRUSTED = "https://trusted.example.com";
+        private static final String UNTRUSTED = "https://untrusted.example.com";
+
+        @BeforeEach
+        void restrictOrigins() {
+            i.setOrigins(TRUSTED);
+            i.init();
+        }
+
+        @Test
+        void removedDisallowedOrigin() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            removeOrigin(exc);
+            GrantsSetFurtherIn.checkNoGrants(respond(exc));
+        }
+
+        @Test
+        void removedAllowedOrigin() throws URISyntaxException {
+            final var exc = requestFrom(TRUSTED);
+            removeOrigin(exc);
+            assertEquals(TRUSTED, getAllowOrigin(respond(exc)));
+        }
+
+        @Test
+        void removedDisallowedOriginAborted() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            removeOrigin(exc);
+            exc.setResponse(GrantsSetFurtherIn.responseWithGrants());
+            i.handleAbort(exc);
+            GrantsSetFurtherIn.checkNoGrants(exc);
+        }
+
+        @Test
+        void disallowedOriginReplacedWithAllowed() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            exc.getRequest().getHeader().setValue(ORIGIN, TRUSTED);
+            GrantsSetFurtherIn.checkNoGrants(respond(exc));
+        }
+
+        @Test
+        void addedOriginIsNotTheClients() throws URISyntaxException {
+            final var exc = get("/foo").buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            exc.getRequest().getHeader().setValue(ORIGIN, UNTRUSTED);
+            assertEquals(WILDCARD, getAllowOrigin(respond(exc)));
+        }
+
+        /**
+         * With internal routing, several cors run on the same exchange. Each one decides on the origin it has seen.
+         */
+        @Test
+        void nestedCorsSeesReplacedOrigin() throws URISyntaxException {
+            final var replaced = "https://gateway.example.com";
+            final var inner = new CorsInterceptor();
+            inner.setOrigins(replaced);
+            inner.init();
+
+            final var exc = requestFrom(TRUSTED);
+            exc.getRequest().getHeader().setValue(ORIGIN, replaced);
+            assertEquals(CONTINUE, inner.handleRequest(exc));
+            removeOrigin(exc);
+
+            exc.setResponse(ok("OK").build());
+            assertEquals(CONTINUE, inner.handleResponse(exc));
+            assertEquals(replaced, getAllowOrigin(exc));
+            assertEquals(CONTINUE, i.handleResponse(exc));
+            assertEquals(TRUSTED, getAllowOrigin(exc));
+        }
+
+        @Test
+        void firstPassCountsIfSameCorsRunsTwice() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            removeOrigin(exc);
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            GrantsSetFurtherIn.checkNoGrants(respond(exc));
+        }
+
+        /**
+         * E.g. a cors inside of a response element
+         */
+        @Test
+        void corsOnlyInResponseFlow() throws URISyntaxException {
+            GrantsSetFurtherIn.checkNoGrants(respond(get("/foo").header(ORIGIN, UNTRUSTED).buildExchange()));
+        }
+
+        private Exchange requestFrom(String origin) throws URISyntaxException {
+            final var exc = get("/foo").header(ORIGIN, origin).buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            return exc;
+        }
+
+        private static void removeOrigin(Exchange exc) {
+            final var filter = new HeaderFilterInterceptor();
+            filter.setFilterRules(List.of(HeaderFilterRule.remove(ORIGIN)));
+            assertEquals(CONTINUE, filter.handleRequest(exc));
+            assertNull(exc.getRequest().getHeader().getFirstValue(ORIGIN));
+        }
+
+        private Exchange respond(Exchange exc) {
+            exc.setResponse(GrantsSetFurtherIn.responseWithGrants());
+            assertEquals(CONTINUE, i.handleResponse(exc));
+            return exc;
         }
     }
 

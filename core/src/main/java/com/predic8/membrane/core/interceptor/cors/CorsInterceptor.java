@@ -91,6 +91,8 @@ public class CorsInterceptor extends AbstractInterceptor {
 
     public static final String WILDCARD = "*";
 
+    private static final String REQUEST_ORIGINS = "membrane.cors.requestorigins";
+
     /**
      * If true, all origins, methods and headers are allowed **without validation**.
      * This is more permissive than setting origins/methods/headers to '*',
@@ -131,16 +133,17 @@ public class CorsInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
+        rememberOrigin(exc);
         if (!exc.getRequest().isOPTIONSRequest())
             return CONTINUE; // no preflight -> let pass
-        return preflightHandler.handle(exc);
+        return preflightHandler.handle(exc, getRequestOrigin(exc));
     }
 
     @Override
     public Outcome handleResponse(Exchange exc) {
         // Whether Access-Control-Allow-Origin is set depends on Origin, also when the request has none
         addVaryOrigin(exc.getResponse().getHeader());
-        return responseHandler.handle(exc);
+        return responseHandler.handle(exc, getRequestOrigin(exc));
     }
 
     /**
@@ -153,6 +156,36 @@ public class CorsInterceptor extends AbstractInterceptor {
         if (exc.getResponse() == null)
             return;
         handleResponse(exc);
+    }
+
+    /**
+     * Plugins after this one may change or remove the Origin field, but the browser checks the response against the
+     * origin it has sent. If the exchange passes this cors more than once, the first pass counts.
+     */
+    private void rememberOrigin(Exchange exc) {
+        final var origins = requestOrigins(exc);
+        // Not putIfAbsent: null stands for a request without Origin
+        if (!origins.containsKey(this))
+            origins.put(this, getNormalizedOrigin(exc));
+    }
+
+    private String getRequestOrigin(Exchange exc) {
+        final var origins = requestOrigins(exc);
+        // Not remembered if this cors is only in the response flow
+        return origins.containsKey(this) ? origins.get(this) : getNormalizedOrigin(exc);
+    }
+
+    /**
+     * Origins per cors: with internal routing an exchange can pass several, and each may see a different Origin.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<CorsInterceptor, String> requestOrigins(Exchange exc) {
+        Map<CorsInterceptor, String> origins = exc.getProperty(REQUEST_ORIGINS, Map.class);
+        if (origins == null) {
+            origins = new IdentityHashMap<>();
+            exc.setProperty(REQUEST_ORIGINS, origins);
+        }
+        return origins;
     }
 
     private boolean isWildcardOriginAllowed() {

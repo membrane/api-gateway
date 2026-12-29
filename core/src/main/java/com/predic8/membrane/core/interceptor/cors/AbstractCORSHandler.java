@@ -27,7 +27,6 @@ import static com.predic8.membrane.core.http.Header.ORIGIN;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.cors.CorsInterceptor.WILDCARD;
-import static com.predic8.membrane.core.interceptor.cors.CorsUtil.getNormalizedOrigin;
 import static org.springframework.http.HttpHeaders.*;
 
 public abstract class AbstractCORSHandler {
@@ -54,9 +53,10 @@ public abstract class AbstractCORSHandler {
 
     protected abstract String getRequestMethod(Exchange exc);
 
-    public Outcome handle(Exchange exc) {
-        String origin = getNormalizedOrigin(exc);
-
+    /**
+     * @param origin normalized origin the client has sent, or null if it sent none
+     */
+    public Outcome handle(Exchange exc, String origin) {
         // Ordinary none CORS request -> let pass
         if (origin == null)
             return CONTINUE;
