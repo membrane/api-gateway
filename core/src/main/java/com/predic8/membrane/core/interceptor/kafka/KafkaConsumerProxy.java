@@ -52,7 +52,8 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  * <p>A message is delivered when the target answers with a status below 400. A client error skips the message,
  * since sending it again would not help. A server error, an unreachable target, 408 Request Timeout and 429 Too Many
  * Requests deliver the message again until it succeeds or maxRetries is reached; until then, the following messages
- * of the same partition wait.</p>
+ * of the same partition wait. If the flow was aborted, a status below 400 is handled like a
+ * server error.</p>
  *
  * <p>By default the delivery semantics are at least once: a message is acknowledged to Kafka only after it was
  * delivered or skipped, so no message is lost, but it can be delivered more than once and the target should handle
@@ -223,7 +224,8 @@ public class KafkaConsumerProxy extends AbstractServiceProxy implements NotPortO
                 exc.setCompleted();
                 return ACK;
             }
-            final var status = response == null ? "no response" : "status " + response.getStatusCode();
+            final var status = (response == null ? "no response" : "status " + response.getStatusCode())
+                    + (outcome == ABORT ? ", flow aborted" : "");
             exc.finishExchange(true, status);
             if (result == REJECT)
                 log.warn("Target of kafkaConsumer {} rejected message from topic {} with {}. Skipping it.", getName(), topic, status);

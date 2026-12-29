@@ -44,7 +44,7 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  * using <code>internal://</code>.</p>
  *
  * <p>Either forward the message to a target or end the flow with <code>return</code>. The jmsConsumer
- * waits for the response. Its status decides what the broker is told:</p>
+ * waits for the response, which decides what the broker is told:</p>
  * <ul>
  * <li>Below 400: the message is acknowledged. The acknowledgement tells the broker that Membrane has successfully
  * received and processed the message, so the broker does not deliver it again.</li>
@@ -52,6 +52,8 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  * tells the broker that the message was not delivered successfully. The broker delivers it again according to its
  * redelivery policy, and finally moves it to its dead-letter queue.</li>
  * </ul>
+ * <p>If the flow was aborted, the message is always rolled back, even if an <code>abort</code> block changes the
+ * status to one below 400.</p>
  *
  * <p>The delivery semantics are at least once: a message is acknowledged only after it was processed, so a failure can
  * lead to a second delivery of the same message. The target should therefore handle duplicates, e.g. by the message id
@@ -272,7 +274,8 @@ public class JmsConsumerProxy extends AbstractServiceProxy implements NotPortOpe
                 exc.setCompleted();
                 return ACK;
             }
-            final var status = response == null ? "no response" : "status " + response.getStatusCode();
+            final var status = (response == null ? "no response" : "status " + response.getStatusCode())
+                    + (outcome == ABORT ? ", flow aborted" : "");
             exc.finishExchange(true, status);
             log.info("Delivering message from {} by jmsConsumer {} failed with {}{}. The broker delivers it again.", destination, getName(), status, deliveryCount(exc));
             return ROLLBACK;
