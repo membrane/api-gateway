@@ -17,6 +17,7 @@
 package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
 
 import com.predic8.membrane.core.interceptor.*;
+import com.predic8.membrane.core.interceptor.flow.*;
 import com.predic8.membrane.core.proxies.*;
 import org.junit.jupiter.api.*;
 
@@ -48,6 +49,18 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
             api.getTarget().setUrl("internal://middle");
         });
 
+        api(api -> {
+            api.setId("routed-in-flow");
+            api.setKey(new ServiceProxyKey("*", "*", "/routed-in-flow", 2000));
+            api.add(destination("internal://orders"), new InternalRoutingInterceptor());
+        });
+
+        api(api -> {
+            api.setId("routed-in-flow-with-return");
+            api.setKey(new ServiceProxyKey("*", "*", "/with-return", 2000));
+            api.add(A, destination("internal://orders"), new InternalRoutingInterceptor(), D, RETURN);
+        });
+
         internal(api -> {
             api.setId("middle");
             api.add(B);
@@ -71,6 +84,33 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
     }
 
     /**
+     * Shared logic in an internal API: the calling flow continues after internalRouting and answers itself.
+     */
+    @Test
+    void callingFlowAnswersAfterInternalRouting() {
+        given()
+                .post("http://localhost:2000/with-return")
+        .then()
+                .statusCode(200)
+                .body(equalTo(">a>c>d<d<c<a"));
+    }
+
+    @Test
+    void callingFlowEndsWithoutResponseAfterInternalRouting() {
+        given()
+                .post("http://localhost:2000/routed-in-flow")
+        .then()
+                .statusCode(500)
+                .body(containsString("The flow of orders ended without a response"));
+    }
+
+    private static DestinationInterceptor destination(String url) {
+        final var destination = new DestinationInterceptor();
+        destination.setUrl(url);
+        return destination;
+    }
+
+    /**
      * The body is the problem details document followed by one entry for each abort handler that ran.
      */
     private void assertNoTargetOfOrders(String path, String abortHandlers) {
@@ -81,7 +121,7 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
                 .body(containsString("No target configured"))
                 .body(containsString("The flow of orders ended without a response"))
                 .body(endsWith(abortHandlers));
-        assertEquals("Internal routing aborted the REQUEST flow.",
+        assertEquals("http client aborted the REQUEST flow.",
                 assertInstanceOf(FlowAbortedException.class, captureAbortionReason.reason).getMessage());
     }
 }
