@@ -20,6 +20,7 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.Result;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.interceptor.templating.StaticInterceptor;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
@@ -219,6 +220,18 @@ class KafkaConsumerProxyTest {
         startRouter(consumer(stub, null));
 
         assertEquals(RETRY, stub.handler.handle(message()));
+    }
+
+    @Test
+    void destinationWithoutHostSetByTheFlowRejectsMessage() throws Exception {
+        final var stub = new StubConsumer();
+        final var consumer = consumer(stub, null);
+        final var destination = new DestinationInterceptor();
+        destination.setUrl("/backend");
+        consumer.getFlow().add(destination);
+        startRouter(consumer);
+
+        assertEquals(REJECT, stub.handler.handle(message()));
     }
 
     @Test

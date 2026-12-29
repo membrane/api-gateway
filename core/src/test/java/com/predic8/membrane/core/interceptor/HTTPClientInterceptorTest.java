@@ -18,6 +18,9 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
+import com.predic8.membrane.core.interceptor.groovy.GroovyInterceptor;
+import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
 import com.predic8.membrane.core.proxies.NullProxy;
@@ -575,16 +578,54 @@ class HTTPClientInterceptorTest {
             assertEquals(400, call(new ProxyRule()).getResponse().getStatusCode());
         }
 
+        /**
+         * destination replaces the one from the target, so configuring a target would not help.
+         */
+        @Test
+        void destinationWithoutHostSetByTheFlowStaysMalformed() throws Exception {
+            final var destination = new DestinationInterceptor();
+            destination.setUrl("/backend");
+
+            final var exc = call(get("/foo").buildExchange(), new APIProxy(), destination);
+
+            assertEquals(400, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertFalse(body.contains("No target configured"), body);
+        }
+
+        @Test
+        void destinationWithoutHostSetByAScriptStaysMalformed() throws Exception {
+            final var groovy = new GroovyInterceptor();
+            groovy.setSrc("exc.setDestinations(['/backend']); CONTINUE");
+            groovy.init(router);
+
+            assertEquals(400, call(get("/foo").buildExchange(), new APIProxy(), groovy).getResponse().getStatusCode());
+        }
+
+        /**
+         * A rewriter only changes the path, there is still no backend.
+         */
+        @Test
+        void rewrittenPathYields500() throws Exception {
+            final var rewriter = new RewriteInterceptor();
+            rewriter.getMappings().add(new RewriteInterceptor.Mapping("^/foo", "/bar", "rewrite"));
+            rewriter.init(router);
+
+            assertEquals(500, call(get("/foo").buildExchange(), new APIProxy(), rewriter).getResponse().getStatusCode());
+        }
+
         private Exchange call(Proxy proxy) throws Exception {
             return call(get("/foo").buildExchange(), proxy);
         }
 
-        private Exchange call(Exchange exc, Proxy proxy) {
+        private Exchange call(Exchange exc, Proxy proxy, Interceptor... flow) {
             exc.getDestinations().clear();
             exc.setProxy(proxy);
             final var dispatching = new DispatchingInterceptor();
             dispatching.init(router);
             assertEquals(Outcome.CONTINUE, dispatching.handleRequest(exc));
+            for (final var interceptor : flow)
+                assertEquals(Outcome.CONTINUE, interceptor.handleRequest(exc));
             hci.init(router);
             assertEquals(Outcome.ABORT, hci.handleRequest(exc));
             return exc;

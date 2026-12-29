@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.util.List;
 import java.util.Map;
 
 import static java.util.stream.Collectors.toMap;
@@ -54,6 +55,12 @@ public class Exchange extends AbstractExchange {
      * and the tunnel starts when the exchange is completed.
      */
     public static final String TUNNELED_WITHOUT_RESPONSE = "membrane.tunneled.without.response";
+    /**
+     * The {@link com.predic8.membrane.core.proxies.AbstractServiceProxy} that should have determined the destination
+     * but has no target, so that the destination is only a placeholder without a host. With internal routing that is
+     * not {@link #getProxy()}. Not set if the destination comes from a target or was set by the flow.
+     */
+    public static final String MISSING_TARGET = "membrane.missing.target";
 
     private AbstractHttpHandler handler;
 
@@ -159,6 +166,16 @@ public class Exchange extends AbstractExchange {
             }
         }
         return getOriginalRequestUri();
+    }
+
+    /**
+     * Replaces the destinations, e.g. from a script. They no longer depend on a target then, see
+     * {@link #MISSING_TARGET}.
+     */
+    @Override
+    public void setDestinations(List<String> destinations) {
+        super.setDestinations(destinations);
+        properties.remove(MISSING_TARGET);
     }
 
     public Map<String, String> getStringProperties() {

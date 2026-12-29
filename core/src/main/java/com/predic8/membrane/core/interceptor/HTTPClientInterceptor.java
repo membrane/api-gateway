@@ -22,7 +22,6 @@ import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.TooManyHeaderFieldsException;
 import com.predic8.membrane.core.http.UnsupportedTransferCodingException;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
-import com.predic8.membrane.core.proxies.Proxy;
 import com.predic8.membrane.core.transport.http.*;
 import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import com.predic8.membrane.core.transport.http2.HeaderListTooLargeException;
@@ -34,8 +33,8 @@ import java.net.*;
 
 import static com.predic8.membrane.core.exceptions.NoTargetProblem.noTarget;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.MISSING_TARGET;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.Set.REQUEST_FLOW;
-import static com.predic8.membrane.core.interceptor.InternalRoutingInterceptor.ROUTED_SERVICE;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.HttpUtil.MAX_LINE_LENGTH;
@@ -93,6 +92,8 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
+        // Read first: applyTargetModifications() sets the destinations again, which removes the property
+        final var withoutTarget = exc.getProperty(MISSING_TARGET, AbstractServiceProxy.class);
         try {
             applyTargetModifications(exc);
             httpClient.call(exc);
@@ -152,10 +153,10 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
             return ABORT;
         } catch (MalformedURLException e) {
             // Without a target the destination is the request URI, see DispatchingInterceptor, or "/", see
-            // InternalRoutingInterceptor. If that names no host, there is no backend to call. A forward proxy is not an
-            // AbstractServiceProxy: there the client has to send a complete URL.
-            if (getDestinationProxy(exc) instanceof AbstractServiceProxy asp && !asp.hasTarget() && isPathOrAsterisk(getDestination(exc))) {
-                final var problem = noTarget(router.getConfiguration().isProduction(), getDisplayName(), exc, asp);
+            // InternalRoutingInterceptor. If that names no host, there is no backend to call. For a forward proxy it is
+            // never recorded: there the client has to send a complete URL.
+            if (withoutTarget != null && isPathOrAsterisk(getDestination(exc))) {
+                final var problem = noTarget(router.getConfiguration().isProduction(), getDisplayName(), exc, withoutTarget);
                 log.warn(problem.getDetail());
                 problem.buildAndSetResponse(exc);
                 return ABORT;
@@ -285,15 +286,6 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
     private String getDestination(Exchange exc) {
         final var used = exc.getUsedDestination();
         return used != null ? used : exc.getDestinations().getFirst();
-    }
-
-    /**
-     * The proxy whose target determined the destination: with internal routing the API that was routed to last,
-     * otherwise the proxy the client called.
-     */
-    private static Proxy getDestinationProxy(Exchange exc) {
-        final var routed = exc.getProperty(ROUTED_SERVICE, AbstractServiceProxy.class);
-        return routed != null ? routed : exc.getProxy();
     }
 
     /**

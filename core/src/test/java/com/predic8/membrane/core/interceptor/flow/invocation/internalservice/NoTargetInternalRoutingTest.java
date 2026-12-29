@@ -61,6 +61,12 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
             api.add(A, destination("internal://orders"), new InternalRoutingInterceptor(), D, RETURN);
         });
 
+        api(api -> {
+            api.setId("destination-after-routing");
+            api.setKey(new ServiceProxyKey("*", "*", "/destination-after-routing", 2000));
+            api.add(destination("internal://orders"), new InternalRoutingInterceptor(), destination("/backend"));
+        });
+
         internal(api -> {
             api.setId("middle");
             api.add(B);
@@ -102,6 +108,18 @@ class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingIntercep
         .then()
                 .statusCode(500)
                 .body(containsString("The flow of orders ended without a response"));
+    }
+
+    /**
+     * The destination no longer comes from orders, so a target there would not help.
+     */
+    @Test
+    void callingFlowSetsDestinationWithoutHostAfterInternalRouting() {
+        given()
+                .post("http://localhost:2000/destination-after-routing")
+        .then()
+                .statusCode(400)
+                .body(not(containsString("No target configured")));
     }
 
     private static DestinationInterceptor destination(String url) {

@@ -79,6 +79,7 @@ public class DispatchingInterceptor extends AbstractInterceptor {
                         .buildAndSetResponse(exc);
                 return ABORT;
             }
+            asp.recordMissingTarget(exc);
             setSNIPropertyOnExchange(exc, asp);
             return CONTINUE;
         }

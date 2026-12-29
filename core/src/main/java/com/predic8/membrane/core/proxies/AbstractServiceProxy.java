@@ -18,10 +18,12 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.core.config.Path;
 import com.predic8.membrane.core.config.security.SSLParser;
+import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.transport.ssl.StaticSSLContext;
 
 import java.util.List;
 
+import static com.predic8.membrane.core.exchange.Exchange.MISSING_TARGET;
 import static com.predic8.membrane.core.util.NetworkUtil.addBracketsIfIPv6;
 import static java.util.stream.Collectors.joining;
 
@@ -127,6 +129,17 @@ public abstract class AbstractServiceProxy extends SSLableProxy {
      */
     public boolean hasTarget() {
         return getTargetURL() != null || getTargetHost() != null;
+    }
+
+    /**
+     * To be called when the destination of the exchange is set from the target of this proxy, see
+     * {@link Exchange#MISSING_TARGET}.
+     */
+    public void recordMissingTarget(Exchange exchange) {
+        if (hasTarget())
+            exchange.getProperties().remove(MISSING_TARGET);
+        else
+            exchange.setProperty(MISSING_TARGET, this);
     }
 
     public String getTargetScheme() {

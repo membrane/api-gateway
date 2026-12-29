@@ -43,12 +43,6 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(InternalRoutingInterceptor.class.getName());
     public static final String REVERSE_INTERCEPTOR_LIST = "membrane.routing.back.interceptors";
 
-    /**
-     * The {@link AbstractServiceProxy} the exchange was routed to last. The destination comes from its target, while
-     * {@link Exchange#getProxy()} is the calling proxy again.
-     */
-    public static final String ROUTED_SERVICE = "membrane.routing.service";
-
     @Override
     public Outcome handleRequest(Exchange exchange) {
         if (!isTargetInternal(exchange))
@@ -120,11 +114,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         Outcome outcome = callInterceptors(exchange, service.getFlow());
         exchange.getDestinations().clear();
         exchange.getDestinations().add(getTargetAsUri(exchange, service));
+        // A missing target is no error yet: the calling flow may still end with a response. See HTTPClientInterceptor.
+        service.recordMissingTarget(exchange);
         if (outcome == ABORT || outcome == RETURN) {
             return outcome;
         }
-        // A missing target is no error yet: the calling flow may still end with a response. See HTTPClientInterceptor.
-        exchange.setProperty(ROUTED_SERVICE, service);
         if (isTargetInternal(exchange)) {
             return routeService(exchange); // Service calls service, so continue recursively
         }
