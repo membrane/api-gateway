@@ -52,8 +52,8 @@ import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 
 /**
  * @description Validates request and response message bodies against a schema. The schema type is selected by the
- * attribute you set: <code>wsdl</code> for SOAP messages, <code>schema</code> for XML against an XSD, or
- * <code>jsonSchema</code> for JSON or YAML. Exactly one of them must be configured; inside a
+ * attribute you set, e.g. <code>wsdl</code> for SOAP messages, <code>schema</code> for XML against an XSD, or
+ * <code>jsonSchema</code> for JSON or YAML. Exactly one schema must be configured; inside a
  * soapProxy the WSDL is taken from the proxy automatically. With a WSDL, SOAP header blocks can be validated as well. An
  * empty body passes; an invalid body is rejected with an
  * error response that lists what was wrong. Set <code>validationDetails</code> to <code>false</code> to reject with a
