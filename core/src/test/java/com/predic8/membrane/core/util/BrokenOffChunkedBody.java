@@ -39,7 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public enum BrokenOffChunkedBody {
 
-    /** A parser takes the failure for a premature end of the document. */
+    /**
+     * Breaks off within the document. A parser that reads the stream directly takes this for a premature
+     * end of the document.
+     */
     WITHIN_DOCUMENT {
         @Override
         String firstChunk(String body) {
@@ -47,7 +50,10 @@ public enum BrokenOffChunkedBody {
         }
     },
 
-    /** A reader that stops at the end of the document does not notice. */
+    /**
+     * Breaks off behind the document. A parser that reads the stream directly stops before that and does
+     * not notice.
+     */
     AFTER_DOCUMENT {
         @Override
         String firstChunk(String body) {
