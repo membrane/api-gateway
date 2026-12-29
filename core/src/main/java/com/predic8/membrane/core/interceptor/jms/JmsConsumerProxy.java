@@ -43,10 +43,21 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  * is sent to its target, like a request that came in over HTTP. The target can be an HTTP backend or another API
  * using <code>internal://</code>.</p>
  *
- * <p>A message is acknowledged when the target answers with a status below 400. Otherwise, e.g. after a server
- * error or an unreachable target, the message is not acknowledged and the broker delivers it again according to its
- * redelivery policy, and finally moves it to its dead-letter queue. A message can be delivered more than once, so the
- * target should handle duplicates, e.g. by the message id passed in a header.</p>
+ * <p>Either forward the message to a target or end the flow with <code>return</code>. The jmsConsumer
+ * waits for the response. Its status decides what the broker is told:</p>
+ * <ul>
+ * <li>Below 400: the message is acknowledged. The acknowledgement tells the broker that Membrane has successfully
+ * received and processed the message, so the broker does not deliver it again.</li>
+ * <li>400 or above, e.g. after an error in the flow or an unreachable target: the message is rolled back. The rollback
+ * tells the broker that the message was not delivered successfully. The broker delivers it again according to its
+ * redelivery policy, and finally moves it to its dead-letter queue.</li>
+ * </ul>
+ *
+ * <p>The delivery semantics are at least once: a message is acknowledged only after it was processed, so a failure can
+ * lead to a second delivery of the same message. The target should therefore handle duplicates, e.g. by the message id
+ * passed in a header. This also applies to <code>jmsProducer</code>: sending and acknowledging are not one transaction.
+ * If a later step of the flow fails, the message is delivered again and the <code>jmsProducer</code> sends it a second
+ * time.</p>
  *
  * <p>A redirect (3xx) counts as delivered and the message is acknowledged, but Membrane does not follow it, so the
  * message does not reach the new location. Use the final URL of the backend as the target.</p>
@@ -77,6 +88,20 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  *         value: ${property.jms.messageId}
  *   target:
  *     url: https://orders.example.com/orders
+ * ---
+ * # Without a target: end the flow with return
+ * jmsConsumer:
+ *   name: invoices-in
+ *   jmsConnection:
+ *     connectionFactory: org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
+ *     brokerURL: tcp://localhost:61616
+ *   queue: invoices
+ *   flow:
+ *     - request:
+ *         - log:
+ *             message: "Received ${body}, message id ${property.jms.messageId}"
+ *     - return:
+ *         status: 200
  * </code></pre>
  * @topic 2. Enterprise Integration Patterns
  */

@@ -177,6 +177,16 @@ class JmsConsumerProxyTest {
     }
 
     @Test
+    void flowWithoutTargetEndingWithReturnAcknowledges() throws Exception {
+        final var stub = new StubConsumer();
+        final var consumer = consumer(stub, null);
+        consumer.getFlow().add(new ReturnInterceptor());
+        startRouter(consumer);
+
+        assertEquals(ACK, stub.handler.handle(message()));
+    }
+
+    @Test
     void serverErrorOfTargetRollsBack() throws Exception {
         final var stub = new StubConsumer();
         startRouter(consumer(stub, "http://localhost:2000/fail"));
