@@ -262,8 +262,8 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
         try {
             return validator.validateMessage(exc, flow);
         } catch (MessageException e) {
-            // Reached through the SOAP sniff in SOAPUtil, which rethrows rather than reporting a body
-            // it could not read as "not SOAP". Answering it below would call it a validation error.
+            // The validators rethrow it rather than reporting a body they could not read as invalid.
+            // Answering it below would call it a validation error.
             return reportBodyFailure(exc, e);
         } catch (Exception e) {
             log.error("", e);
