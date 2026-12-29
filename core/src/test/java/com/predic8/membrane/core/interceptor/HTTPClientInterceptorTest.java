@@ -557,6 +557,17 @@ class HTTPClientInterceptorTest {
         }
 
         /**
+         * OPTIONS * is routed to an API without a path. Its target is no path, but no backend either.
+         */
+        @Test
+        void asteriskFormYields500() throws Exception {
+            final var exc = options("/").buildExchange();
+            exc.getRequest().setUri("*");
+
+            assertEquals(500, call(exc, new APIProxy()).getResponse().getStatusCode());
+        }
+
+        /**
          * A forward proxy never has a target. There the client has to send the complete URL.
          */
         @Test
@@ -565,7 +576,10 @@ class HTTPClientInterceptorTest {
         }
 
         private Exchange call(Proxy proxy) throws Exception {
-            final var exc = get("/foo").buildExchange();
+            return call(get("/foo").buildExchange(), proxy);
+        }
+
+        private Exchange call(Exchange exc, Proxy proxy) {
             exc.getDestinations().clear();
             exc.setProxy(proxy);
             final var dispatching = new DispatchingInterceptor();

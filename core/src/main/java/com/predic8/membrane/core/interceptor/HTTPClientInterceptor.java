@@ -149,10 +149,10 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (MalformedURLException e) {
-            // Without a target the destination is the request URI, see DispatchingInterceptor. If that is only a path,
-            // there is no backend to call. A forward proxy is not an AbstractServiceProxy: there the client has to
+            // Without a target the destination is the request URI, see DispatchingInterceptor. If that names no
+            // host, there is no backend to call. A forward proxy is not an AbstractServiceProxy: there the client has to
             // send a complete URL.
-            if (exc.getProxy() instanceof AbstractServiceProxy asp && !asp.hasTarget() && getDestination(exc).startsWith("/")) {
+            if (exc.getProxy() instanceof AbstractServiceProxy asp && !asp.hasTarget() && isPathOrAsterisk(getDestination(exc))) {
                 final var problem = noTarget(router.getConfiguration().isProduction(), getDisplayName(), exc, asp);
                 log.warn(problem.getDetail());
                 problem.buildAndSetResponse(exc);
@@ -283,6 +283,14 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
     private String getDestination(Exchange exc) {
         final var used = exc.getUsedDestination();
         return used != null ? used : exc.getDestinations().getFirst();
+    }
+
+    /**
+     * Whether the destination is a request target without a host: the origin-form <code>/path?q</code> or the
+     * asterisk-form <code>*</code> of OPTIONS (RFC 9112 3.2). Anything else was set by the flow.
+     */
+    private static boolean isPathOrAsterisk(String destination) {
+        return destination.startsWith("/") || "*".equals(destination);
     }
 
     public boolean isFailOverOn5XX() {
