@@ -153,7 +153,7 @@ public class MessageAnalyser extends AbstractInterceptor {
 
 		ExtractedData res = new ExtractedData();
 
-		if (msg.isBodyEmpty()) {
+		if (msg.isEmptyOnceRead()) {
 			return res;
 		}
 

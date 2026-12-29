@@ -15,6 +15,8 @@ package com.predic8.membrane.core.interceptor.xslt;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
 import com.predic8.membrane.core.util.InvalidContentType;
 import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
@@ -167,6 +169,30 @@ public class XSLTInterceptorTest {
     @EnumSource
     void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
         undecodable.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyGzipRequestIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(customer2person());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyGzipResponseIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(customer2person());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
     }
 
     private static XSLTInterceptor customer2person() {

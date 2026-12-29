@@ -253,7 +253,7 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
 
     private Outcome handleInternal(Exchange exc, Flow flow) {
         try {
-            if (exc.getMessage(flow).isBodyEmpty())
+            if (exc.getMessage(flow).isEmptyOnceRead())
                 return CONTINUE;
         } catch (MessageException e) {
             return reportBodyFailure(exc, e);

@@ -229,7 +229,7 @@ public class XSLTInterceptor extends AbstractInterceptor {
     }
 
     private void transformMsg(Message msg, Map<String, String> parameter) throws Exception {
-        if (msg.isBodyEmpty())
+        if (msg.isEmptyOnceRead())
             return;
         msg.setBodyContent(xsltTransformer.transform(
                 new StreamSource(xopr.reconstituteIfNecessary(msg)), parameter));

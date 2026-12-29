@@ -25,7 +25,9 @@ import com.predic8.membrane.core.interceptor.schemavalidation.json.SchemaMapping
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.predic8.membrane.core.util.EmptyGzipBody;
 import com.predic8.membrane.core.util.InvalidContentType;
 import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.BeforeAll;
@@ -578,6 +580,84 @@ public class ValidatorInterceptorTest {
     @EnumSource
     void schematronRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
         undecodable.assertResponseIsRejected(createSchematronValidatorInterceptor(), "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlPassesOnEmptyGzipRequest(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(createValidatorInterceptor(ARTICLE_SERVICE_WSDL));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlPassesOnEmptyGzipResponse(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(createValidatorInterceptor(ARTICLE_SERVICE_WSDL));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaPassesOnEmptyGzipRequest(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaPassesOnEmptyGzipResponse(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronPassesOnEmptyGzipRequest(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(createSchematronValidatorInterceptor());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronPassesOnEmptyGzipResponse(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(createSchematronValidatorInterceptor());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleRequest.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleResponse.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
     }
 
     private ValidatorInterceptor createSchematronValidatorInterceptor() {
