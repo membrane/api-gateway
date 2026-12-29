@@ -182,6 +182,12 @@ Publish all APIs deployed on the gateway as an APIs.json catalog, with links to 
 documents, and select the listed APIs by tag.
 
 
+## [Commercial Extensions: JMS](commercial-extensions)
+
+Send messages to JMS queues and process messages from queues, e.g. with Apache Artemis, ActiveMQ or IBM MQ.
+These tutorials need a commercial extension from predic8, which is not part of the Membrane distribution.
+
+
 ## [Miscellaneous](misc)
 
 Topics that don't fit elsewhere, e.g. testing how robust API clients are with greasing.

@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: HTTP to Queue
+#
+# Sends the body of an HTTP request to a JMS queue.
+#
+# 1.) Follow the preparation steps in README.md.
+#
+# 2.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 10-HTTP-to-Queue.yaml
+#       Windows:
+#         run-docker.cmd -c 10-HTTP-to-Queue.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 10-HTTP-to-Queue.yaml
+#       Windows:
+#         membrane.cmd -c 10-HTTP-to-Queue.yaml
+#
+# 3.) Send an order:
+#     curl -i -H "Content-Type: application/json" -d "{\"id\":7}" localhost:2000/orders
+#
+#     HTTP/1.1 202 Accepted
+#     ...
+#     {"messageId": "ID:..."}
+#
+# 4.) Read the message from the queue:
+#     docker compose exec artemis /var/lib/artemis-instance/bin/artemis consumer --user artemis --password artemis --destination queue://orders --message-count 1 --verbose
+#
+#     ... Received {"id":7}
+
+components:
+  broker:
+    jmsConnection:
+      connectionFactory: org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
+      # Set by run-docker: inside the container, localhost is not the broker
+      brokerURL: "tcp://#{env.BROKER_HOST ?: 'localhost'}:61616"
+      username: artemis
+      password: artemis
+
+---
+api:
+  port: 2000
+  flow:
+    - request:
+        - jmsProducer:
+            $ref: '#/components/broker'
+            queue: orders
+    - template:
+        contentType: application/json
+        src: '{"messageId": ${property.jmsSent.messageId}}'
+    - return:
+        status: 202
+
+# NOTE: 202 is only returned after the broker has confirmed the message. If the broker is
+#   not reachable, the client gets a 500.
