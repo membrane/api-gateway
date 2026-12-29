@@ -14,6 +14,9 @@
 package com.predic8.membrane.core.interceptor.balancer;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.interceptor.AbstractInterceptor;
+import com.predic8.membrane.core.interceptor.FlowController;
+import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import org.junit.jupiter.api.Test;
 
@@ -27,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -223,6 +227,29 @@ public class ByThreadStrategyTest {
 		assertEquals(CONTINUE, balancer.handleRequest(exc));
 
 		assertEquals(ABORT, balancer.handleResponse(exc));
+
+		assertSame(node, strategy.dispatch(balancer, new Exchange(null)));
+	}
+
+	/**
+	 * E.g. a script that returns RETURN without setting a response. The balancer fails then while it collects the
+	 * statistics, and its handleAbort() is not called.
+	 */
+	@Test
+	void missingResponseReleasesSlot() throws Exception {
+		final var node = new Node("localhost", 2000);
+		final var strategy = strategy(1);
+		final var balancer = balancer(strategy, node);
+		final var router = new DummyTestRouter();
+		balancer.init(router);
+		final var returnWithoutResponse = new AbstractInterceptor() {
+			@Override
+			public Outcome handleRequest(Exchange exc) {
+				return RETURN;
+			}
+		};
+
+		assertEquals(ABORT, new FlowController(router).invokeRequestHandlers(exchange(), List.of(balancer, returnWithoutResponse)));
 
 		assertSame(node, strategy.dispatch(balancer, new Exchange(null)));
 	}
