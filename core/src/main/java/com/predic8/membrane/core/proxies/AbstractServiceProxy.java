@@ -122,6 +122,13 @@ public abstract class AbstractServiceProxy extends SSLableProxy {
         this.target = target;
     }
 
+    /**
+     * Whether the target names a backend, by URL or by host.
+     */
+    public boolean hasTarget() {
+        return getTargetURL() != null || getTargetHost() != null;
+    }
+
     public String getTargetScheme() {
         return getSslOutboundContext() != null ? "https" : "http";
     }

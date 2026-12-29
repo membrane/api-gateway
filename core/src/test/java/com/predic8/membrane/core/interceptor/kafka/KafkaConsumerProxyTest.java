@@ -142,7 +142,7 @@ class KafkaConsumerProxyTest {
 
     /**
      * Router with normal APIs on localhost:2000, /ok returns 200, /bad returns 400, /timeout returns 408,
-     * /busy returns 429 and /fail returns 500, and internal APIs forwarding to them.
+     * /busy returns 429 and /fail returns 500, internal APIs forwarding to them and one without a target.
      */
     private void startRouter(final KafkaConsumerProxy consumer) throws Exception {
         router = new TestRouter();
@@ -153,6 +153,7 @@ class KafkaConsumerProxyTest {
         router.add(backend("/fail", 500));
         router.add(internal("ok-handler", "http://localhost:2000/ok"));
         router.add(internal("fail-handler", "http://localhost:2000/fail"));
+        router.add(internal("no-target-handler", null));
         router.add(consumer);
         router.start();
     }
@@ -216,6 +217,14 @@ class KafkaConsumerProxyTest {
     void flowWithoutTargetAndReturnRetriesMessage() throws Exception {
         final var stub = new StubConsumer();
         startRouter(consumer(stub, null));
+
+        assertEquals(RETRY, stub.handler.handle(message()));
+    }
+
+    @Test
+    void internalApiWithoutTargetAndReturnRetriesMessage() throws Exception {
+        final var stub = new StubConsumer();
+        startRouter(consumer(stub, "internal://no-target-handler"));
 
         assertEquals(RETRY, stub.handler.handle(message()));
     }

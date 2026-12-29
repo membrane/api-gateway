@@ -1,0 +1,81 @@
+/*
+ *  Copyright 2026 predic8 GmbH, www.predic8.com
+ *
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
+ *
+ *    http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
+ */
+
+package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
+
+import com.predic8.membrane.core.proxies.*;
+import org.junit.jupiter.api.*;
+
+import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
+import static io.restassured.RestAssured.*;
+import static org.hamcrest.Matchers.*;
+
+/**
+ * The flow of the internal API orders ends without a response, and orders has no target.
+ */
+class NoTargetInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
+
+    @Override
+    protected void configure() throws Exception {
+        api(api -> {
+            api.setId("direct");
+            api.setKey(new ServiceProxyKey("*", "*", "/direct", 2000));
+            api.add(A);
+            api.getTarget().setUrl("internal://orders");
+        });
+
+        api(api -> {
+            api.setId("indirect");
+            api.setKey(new ServiceProxyKey("*", "*", "/indirect", 2000));
+            api.add(A);
+            api.getTarget().setUrl("internal://middle");
+        });
+
+        internal(api -> {
+            api.setId("middle");
+            api.add(B);
+            api.getTarget().setUrl("internal://orders");
+        });
+
+        internal(api -> {
+            api.setId("orders");
+            api.add(C);
+        });
+    }
+
+    @Test
+    void calledByApi() {
+        assertNoTargetOfOrders("/direct", "}?c?a");
+    }
+
+    @Test
+    void calledByInternalApi() {
+        assertNoTargetOfOrders("/indirect", "}?c?b?a");
+    }
+
+    /**
+     * The body is the problem details document followed by one entry for each abort handler that ran.
+     */
+    private void assertNoTargetOfOrders(String path, String abortHandlers) {
+        given()
+                .post("http://localhost:2000" + path)
+        .then()
+                .statusCode(500)
+                .body(containsString("No target configured"))
+                .body(containsString("The flow of orders ended without a response"))
+                .body(endsWith(abortHandlers));
+    }
+}

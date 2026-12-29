@@ -26,6 +26,7 @@ import org.slf4j.*;
 import java.net.*;
 import java.util.*;
 
+import static com.predic8.membrane.core.exceptions.NoTargetProblem.*;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
@@ -116,6 +117,12 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         exchange.getDestinations().add(getTargetAsUri(exchange, service));
         if (outcome == ABORT || outcome == RETURN) {
             return outcome;
+        }
+        if (!service.hasTarget()) { // Only known here, afterwards the exchange belongs to the calling proxy again
+            final var problem = noTarget(router.getConfiguration().isProduction(), getDisplayName(), exchange, service);
+            log.warn(problem.getDetail());
+            problem.buildAndSetResponse(exchange);
+            return ABORT;
         }
         if (isTargetInternal(exchange)) {
             return routeService(exchange); // Service calls service, so continue recursively
