@@ -24,6 +24,7 @@ import java.net.*;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
+import static com.predic8.membrane.core.util.URLParamUtil.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
 
 /**
@@ -63,7 +64,7 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
             try {
                 exc.getRequest().getHeader().setValue(DESTINATION, new URL(destination).getFile());
             } catch (MalformedURLException e) {
-                log.error("Invalid destination URL: {}",destination, e);
+                log.info("Invalid destination URL: {}", uriForLog(destination));
             }
             return CONTINUE;
 		}
@@ -105,7 +106,7 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
             try {
                 exc.getResponse().getHeader().setValue(LOCATION, new URL(location).getFile());
             } catch (MalformedURLException e) {
-				log.error("Could not parse URL for Location header: {}",location, e);
+				log.error("Could not parse URL for Location header: {}", uriForLog(location));
             }
             return CONTINUE;
 		}
@@ -130,7 +131,7 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
 		} catch (MalformedURLException e) {
 			if (e.getMessage().startsWith("unknown protocol:"))
 				return false;
-			log.warn("Location 1: {} Location 2: {}", location1, location2, e);
+			log.warn("Could not compare {} with {}: invalid URL", uriForLog(location1), uriForLog(location2));
 			return false;
 		}
 	}
