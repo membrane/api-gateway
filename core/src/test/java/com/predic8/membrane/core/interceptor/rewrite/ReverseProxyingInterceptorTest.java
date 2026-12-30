@@ -16,15 +16,20 @@ package com.predic8.membrane.core.interceptor.rewrite;
 
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.interceptor.flow.*;
+import com.predic8.membrane.core.openapi.serviceproxy.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.transport.http.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.net.*;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
+import static io.restassured.RestAssured.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class ReverseProxyingInterceptorTest {
@@ -102,6 +107,41 @@ public class ReverseProxyingInterceptorTest {
 	public void differentServerDestination() throws Exception {
 		// different server, redirection location should not be rewritten
 		assertEquals("http://target2/bar", getRewrittenDestination("membrane", "http://target2/bar", 2000, "/foo", "http", 80));
+	}
+
+	/**
+	 * Without a target, the destination of the exchange is only the request target. An internal API has no host either,
+	 * and a template in the host is evaluated after the flow.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"/foo", "//foo", "*", "internal://backend/foo", "http://${header.region}.backend/foo"})
+	void destinationHeaderIsUnchangedIfTargetHostIsUnknown(String target) {
+		final var exc = createExchange("membrane:2000", "http://membrane:2000/bar", 2000, "/foo", null);
+		exc.getDestinations().add(target);
+
+		assertEquals(CONTINUE, rp.handleRequest(exc));
+		assertEquals("http://membrane:2000/bar", exc.getRequest().getHeader().getFirstValue(DESTINATION));
+	}
+
+	@Test
+	void flowOfApiWithoutTargetRunsIfDestinationHeaderNamesTheGateway() throws Exception {
+		final var api = new APIProxy();
+		api.setKey(new APIProxyKey(2000));
+		api.getFlow().add(new ReturnInterceptor());
+		final var router = new TestRouter();
+		try {
+			router.add(api);
+			router.start();
+
+			given()
+				.header(DESTINATION, "http://localhost:2000/self/new")
+			.when()
+				.get("http://localhost:2000/self")
+			.then()
+				.statusCode(200);
+		} finally {
+			router.stop();
+		}
 	}
 
 
