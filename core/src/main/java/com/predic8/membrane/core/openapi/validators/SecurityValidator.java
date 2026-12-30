@@ -51,9 +51,10 @@ public class SecurityValidator {
 
         ctx = ctx.statusCode(403); // Forbidden
 
-        ValidationErrors errors = checkGlobalSecurity(ctx, request);
-        errors.add(checkOperationSecurity(ctx, operation, request));
-        return errors;
+        // The security of an operation replaces the global one, an empty list makes the operation public
+        if (operation.getSecurity() != null)
+            return checkOperationSecurity(ctx, operation, request);
+        return checkGlobalSecurity(ctx, request);
     }
 
     private ValidationErrors checkGlobalSecurity(ValidationContext ctx, Request<?> request) {
@@ -139,7 +140,7 @@ public class SecurityValidator {
         if (errorsInt != null && !errorsInt.isEmpty())
             return errorsInt;
 
-        return errors.add(checkScopes(ctx, requirement, request, schemeName));
+        return errors.add(checkScopes(ctx, requirement, request, schemeName, schemeDefinition));
     }
 
     @NotNull
@@ -168,19 +169,18 @@ public class SecurityValidator {
         };
     }
 
-    private ValidationErrors checkScopes(ValidationContext ctx, SecurityRequirement requirement, Request<?> request, String schemeName) {
+    /**
+     * A scope only counts if it was granted by a scheme of the requirement's type, e.g. a scope of an API key does
+     * not satisfy an OAuth2 requirement.
+     */
+    private ValidationErrors checkScopes(ValidationContext ctx, SecurityRequirement requirement, Request<?> request, String schemeName, SecurityScheme schemeDefinition) {
         ValidationErrors errors = new ValidationErrors();
         for (String scope : requirement.get(schemeName)) {
             log.debug("Checking scope: " + scope);
 
-            var hasScope = new AtomicBoolean();
-            request.getSecuritySchemes().forEach(scheme -> {
-                if (scheme.hasScope(scope)) {
-                    hasScope.set(true);
-                }
-            });
+            final var hasScope = getSecuritySchemesOfType(request, schemeDefinition).anyMatch(scheme -> scheme.hasScope(scope));
 
-            if (!hasScope.get()) {
+            if (!hasScope) {
                 log.info("Caller of {} {} is not in scope {} required by OpenAPI definition.", ctx.getMethod(), ctx.getPath(), scope);
                 errors.add(ctx, "Caller is not in scope %s".formatted(scope));
             }
@@ -250,6 +250,25 @@ public class SecurityValidator {
         return errors;
     }
 
+    /**
+     * @return the schemes of the request that {@link #checkSecuritySchemeType} accepts for the type of
+     * <code>schemeDefinition</code>
+     */
+    private Stream<com.predic8.membrane.core.security.SecurityScheme> getSecuritySchemesOfType(Request<?> request, SecurityScheme schemeDefinition) {
+        return switch (schemeDefinition.getType()) {
+            case HTTP -> switch (String.valueOf(schemeDefinition.getScheme()).toLowerCase()) {
+                // Like checkHttp, whose Request.hasScheme() goes through equals() and thus instanceof
+                case "basic" -> getSecuritySchemesInstanceOf(request, BasicHttpSecurityScheme.class);
+                case "bearer" -> getSecuritySchemesInstanceOf(request, BearerHttpSecurityScheme.class);
+                default -> Stream.empty();
+            };
+            case APIKEY -> getSecuritySchemes(request, ApiKeySecurityScheme.class);
+            case OAUTH2, OPENIDCONNECT -> Stream.concat(getSecuritySchemes(request, OAuth2SecurityScheme.class),
+                    getSecuritySchemes(request, JWTSecurityScheme.class));
+            case MUTUALTLS -> Stream.empty();
+        };
+    }
+
     private boolean securitySchemeIsNotPresent(Request<?> request, Class<? extends com.predic8.membrane.core.security.SecurityScheme> clazz) {
         return getSecuritySchemes(request, clazz).findFirst().isEmpty();
     }
@@ -259,5 +278,12 @@ public class SecurityValidator {
             return Stream.empty();
 
         return request.getSecuritySchemes().stream().filter(scheme -> scheme.getClass().equals(clazz));
+    }
+
+    private Stream<com.predic8.membrane.core.security.SecurityScheme> getSecuritySchemesInstanceOf(Request<?> request, Class<? extends com.predic8.membrane.core.security.SecurityScheme> clazz) {
+        if (request.getSecuritySchemes() == null)
+            return Stream.empty();
+
+        return request.getSecuritySchemes().stream().filter(clazz::isInstance);
     }
 }
