@@ -101,7 +101,7 @@ import static com.predic8.membrane.core.util.ExtensionLoader.load;
  *   flow:
  *     - request:
  *         - log:
- *             message: "Received ${body}, message id ${property.jms.messageId}"
+ *             message: "Received ${property.jms}"
  *     - return:
  *         status: 200
  * </code></pre>
