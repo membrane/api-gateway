@@ -51,6 +51,8 @@ import static com.predic8.membrane.core.interceptor.balancer.BalancerUtil.collec
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.DOWN;
 import static com.predic8.membrane.core.interceptor.balancer.Node.Status.UP;
 import static com.predic8.membrane.core.util.TimerTaskUtil.createTimerTask;
+import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.Collections.newSetFromMap;
 import static java.util.Collections.synchronizedSet;
 import static java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor;
@@ -209,7 +211,7 @@ public class BalancerHealthMonitor implements ApplicationContextAware, BeanRegis
                 Thread.currentThread().interrupt();
                 return DOWN;
             } catch (Exception e) {
-                logFailure("Calling health endpoint failed: {}, {}", healthUrl, e.getMessage());
+                logFailure("Calling health endpoint failed: {}, {}", uriForLog(healthUrl), escapeControlCharsForLog(e.getMessage()));
                 return DOWN;
             }
         }
