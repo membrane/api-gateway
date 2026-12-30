@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.soap;
 
+import com.predic8.membrane.core.config.*;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.interceptor.server.*;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy.*;
@@ -20,6 +21,8 @@ import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.router.*;
 import org.jetbrains.annotations.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.io.*;
 
@@ -52,6 +55,27 @@ public class SoapAndInternalProxyTest {
         router.add(createServiceProxyWithWSDLInterceptors());
         router.start();
         runCheck();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            ",           /cities",
+            "/my-cities, /my-cities"
+    })
+    void soapProxyWithWsdlFromInternalProxy(String configuredPath, String requestPath) throws Exception {
+        router.add(createSampleSoapInternalProxy());
+        router.add(createSoapProxy(configuredPath));
+        router.start();
+
+        // @formatter:off
+        given()
+            .body(getBody())
+            .contentType("text/xml")
+            .post("http://localhost:3047" + requestPath)
+        .then()
+            .statusCode(200)
+            .body("Envelope.Body.getCityResponse.country", equalTo("Germany"));
+        // @formatter:on
     }
 
     private void runCheck() throws Exception {
@@ -98,6 +122,22 @@ public class SoapAndInternalProxyTest {
         WSDLPublisherInterceptor publisher = new WSDLPublisherInterceptor();
         publisher.setWsdl("internal://int/?wsdl");
         sp.getFlow().add(publisher);
+        return sp;
+    }
+
+    private Proxy createSampleSoapInternalProxy() {
+        InternalProxy ip = new InternalProxy();
+        ip.setName("soapbackend");
+        ip.getFlow().add(new SampleSoapServiceInterceptor());
+        return ip;
+    }
+
+    private Proxy createSoapProxy(String path) {
+        SOAPProxy sp = new SOAPProxy();
+        sp.setPort(3047);
+        sp.setWsdl("internal://soapbackend/cities?wsdl");
+        if (path != null)
+            sp.setPath(new Path(false, path));
         return sp;
     }
 }

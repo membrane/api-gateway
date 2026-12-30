@@ -24,7 +24,6 @@ import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor;
 import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Mapping;
 import com.predic8.membrane.core.interceptor.server.WSDLPublisherInterceptor;
 import com.predic8.membrane.core.interceptor.soap.WebServiceExplorerInterceptor;
-import com.predic8.membrane.core.openapi.util.UriUtil;
 import com.predic8.membrane.core.resolver.HTTPSchemaResolver;
 import com.predic8.membrane.core.resolver.OriginScopedSchemaResolver;
 import com.predic8.membrane.core.resolver.ResolverMap;
@@ -39,7 +38,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
 import java.net.MalformedURLException;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -257,11 +255,8 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     private void setTarget(URL url) {
         if (wsdl.startsWith("internal:")) {
-            try {
-                target.setUrl(UriUtil.getPathFromURL(router.getConfiguration().getUriFactory(), wsdl)); // TODO
-            } catch (URISyntaxException e) {
-                throw new RuntimeException(e);
-            }
+            // The internal API of the WSDL plus the path, without the query, e.g. internal://cities-api/cities
+            target.setUrl(wsdl.replaceFirst("[?#].*", ""));
             return;
         }
         target.setHost(url.getHost());
