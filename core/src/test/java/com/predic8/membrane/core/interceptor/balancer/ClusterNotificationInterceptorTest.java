@@ -13,7 +13,11 @@
    limitations under the License. */
 package com.predic8.membrane.core.interceptor.balancer;
 
+import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.GlobalInterceptor;
+import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.DefaultRouter;
@@ -167,6 +171,60 @@ public class ClusterNotificationInterceptorTest {
 	void sameOriginPostIsAccepted(String secFetchSite) throws Exception {
 		final var post = new PostMethod(notificationUrl("up", "c1"));
 		post.setRequestHeader(SEC_FETCH_SITE, secFetchSite);
+		assertEquals(204, new HttpClient().executeMethod(post));
+		assertEquals(1, BalancerUtil.lookupBalancer(router, "Default").getAllNodesByCluster("c1").size());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"/clustermanager/foo", "/clustermanager/upp", "/clustermanager/up/extra", "/clustermanager/"})
+	void unknownPathBelowClusterManagerIsNotFound(String path) throws Exception {
+		final var get = new GetMethod("http://localhost:3002" + path);
+		assertEquals(404, new HttpClient().executeMethod(get));
+		final var getBody = get.getResponseBodyAsString();
+		assertTrue(getBody.contains("/clustermanager/up"));
+		assertTrue(getBody.contains("/clustermanager/down"));
+		assertTrue(getBody.contains("/clustermanager/takeout"));
+
+		final var post = new PostMethod("http://localhost:3002" + path);
+		assertEquals(404, new HttpClient().executeMethod(post));
+		final var postBody = post.getResponseBodyAsString();
+		assertTrue(postBody.contains("/clustermanager/up"));
+		assertTrue(postBody.contains("/clustermanager/down"));
+		assertTrue(postBody.contains("/clustermanager/takeout"));
+	}
+
+	@Test
+	void mistypedCommandWithParamsIsNotFound() throws Exception {
+		final var post = new PostMethod("http://localhost:3002/clustermanager/upp?" +
+				createQueryString("host", "node1.clustera",
+						"port", "3018"));
+		assertEquals(404, new HttpClient().executeMethod(post));
+		assertTrue(BalancerUtil.lookupBalancer(router, "Default").getAllNodesByCluster("Default").isEmpty());
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {"/other", "/clustermanager-other", "/clustermanager"})
+	void pathsOutsideClusterManagerContinueToNextPlugin(String path) throws Exception {
+		var global = router.getRegistry().getBean(GlobalInterceptor.class).orElseThrow();
+		global.getFlow().add(new AbstractInterceptor() {
+			@Override
+			public Outcome handleRequest(Exchange exc) {
+				exc.setResponse(Response.ok("next-plugin").build());
+				return Outcome.RETURN;
+			}
+		});
+
+		final var get = new GetMethod("http://localhost:3002" + path);
+		assertEquals(200, new HttpClient().executeMethod(get));
+		assertEquals("next-plugin", get.getResponseBodyAsString());
+	}
+
+	@Test
+	void validCommandWithTrailingSlashIsAccepted() throws Exception {
+		final var post = new PostMethod("http://localhost:3002/clustermanager/up/?" +
+				createQueryString("host", "node1.clustera",
+						"port", "3018",
+						"cluster", "c1"));
 		assertEquals(204, new HttpClient().executeMethod(post));
 		assertEquals(1, BalancerUtil.lookupBalancer(router, "Default").getAllNodesByCluster("c1").size());
 	}
