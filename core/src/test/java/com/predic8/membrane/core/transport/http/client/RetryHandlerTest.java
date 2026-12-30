@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
@@ -174,6 +175,30 @@ class RetryHandlerTest {
 
         assertEquals(503, exc.getResponse().getStatusCode());
         assertEquals(503, listener.statusCodes.get("http://node1.example.com/"));
+    }
+
+    /**
+     * Whoever interrupted the call does not want another attempt. The response that would be retried is its outcome,
+     * also with a single node, where the delay between the attempts would throw an InterruptedException.
+     */
+    @ParameterizedTest
+    @CsvSource({"408, 1", "503, 1", "408, 2", "503, 2"})
+    void interruptedCallWithRetryableStatusIsNotRetried(int statusCode, int nodes) throws Exception {
+        rh.setFailOverOn5XX(true);
+        final var mock = new RetryableExchangeCallMock(statusCode);
+        final var exc = get("/foo").buildExchange();
+        exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/").subList(0, nodes));
+        final var listener = registerHttpClientStatusEventBus(exc);
+        Thread.currentThread().interrupt();
+        try {
+            rh.executeWithRetries(exc, mock);
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted(); // clear the flag for the next test
+        }
+        assertEquals(1, mock.attempts);
+        assertEquals(statusCode, exc.getResponse().getStatusCode());
+        assertEquals(Map.of("http://node1.example.com/", statusCode), listener.statusCodes);
     }
 
     @Nested

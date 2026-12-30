@@ -152,37 +152,44 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
     public Outcome handleResponse(Exchange exc) {
         final var node = exc.getProperty(DISPATCHED_NODE, Node.class);
         try {
-            if (sessionIdExtractor != null) {
-                String sessionId;
-                try {
-                    sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
-                } catch (Exception e) {
-                    internal(router.getConfiguration().isProduction(),getDisplayName())
-                            .addSubSee("sessionid-extraction")
-                            .detail("Could not get session id!")
-                            .exception(e)
-                            .buildAndSetResponse(exc);
-                    return ABORT;
-                }
+            try {
+                if (sessionIdExtractor != null) {
+                    String sessionId;
+                    try {
+                        sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
+                    } catch (Exception e) {
+                        internal(router.getConfiguration().isProduction(),getDisplayName())
+                                .addSubSee("sessionid-extraction")
+                                .detail("Could not get session id!")
+                                .exception(e)
+                                .buildAndSetResponse(exc);
+                        return ABORT;
+                    }
 
-                if (sessionId != null) {
-                    balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), node);
+                    if (sessionId != null) {
+                        balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), node);
+                    }
                 }
+            } finally {
+                // Before the statistics are updated, because Node.getLost() would subtract the request twice otherwise.
+                node.removeThread();
             }
+
+            updateDispatchedNode(exc);
+
+            return CONTINUE;
         } finally {
-            // Also if this aborts, because handleAbort is not called then. Before the statistics are updated, because
-            // Node.getLost() would subtract the request twice otherwise.
-            node.removeThread();
+            // Both finally blocks also run if this aborts or fails, because handleAbort is not called then.
+            strategy.done(exc);
         }
-
-        updateDispatchedNode(exc);
-        strategy.done(exc);
-
-        return CONTINUE;
     }
 
     @Override
     public void handleAbort(Exchange exc) {
+        // The request leaves the balancer without a response, so release its slot here.
+        // There may be no dispatched node; the strategy tolerates that.
+        strategy.done(exc);
+
         final var node = exc.getProperty(DISPATCHED_NODE, Node.class);
         if (node != null) // null if the request never reached this balancer
             node.removeThread();
