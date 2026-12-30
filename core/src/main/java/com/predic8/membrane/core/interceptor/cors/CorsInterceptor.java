@@ -217,14 +217,19 @@ public class CorsInterceptor extends AbstractInterceptor {
      * @description Configures the list of allowed origins for CORS requests.
      *
      * <p>Origins must be specified as complete URLs including protocol (http/https).
-     * Use '*' to allow all origins, or 'null' to allow requests with no origin header (from file).</p>
+     * Use '*' to allow all origins except 'null'. Browsers send <code>Origin: null</code> e.g. for local files and
+     * sandboxed iframes. Add 'null' to allow these requests too, e.g. <code>* null</code>.</p>
      *
      * <p>For any other origin, <code>Access-Control-Allow-Origin</code>, <code>Access-Control-Allow-Credentials</code>
      * and <code>Access-Control-Expose-Headers</code> are removed from the response, also when the backend or the
      * <code>cors</code> of an internal API has set them.</p>
      *
+     * <p>If a plugin in the request flow changes or removes the <code>Origin</code> header, place <code>cors</code>
+     * before it in the flow. A <code>cors</code> that is only in the <code>response</code> flow only sees the
+     * changed value, not the origin the client has sent.</p>
+     *
      * @param origins space-separated list of allowed origins
-     * @default "*" (allow all origins)
+     * @default "*" (allow all origins except null)
      *
      * @example
      * <pre><code><cors origins="https://example.com https://app.example.com null" /></code></pre>

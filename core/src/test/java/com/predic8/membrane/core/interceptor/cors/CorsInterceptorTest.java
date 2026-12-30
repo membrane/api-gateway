@@ -297,6 +297,22 @@ class CorsInterceptorTest {
             checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants()));
         }
 
+        /**
+         * The wildcard, which is the default, does not include null. A preflight is rejected, too.
+         */
+        @Test
+        void removedForNullOriginWithWildcard() throws URISyntaxException {
+            i.setOrigins(WILDCARD);
+            checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants()));
+        }
+
+        @Test
+        void nullOriginAllowedInAdditionToWildcard() throws URISyntaxException {
+            i.setOrigins("* null");
+            assertEquals(WILDCARD, getAllowOrigin(callInterceptors(
+                    get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants())));
+        }
+
         @Test
         void removedFromAbortedResponse() throws URISyntaxException {
             i.init();
