@@ -17,18 +17,30 @@ package com.predic8.membrane.core.interceptor.cors;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.interceptor.*;
 
+import java.util.*;
+
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.interceptor.cors.AbstractCORSHandler.ResponseHeaderBuilder.responseBuilder;
+import static org.springframework.http.HttpHeaders.*;
 
 /**
  * Handles CORS response processing by setting appropriate CORS headers
  * on the response when the origin is allowed or when all origins are permitted.
+ * For other origins, the {@link #GRANT_HEADERS} that are already on the response are removed.
  * <p>
  * This handler is typically used in the response phase of CORS processing
  * to add necessary headers like Access-Control-Allow-Origin,
  * Access-Control-Allow-Credentials, etc.
  */
 public class ResponseHandler extends AbstractCORSHandler {
+
+    /**
+     * Fields of a non-preflight response that let a page of another origin read it.
+     */
+    private static final List<String> GRANT_HEADERS = List.of(
+            ACCESS_CONTROL_ALLOW_ORIGIN,
+            ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            ACCESS_CONTROL_EXPOSE_HEADERS);
 
     public ResponseHandler(CorsInterceptor interceptor) {
         super(interceptor);
@@ -39,9 +51,11 @@ public class ResponseHandler extends AbstractCORSHandler {
 
         if (interceptor.isAllowAll() || originAllowed(origin)) {
             setCORSHeader(exc, origin);
+            return CONTINUE;
         }
 
-        // Not allowed => Do not set any allow headers
+        // Also what the backend or the cors of an internal API has granted
+        exc.getResponse().getHeader().removeFields(GRANT_HEADERS);
         return CONTINUE;
     }
 

@@ -60,6 +60,7 @@ public class RouterXmlBootstrap {
     public static Router initFromXMLString(String xmlString) {
         log.debug("Loading spring config from string");
         GenericXmlApplicationContext ctx = new GenericXmlApplicationContext();
+        ctx.getReader().setDocumentLoader(new ConfigurationDocumentLoader());
         ctx.load(new ByteArrayResource(xmlString.getBytes(StandardCharsets.UTF_8)));
         ctx.refresh();
         ctx.start();

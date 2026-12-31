@@ -21,6 +21,8 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
 import java.util.List;
@@ -214,6 +216,47 @@ class AbstractExchangeTest {
         exc.setDestinations(List.of("/orders"));
 
         assertNull(exc.getTarget());
+    }
+
+    /**
+     * The client sets the used destination before it finds out that there is no host to connect to.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/orders?id=7", "//orders/7", "orders", "orders:7", "/orders?callback=http://example.com"})
+    void usedDestinationWithoutHostIsNoTarget(String destination) throws Exception {
+        final var exc = Request.get("/orders").buildExchange();
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(3000), null, 0));
+        exc.setDestinations(List.of(destination));
+        exc.setUsedDestination(destination);
+        exc.setResponse(Response.internalServerError().build());
+
+        assertNull(exc.getTargetUrl());
+        assertNull(exc.getTarget());
+    }
+
+    @Test
+    void urlInTheQueryOfARelativeDestinationIsNoTarget() {
+        final var exc = new Exchange(null);
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(3000), null, 0));
+        exc.setDestinations(List.of("/orders?callback=http://example.com"));
+
+        assertNull(exc.getTarget());
+    }
+
+    /**
+     * The destination of a CONNECT is host:port, without a scheme.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"node1.example.com:443", "192.0.2.1:443"})
+    void connectKeepsItsTarget(String destination) {
+        final var request = new Request();
+        request.setMethod(Request.METHOD_CONNECT);
+        final var exc = new Exchange(null);
+        exc.setRequest(request);
+        exc.setUsedDestination(destination);
+
+        assertEquals(destination, exc.getTargetUrl());
+        assertEquals(destination, exc.getTarget());
     }
 
     @Test

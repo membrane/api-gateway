@@ -61,11 +61,21 @@ public class Node extends AbstractXmlElement {
 	private volatile long lastUpTime = System.currentTimeMillis();
 
 	/**
-	 * Assume a node is UP until proven DOWN
+	 * Result of the last health check, or up or down as set by an administrator. Assume a node is healthy until proven
+	 * otherwise.
 	 */
-	private volatile Status status = UP;
+	private volatile boolean healthy = true;
+
+	/**
+	 * Decision of an administrator, independent of the health. A health check does not change it.
+	 */
+	private volatile boolean takenOut;
 
 	private final AtomicInteger counter = new AtomicInteger();
+
+	/**
+	 * Requests in flight, whatever the status: a node that is DOWN or taken out may still be answering some.
+	 */
 	private final AtomicInteger threads = new AtomicInteger();
 
 	private final ConcurrentHashMap<Integer, StatisticCollector> statusCodes = new ConcurrentHashMap<>();
@@ -95,7 +105,9 @@ public class Node extends AbstractXmlElement {
 		for ( StatisticCollector statisticCollector : statusCodes.values() ) {
 			received += statisticCollector.getCount();
 		}
-		return counter.get() - received - threads.get();
+		// Read in the reverse order of the updates, so that a request is never subtracted without being counted
+		final int inFlight = threads.get();
+		return counter.get() - received - inFlight;
 	}
 
 	public double getErrors() {
@@ -178,29 +190,50 @@ public class Node extends AbstractXmlElement {
 	}
 
 	public boolean isUp() {
-		return status == UP;
+		return getStatus() == UP;
 	}
 
 	public boolean isDown() {
-		return status == DOWN;
+		return getStatus() == DOWN;
 	}
 
 	public boolean isTakeOut() {
-		return status == Status.TAKEOUT;
+		return getStatus() == Status.TAKEOUT;
+	}
+
+	/**
+	 * Records the result of a health check. A node that was taken out stays out until it is set to UP or DOWN with
+	 * {@link #setStatus(Status)}.
+	 *
+	 * @param health UP or DOWN
+	 */
+	public void reportHealth(Status health) {
+		if (health == UP)
+			lastUpTime = currentTimeMillis();
+		healthy = health == UP;
+	}
+
+	/**
+	 * @return whether requests of an existing session can still be sent to this node. This includes a node that was
+	 *         taken out, unless it was DOWN before or its health check fails.
+	 */
+	public boolean canServeExistingSessions() {
+		return healthy;
 	}
 
 	public void setStatus(Status status) {
-		if (status == DOWN) {
-			threads.set(0);
+		if (status == Status.TAKEOUT) {
+			takenOut = true;
+			return;
 		}
-		this.status = status;
-		if (status == UP) {
-			lastUpTime = currentTimeMillis();
-		}
+		reportHealth(status); // before the takeout ends, so that a failed node is never UP in between
+		takenOut = false;
 	}
 
 	public Status getStatus() {
-		return status;
+		if (takenOut)
+			return Status.TAKEOUT;
+		return healthy ? UP : DOWN;
 	}
 
 	@Override
@@ -240,12 +273,10 @@ public class Node extends AbstractXmlElement {
 	}
 
 	public void addThread() {
-		if (!isUp()) return;
 		threads.incrementAndGet();
 	}
 
 	public void removeThread() {
-		if (!isUp()) return;
 		threads.decrementAndGet();
 	}
 

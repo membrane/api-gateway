@@ -171,6 +171,12 @@ TrackingApplicationContext, BaseLocationApplicationContext, CheckableBeanFactory
 	}
 
 	@Override
+	protected void initBeanDefinitionReader(XmlBeanDefinitionReader reader) {
+		super.initBeanDefinitionReader(reader);
+		reader.setDocumentLoader(new ConfigurationDocumentLoader());
+	}
+
+	@Override
 	protected void loadBeanDefinitions(DefaultListableBeanFactory beanFactory) throws BeansException, IOException {
 		files.clear();
 		super.loadBeanDefinitions(beanFactory);

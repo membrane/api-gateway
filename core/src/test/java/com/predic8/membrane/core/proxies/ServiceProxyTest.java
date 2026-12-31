@@ -50,10 +50,10 @@ class ServiceProxyTest {
             .get("http://localhost:2000/foo")
         .then()
             .log().ifValidationFails()
-            .statusCode(400)
+            .statusCode(500)
             .contentType(APPLICATION_PROBLEM_JSON)
-            .body("type", equalTo("https://membrane-api.io/problems/user"))
-            .body("detail", Matchers.containsString("/foo"))
+            .body("type", equalTo("https://membrane-api.io/problems/internal"))
+            .body("url", equalTo("/foo"))
             .body("detail", Matchers.containsString("target"));
         // @formatter:on
     }

@@ -53,8 +53,8 @@ import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 
 /**
  * @description Validates request and response message bodies against a schema. The schema type is selected by the
- * attribute you set: <code>wsdl</code> for SOAP messages, <code>schema</code> for XML against an XSD,
- * <code>jsonSchema</code> for JSON or YAML, or <code>schematron</code>. Exactly one of them must be configured; inside a
+ * attribute you set, e.g. <code>wsdl</code> for SOAP messages, <code>schema</code> for XML against an XSD, or
+ * <code>jsonSchema</code> for JSON or YAML. Exactly one schema must be configured; inside a
  * soapProxy the WSDL is taken from the proxy automatically. With a WSDL, SOAP header blocks can be validated as well. An
  * empty body passes; an invalid body is rejected with an
  * error response that lists what was wrong. Set <code>validationDetails</code> to <code>false</code> to reject with a
@@ -65,7 +65,7 @@ import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
  * distribution/tutorials/soap/40-WSDL-Message-Validation.yaml.
  * <pre>
  * validator:
- *   wsdl: &lt;url&gt; | schema: &lt;url&gt; | jsonSchema: &lt;url&gt; | schematron: &lt;url&gt;   # choose one
+ *   wsdl: &lt;url&gt; | schema: &lt;url&gt; | jsonSchema: &lt;url&gt;   # choose one
  *   [ validationDetails: true | false ]   # default: true
  *   [ failureHandler: response | log ]    # default: response
  *   [ headers: none | bound | declared ]  # default: none, wsdl only
@@ -370,8 +370,10 @@ public class ValidatorInterceptor extends AbstractInterceptor implements Applica
     }
 
     /**
-     * @description Schematron schema (URL or file) to validate XML message bodies against.
-     * @example car-schematron.xml
+     * @description Schematron schema (URL or file) to validate XML message bodies against. Supported is Schematron 1.5
+     * with the namespace <code>http://www.ascc.net/xml/schematron</code> and XPath 1.0 expressions. ISO Schematron is
+     * not supported. A message is rejected if an <code>assert</code> fails. A <code>report</code> does not reject it.
+     * @example animals.sch
      */
     @MCAttribute
     public void setSchematron(String schematron) {

@@ -27,6 +27,7 @@ import java.net.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.*;
 import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
@@ -48,13 +49,18 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (!isTargetInternal(exchange))
             return CONTINUE;
 
-        Proxy currentProxy = exchange.getProxy(); // Store current rule (non- "internal://..." rule )
+        Proxy currentProxy = exchange.getProxy(); // Store current rule (an internal API if it was started by a schedule)
+
+        if (hasOwnTargetSettings(currentProxy)) {
+            exchange.getProperties().remove(SSL_CONTEXT);
+            exchange.getProperties().remove(SNI_SERVER_NAME);
+        }
 
         Outcome outcome;
         try {
          outcome = routeService(exchange);
             if (outcome == RETURN) { // An interceptor returned RETURN, so shortcut flow and return
-                outcome = getFlowController().invokeResponseHandlers(exchange, getBackInterceptors(exchange));
+                outcome = getFlowController().invokeResponseHandlers(exchange, takeBackInterceptors(exchange));
                 if (outcome == CONTINUE) {
                     outcome = RETURN; // Signal that the flow reversed, even when during response flow an interceptor returns CONTINUE
                 }
@@ -81,13 +87,13 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
 
     @Override
     public void handleAbort(Exchange exc) {
-        getFlowController().invokeAbortHandlers(exc, getBackInterceptors(exc));
+        getFlowController().invokeAbortHandlers(exc, takeBackInterceptors(exc));
     }
 
     @Override
     public Outcome handleResponse(Exchange exc) {
         try {
-            return getFlowController().invokeResponseHandlers(exc, getBackInterceptors(exc));
+            return getFlowController().invokeResponseHandlers(exc, takeBackInterceptors(exc));
         } catch (Exception e) {
             String detail = "Could not invoke response handler for internal route.";
             log.error(detail, e); // Most should be handled inside the interceptors
@@ -109,7 +115,12 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      */
     private @Nullable Outcome routeService(Exchange exchange) throws Exception {
         AbstractServiceProxy service = getRuleByDest(exchange);
+        // Read before assignRule() replaces them
+        final var callerSslContext = exchange.getProperty(SSL_CONTEXT);
+        final var callerServerName = exchange.getProperty(SNI_SERVER_NAME);
         RuleMatchingInterceptor.assignRule(exchange, service);
+        if (service.getTargetSSL() != null)
+            setOrRemoveProperty(exchange, SNI_SERVER_NAME, service.getTargetSSL().getServerName());
         updateRequestPath(exchange);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
         exchange.getDestinations().clear();
@@ -118,9 +129,27 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             return outcome;
         }
         if (isTargetInternal(exchange)) {
+            if (hasOwnTargetSettings(service)) {
+                setOrRemoveProperty(exchange, SSL_CONTEXT, callerSslContext);
+                setOrRemoveProperty(exchange, SNI_SERVER_NAME, callerServerName);
+            }
             return routeService(exchange); // Service calls service, so continue recursively
         }
         return outcome;
+    }
+
+    /**
+     * The ssl of an internal API is only for its own backend. The ssl of other APIs is passed on to the next API.
+     */
+    private static boolean hasOwnTargetSettings(Proxy proxy) {
+        return proxy instanceof InternalProxy api && api.getTargetSSL() != null;
+    }
+
+    private static void setOrRemoveProperty(Exchange exchange, String key, @Nullable Object value) {
+        if (value != null)
+            exchange.setProperty(key, value);
+        else
+            exchange.getProperties().remove(key);
     }
 
     /**
@@ -186,6 +215,16 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         var l = new ArrayList<Interceptor>();
         exc.setProperty(REVERSE_INTERCEPTOR_LIST, l);
         return l;
+    }
+
+    /**
+     * Removes the interceptors from the exchange, so that they are unwound only once: with internalRouting in a flow,
+     * several InternalRoutingInterceptors are called on the way back, and one of them can be in the list itself.
+     */
+    private static List<Interceptor> takeBackInterceptors(final Exchange exc) {
+        final var interceptors = getBackInterceptors(exc);
+        exc.getProperties().remove(REVERSE_INTERCEPTOR_LIST);
+        return interceptors;
     }
 
     private static void updateRequestPath(Exchange exchange) throws URISyntaxException {

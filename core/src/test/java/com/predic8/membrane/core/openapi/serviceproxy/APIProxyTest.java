@@ -13,6 +13,7 @@
    limitations under the License. */
 package com.predic8.membrane.core.openapi.serviceproxy;
 
+import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.DefaultRouter;
@@ -24,6 +25,7 @@ import io.swagger.v3.oas.models.info.Info;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -39,6 +41,7 @@ import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRoute
 import static com.predic8.membrane.core.openapi.util.OpenAPITestUtils.createProxy;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
+import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.*;
 
 class APIProxyTest {
@@ -201,6 +204,44 @@ class APIProxyTest {
 
             assertEquals("order-api", replacement.getId());
             assertSame(replacement, router.getRuleManager().getRuleByIdOrName("order-api", APIProxy.class));
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
+     * An API without a target can answer from its flow, whether or not the servers of its OpenAPI name a backend.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "''                                          | /pets",
+            "'servers: [{url: /v1}]'                     | /v1/pets",
+            "'servers: [{url: \"http://localhost:3001\"}]' | /pets",
+    })
+    void flowAnswersWithoutTarget(String servers, String path, @TempDir Path dir) throws Exception {
+        final var spec = new OpenAPISpec();
+        spec.location = Files.writeString(dir.resolve("pets.oas.yaml"), """
+                openapi: 3.0.3
+                info:
+                  title: Pets
+                  version: "1"
+                paths:
+                  /pets:
+                    get:
+                      responses:
+                        "200":
+                          description: ok
+                %s
+                """.formatted(servers)).toString();
+        final var port = freePort();
+        final var proxy = apiProxy(port, spec);
+        proxy.getFlow().add(new ReturnInterceptor());
+
+        final var router = new TestRouter();
+        try {
+            router.add(proxy);
+            router.start();
+            given().get("http://localhost:%d%s".formatted(port, path)).then().statusCode(200);
         } finally {
             router.stop();
         }

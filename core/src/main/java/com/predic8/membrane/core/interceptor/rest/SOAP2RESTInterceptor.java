@@ -47,6 +47,12 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
 	}
 
 	@Override
+	public void init() {
+		super.init();
+		di.init(router);
+	}
+
+	@Override
 	public Outcome handleRequest(Exchange exc) {
 		// save SOAP operationName and namespace in exchange properties to generically construct response name
 		soe.handleRequest(exc);
@@ -74,9 +80,7 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
 
 		// reset exchange destination to new request URI
 		exc.getDestinations().clear();
-		di.handleRequest(exc);
-
-		return CONTINUE;
+		return di.handleRequest(exc);
 	}
 
 	@Override
