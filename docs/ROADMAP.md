@@ -166,7 +166,7 @@
 - Rename `Message.isBodyEmpty()` to `isKnownToBeEmpty()`
   - Story: `isBodyEmpty()` never reads the body. For an unread body that is chunked or ends with the connection it returns `false`, even if the body turns out to be empty, so `false` can also mean "not known yet". Code that reads the body anyway has to use `isEmptyOnceRead()`, but the name does not say so. `transform`, `validator` and `analyser` used the wrong one and failed on an empty body labelled as gzip (PR #4071).
   - Reading the body in `isBodyEmpty()` is not an option: `log` would hang on event streams, `emptyBody()` would load a body into memory only to drop it, and `openapi` and the body protection plugins inspect the body as a stream.
-  - Check each caller for which of the two it needs. `soap2json`, `json2soap`, `xml2json` with a schema, `kubernetesValidation` and `echo` read the body after the check.
+  - Check each caller for which of the two it needs. `json2Soap`, and `soap2Json` for requests, read the body after the check, see #4072.
   - **Breaking** for code outside Membrane and for scripts that call `isBodyEmpty()` or use `bodyEmpty`.
 - Remove `maxDays` from `fileExchangeStore`
   - Story: `maxDays` is documented to delete exchange folders older than the given number of days, but it has never worked when set in a configuration:

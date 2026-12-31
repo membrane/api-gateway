@@ -19,6 +19,7 @@ import com.google.common.collect.ImmutableList;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -178,7 +179,7 @@ public class KubernetesValidationInterceptor extends AbstractInterceptor {
         try {
 
 
-            if (exc.getRequest().isBodyEmpty())
+            if (exc.getRequest().isEmptyOnceRead())
                 return CONTINUE;
 
             ObjectMapper mapper = new ObjectMapper(JsonReadLimits.jsonFactory());
@@ -194,6 +195,9 @@ public class KubernetesValidationInterceptor extends AbstractInterceptor {
             setExchangeResponse(exc, mapper, review);
 
             return RETURN;
+        } catch (MessageException e) {
+            // FlowController answers a body that could not be read; this is not a validation error.
+            throw e;
         } catch (Exception e) {
             log.error("", e);
             internal(router.getConfiguration().isProduction(), getDisplayName())

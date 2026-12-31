@@ -18,6 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.annot.Required;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -133,7 +134,7 @@ public class Soap2JsonInterceptor extends AbstractInterceptor {
 
     private Outcome handleInternal(Exchange exc, Flow flow) {
         final var msg = exc.getMessage(flow);
-        if (msg == null || msg.isBodyEmpty()) {
+        if (msg == null || isEmpty(msg, flow)) {
             return CONTINUE;
         }
         if (!msg.isXML()) {
@@ -170,6 +171,14 @@ public class Soap2JsonInterceptor extends AbstractInterceptor {
         } catch (Exception e) {
             return conversionFailed(exc, flow, e);
         }
+    }
+
+    /**
+     * A service may answer with an empty body, e.g. for a one-way operation, whether it declares the length or
+     * not. An empty request is only passed on if it declares its length; otherwise it is rejected as invalid XML.
+     */
+    private static boolean isEmpty(Message msg, Flow flow) {
+        return flow == RESPONSE ? msg.isEmptyOnceRead() : msg.isBodyEmpty();
     }
 
     /** A service answering with a fault failed — see {@link SoapFaultProblemDetails#of}. */

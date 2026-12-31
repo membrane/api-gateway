@@ -19,9 +19,14 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_ENCODING;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML_UTF8;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
@@ -281,5 +286,27 @@ class Soap2JsonInterceptorTest {
 
         assertEquals(CONTINUE, interceptor.handleResponse(exc));
         assertEquals(TEXT_XML_UTF8, exc.getResponse().getHeader().getContentType());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyGzipResponseIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(interceptor);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyResponseIsPassedOn(EmptyGzipBody empty) throws Exception {
+        final var exc = responseExchange(TEXT_XML_UTF8, "");
+        empty.applyTo(exc.getResponse()).getHeader().removeFields(CONTENT_ENCODING);
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(200, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aResponseWithABrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(interceptor, GET_ARTICLE_RESPONSE);
     }
 }
