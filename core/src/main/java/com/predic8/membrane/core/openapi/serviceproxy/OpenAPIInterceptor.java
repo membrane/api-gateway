@@ -418,7 +418,7 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
         absoluteServers.forEach(server -> {
             URL url = getServerUrlFromOpenAPI( server);
             if ("https".equals(url.getProtocol()))
-                httpsHosts.add(url.getHost());
+                httpsHosts.add(url.getHost().toLowerCase(Locale.ROOT));
             exc.getDestinations().add(getUrlWithoutPath(url) + exc.getRequest().getUri());
         });
         setServerNameForSNI(exc, httpsHosts);

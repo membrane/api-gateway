@@ -426,6 +426,15 @@ class OpenAPIInterceptorTest {
     }
 
     /**
+     * Host names are case-insensitive, so both servers have the same host.
+     */
+    @Test
+    void sniStaysTheOnlyHostOfTheOpenAPIIfItsCaseDiffers() throws Exception {
+        assertEquals(List.of(new SNIHostName("api.example.com")),
+                callBackendByIpAndGetSni("https://API.example.com/foo", "https://api.example.com:8443/foo"));
+    }
+
+    /**
      * There is no TLS handshake with a http server, so its host does not matter for the SNI.
      */
     @Test
