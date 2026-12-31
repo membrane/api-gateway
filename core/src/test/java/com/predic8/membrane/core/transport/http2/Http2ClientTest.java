@@ -587,19 +587,22 @@ class Http2ClientTest {
                     }
                 }).buildExchange());
 
-                readUntilRequestHeaders(peer);
-                for (final var frame : responseFrames)
-                    peer.getOutputStream().write(frame);
-                peer.shutdownOutput();
+                try {
+                    readUntilRequestHeaders(peer);
+                    for (final var frame : responseFrames)
+                        peer.getOutputStream().write(frame);
+                    peer.shutdownOutput();
 
-                // The receiver closes the connection after it stopped the frame sender
-                final var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-                while (!socket.isClosed()) {
-                    if (System.nanoTime() > deadline)
-                        fail("The client did not close the connection after the peer disconnected");
-                    Thread.sleep(10);
+                    // The receiver closes the connection after it stopped the frame sender
+                    final var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                    while (!socket.isClosed()) {
+                        if (System.nanoTime() > deadline)
+                            fail("The client did not close the connection after the peer disconnected");
+                        Thread.sleep(10);
+                    }
+                } finally {
+                    disconnected.countDown();
                 }
-                disconnected.countDown();
                 call.handle((response, e) -> null).get(2, TimeUnit.SECONDS);
                 return call;
             }
