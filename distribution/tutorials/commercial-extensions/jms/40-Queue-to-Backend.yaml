@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Queue to Backend
+#
+# Delivers every message of a JMS queue to an HTTP backend.
+#
+# 1.) Follow the preparation steps in README.md.
+#
+# 2.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker-jms.sh -c 40-Queue-to-Backend.yaml
+#       Windows:
+#         run-docker-jms.cmd -c 40-Queue-to-Backend.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 40-Queue-to-Backend.yaml
+#       Windows:
+#         membrane.cmd -c 40-Queue-to-Backend.yaml
+#
+# 3.) Put a message into the queue:
+#     docker compose exec artemis /var/lib/artemis-instance/bin/artemis producer --user artemis --password artemis --message-count 1 --destination queue://orders --message "Order 7"
+#
+# 4.) Look at the output of Membrane:
+#     Backend got: Order 7, delivery 1
+#
+# 5.) Change the status of the backend below to 500, save the file and send another message.
+#     The broker delivers it again and again, until it gives up and moves it to the queue DLQ:
+#
+#     Backend got: Order 7, delivery 1
+#     Backend got: Order 7, delivery 2
+#     ...
+
+components:
+  broker:
+    jmsConnection:
+      connectionFactory: org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
+      # Set by run-docker-jms: inside the container, localhost is not the broker
+      brokerURL: "tcp://#{env.BROKER_HOST ?: 'localhost'}:61616"
+      username: artemis
+      password: artemis
+
+---
+jmsConsumer:
+  $ref: '#/components/broker'
+  queue: orders
+  flow:
+    - request:
+        - setHeader:
+            name: X-Delivery
+            value: ${property.jms.deliveryCount}
+  target:
+    url: http://localhost:2001/orders
+
+---
+api:
+  name: Backend
+  port: 2001
+  flow:
+    - request:
+        - log:
+            message: "Backend got: ${body}, delivery ${header['X-Delivery']}"
+    - return:
+        status: 200
+
+# NOTE: Delivery is at least once, so the backend has to handle duplicates. Do not use the
+#   idempotency interceptor for that: it answers every further delivery with 409, so a message
+#   that failed once never reaches the backend again and ends up in the DLQ.
