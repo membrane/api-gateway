@@ -15,32 +15,21 @@ package com.predic8.membrane.core.http.xml;
 
 import com.predic8.membrane.core.config.*;
 import com.predic8.membrane.core.http.Message;
-import com.predic8.membrane.core.http.*;
 
 import javax.xml.stream.*;
-import java.nio.charset.*;
 
 public class PlainBody extends AbstractXmlElement {
 
-	private final Charset charset;
-	private final AbstractBody body;
+	private final Message msg;
 
 	public PlainBody(Message msg) {
-		charset = msg.getCharsetOrDefault();
-		body = msg.getBody();
+		this.msg = msg;
 	}
 
 	@Override
 	public void write(XMLStreamWriter out) throws XMLStreamException {
 		out.writeAttribute("type", "plain");
-
-		try {
-			out.writeCData(new String(body.getContent(), charset));
-		} catch (Exception e) {
-			out.writeStartElement("error");
-			out.writeCharacters(e.getMessage());
-			out.writeEndElement();
-		}
+		out.writeCData(msg.getBodyAsStringDecoded());
 	}
 
 }

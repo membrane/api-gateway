@@ -20,8 +20,6 @@ import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import static org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE;
-
 class SOAP2RESTInterceptorTest {
 
     private static final String ENVELOPE = """
@@ -39,9 +37,8 @@ class SOAP2RESTInterceptorTest {
         brokenOff.assertRequestIsRejected(soap2Rest(), ENVELOPE);
     }
 
-    // Without XOP: such a response is not decoded, but copied into the XML-HTTP document as it is
     @ParameterizedTest
-    @EnumSource(mode = EXCLUDE, names = "TRUNCATED_GZIP_XOP")
+    @EnumSource
     void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
         undecodable.assertResponseIsRejected(soap2Rest(), ENVELOPE);
     }

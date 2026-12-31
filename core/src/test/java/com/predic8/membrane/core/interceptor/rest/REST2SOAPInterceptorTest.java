@@ -26,8 +26,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.List;
 
-import static org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE;
-
 /**
  * @see com.predic8.membrane.integration.withoutinternet.interceptor.REST2SOAPInterceptorIntegrationTest
  */
@@ -36,9 +34,8 @@ class REST2SOAPInterceptorTest {
     private static final String ENVELOPE = """
             <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><customer/></s:Body></s:Envelope>""";
 
-    // Without XOP: such a request is not decoded, but copied into the XML-HTTP document as it is
     @ParameterizedTest
-    @EnumSource(mode = EXCLUDE, names = "TRUNCATED_GZIP_XOP")
+    @EnumSource
     void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
         undecodable.assertRequestIsRejected(rest2Soap(), ENVELOPE);
     }
