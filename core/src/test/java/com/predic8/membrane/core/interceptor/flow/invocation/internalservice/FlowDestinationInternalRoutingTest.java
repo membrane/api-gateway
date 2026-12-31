@@ -85,7 +85,12 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
         route("target", url(targetBackend + "/configured"));
         route("rewriter", new Target("localhost", targetPort), rewriter("^/rewriter/(.*)", "/rewritten/$1", null));
         route("path", new Target("localhost", targetPort), immutableDestination("/path-only"));
-        route("rest2soap", url(targetBackend + "/service"), rest2Soap());
+        route("rest2soap", url(targetBackend + "/configured"), rest2Soap());
+        route("rest2soap-url", url(targetBackend), rest2Soap());
+        route("rest2soap-host", new Target("localhost", targetPort), rest2Soap());
+        final var urlAndHost = new Target("localhost", flowPort);
+        urlAndHost.setUrl(targetBackend);
+        route("rest2soap-url-host", urlAndHost, rest2Soap());
 
         // For comparison, an API with a port
         api(api -> {
@@ -143,10 +148,13 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
 
     @ParameterizedTest
     @CsvSource({
-            "/target/foo,    target /configured",
-            "/rewriter/foo,  target /rewritten/foo",
-            "/path/foo,      target /path/foo",
-            "/rest2soap/foo, target /service"
+            "/target/foo,             target /configured",
+            "/rewriter/foo,           target /rewritten/foo",
+            "/path/foo,               target /path/foo",
+            "/rest2soap/foo,          target /configured",
+            "/rest2soap-url/foo,      target /service",
+            "/rest2soap-host/foo,     target /service",
+            "/rest2soap-url-host/foo, target /service"
     })
     void targetIsCalledIfTheFlowChoosesNoBackend(String path, String expected) {
         assertEquals(expected, get(path));
@@ -212,7 +220,7 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
 
     private static Interceptor rest2Soap() {
         final var mapping = new REST2SOAPInterceptor.Mapping();
-        mapping.regex = "/rest2soap/.*";
+        mapping.regex = "/rest2soap.*";
         mapping.soapAction = "";
         mapping.soapURI = "/service";
         mapping.requestXSLT = "classpath:/blz-httpget2soap-request.xsl";
