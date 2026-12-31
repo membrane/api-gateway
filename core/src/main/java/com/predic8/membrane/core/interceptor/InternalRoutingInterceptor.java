@@ -116,7 +116,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         exchange.setDestinations(new ArrayList<>(exchange.getDestinations()));
         addRequestPathToDestination(exchange, serviceName);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
-        if (!hasFlowChosenBackend(exchange, serviceName))
+        if (!hasFlowChosenBackend(exchange, service, serviceName))
             exchange.setDestinations(new ArrayList<>(List.of(getTargetAsUri(exchange, service))));
         if (outcome == ABORT || outcome == RETURN) {
             return outcome;
@@ -165,11 +165,19 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      * During its flow, a service sees the internal:// destination it was called with, because plugins take the request
      * path from there. A path alone, or another path of the same service, is no backend: the target is used then.
      */
-    private boolean hasFlowChosenBackend(Exchange exchange, String serviceName) {
+    private boolean hasFlowChosenBackend(Exchange exchange, AbstractServiceProxy service, String serviceName) {
         final var destinations = exchange.getDestinations();
         if (destinations.isEmpty() || destinations.getFirst().startsWith("/"))
             return false;
-        return !isTargetInternal(exchange) || !getAuthority(destinations.getFirst()).equals(serviceName);
+        return !isTargetInternal(exchange) || !isSameService(getAuthority(destinations.getFirst()), service, serviceName);
+    }
+
+    /**
+     * A service can be called by its id and by its name. The name it was called with is compared first, because after a
+     * reload of the configuration the lookup finds another object.
+     */
+    private boolean isSameService(String idOrName, AbstractServiceProxy service, String serviceName) {
+        return idOrName.equals(serviceName) || router.getRuleManager().getRuleByIdOrName(idOrName, Proxy.class) == service;
     }
 
     private boolean isTargetInternal(Exchange exc) {

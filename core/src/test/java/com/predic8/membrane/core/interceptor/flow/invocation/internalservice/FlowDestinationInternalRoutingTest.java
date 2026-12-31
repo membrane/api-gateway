@@ -33,6 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
 
+    private final AtomicInteger selfCalls = new AtomicInteger();
     private int port;
 
     @Override
@@ -91,6 +93,18 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
         final var urlAndHost = new Target("localhost", flowPort);
         urlAndHost.setUrl(targetBackend);
         route("rest2soap-url-host", urlAndHost, rest2Soap());
+
+        // Called by its id, the flow names the same API by its name
+        api(api -> {
+            api.setKey(new ServiceProxyKey("*", "*", "/self/.*", port));
+            api.getTarget().setUrl("internal://self");
+        });
+        internal(api -> {
+            api.setId("self");
+            api.setName("Self-API");
+            api.add(count(selfCalls), destination("internal://Self-API/v2"));
+            api.setTarget(new Target("localhost", targetPort));
+        });
 
         // For comparison, an API with a port
         api(api -> {
@@ -158,6 +172,12 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
     })
     void targetIsCalledIfTheFlowChoosesNoBackend(String path, String expected) {
         assertEquals(expected, get(path));
+    }
+
+    @Test
+    void flowRunsOnceIfItNamesItsOwnApi() {
+        assertEquals("target /self/foo", get("/self/foo"));
+        assertEquals(1, selfCalls.get());
     }
 
     /**
@@ -238,6 +258,16 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
             @Override
             public Outcome handleRequest(Exchange exc) {
                 exc.setDestinations(List.of(url));
+                return CONTINUE;
+            }
+        };
+    }
+
+    private static Interceptor count(AtomicInteger calls) {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                calls.incrementAndGet();
                 return CONTINUE;
             }
         };
