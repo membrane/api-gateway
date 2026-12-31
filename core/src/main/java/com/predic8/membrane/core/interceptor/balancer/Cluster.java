@@ -27,7 +27,7 @@ import java.util.*;
 /**
  * @description A named group of nodes within a balancer that share session state. Sticky sessions are tracked at the
  * cluster level, so a session stays on its node as long as that node is up. Each node carries a status of UP, DOWN, or
- * TAKEOUT; only UP nodes receive traffic.
+ * TAKEOUT. UP nodes receive traffic. A node in TAKEOUT gets no new sessions, but still serves its existing ones.
  * @yaml <pre><code>
  * balancer:
  *   name: DemoBalancer

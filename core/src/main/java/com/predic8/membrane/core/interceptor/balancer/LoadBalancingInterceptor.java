@@ -73,6 +73,11 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(LoadBalancingInterceptor.class.getName());
 
     /**
+     * Exchange property with the {@link Node} the request was dispatched to.
+     */
+    static final String DISPATCHED_NODE = "membrane.balancer.dispatchednode";
+
+    /**
      * Round-robin is the default, but it's configurable.
      */
     private DispatchingStrategy strategy = new RoundRobinStrategy();
@@ -127,7 +132,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         dispatchedNode.incCounter();
         dispatchedNode.addThread();
 
-        exc.setProperty("dispatchedNode", dispatchedNode);
+        exc.setProperty(DISPATCHED_NODE, dispatchedNode);
 
         exc.setOriginalRequestUri(dispatchedNode.getDestinationURL(exc));
 
@@ -145,30 +150,36 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleResponse(Exchange exc) {
+        final var node = exc.getProperty(DISPATCHED_NODE, Node.class);
         try {
-            if (sessionIdExtractor != null) {
-                String sessionId;
-                try {
-                    sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
-                } catch (Exception e) {
-                    internal(router.getConfiguration().isProduction(),getDisplayName())
-                            .addSubSee("sessionid-extraction")
-                            .detail("Could not get session id!")
-                            .exception(e)
-                            .buildAndSetResponse(exc);
-                    return ABORT;
-                }
+            try {
+                if (sessionIdExtractor != null) {
+                    String sessionId;
+                    try {
+                        sessionId = sessionIdExtractor.getSessionId(exc, RESPONSE);
+                    } catch (Exception e) {
+                        internal(router.getConfiguration().isProduction(),getDisplayName())
+                                .addSubSee("sessionid-extraction")
+                                .detail("Could not get session id!")
+                                .exception(e)
+                                .buildAndSetResponse(exc);
+                        return ABORT;
+                    }
 
-                if (sessionId != null) {
-                    balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), exc.getProperty("dispatchedNode", Node.class));
+                    if (sessionId != null) {
+                        balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), node);
+                    }
                 }
+            } finally {
+                // Before the statistics are updated, because Node.getLost() would subtract the request twice otherwise.
+                node.removeThread();
             }
 
             updateDispatchedNode(exc);
 
             return CONTINUE;
         } finally {
-            // Also if this aborts or fails, because handleAbort is not called then.
+            // Both finally blocks also run if this aborts or fails, because handleAbort is not called then.
             strategy.done(exc);
         }
     }
@@ -178,6 +189,10 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         // The request leaves the balancer without a response, so release its slot here.
         // There may be no dispatched node; the strategy tolerates that.
         strategy.done(exc);
+
+        final var node = exc.getProperty(DISPATCHED_NODE, Node.class);
+        if (node != null) // null if the request never reached this balancer
+            node.removeThread();
     }
 
     /**
@@ -195,8 +210,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
     }
 
     private void updateDispatchedNode(Exchange exc) {
-        Node n = exc.getProperty("dispatchedNode", Node.class);
-        n.removeThread();
+        Node n = exc.getProperty(DISPATCHED_NODE, Node.class);
         // exc.timeResSent will be overridden later as exc really
         // completes, but to collect the statistics we use the current time
         exc.setTimeResSent(System.currentTimeMillis());
@@ -214,7 +228,7 @@ public class LoadBalancingInterceptor extends AbstractInterceptor {
         Session s = getSession(sessionId);
         if (s == null)
             log.debug("no session found for id {}", sessionId);
-        if (s == null || s.getNode().isDown()) {
+        if (s == null || !s.getNode().canServeExistingSessions()) {
             log.debug("assigning new node for session id {}", sessionId
                                                               + (s != null ? " (old node was " + s.getNode() + ")" : ""));
             balancer.addSession2Cluster(sessionId, BalancerUtil.getSingleClusterNameOrDefault(balancer), strategy.dispatch(this, exc));
