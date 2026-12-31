@@ -26,9 +26,12 @@ import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.predic8.membrane.core.util.InvalidContentType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -492,6 +495,56 @@ public class ValidatorInterceptorTest {
 
         final var e = assertThrows(ConfigurationException.class, () -> interceptor.init(router));
         assertTrue(e.getMessage().contains("requireBoundHeaders"), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsRequestWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleRequest.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleResponse.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsRequestWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsRequestWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    private ValidatorInterceptor createSchematronValidatorInterceptor() {
+        final var interceptor = new ValidatorInterceptor();
+        interceptor.setResourceResolver(new ResolverMap());
+        interceptor.setSchematron("classpath:/validation/order.sch");
+        interceptor.init(router);
+        return interceptor;
     }
 
     private ValidatorInterceptor createSchemaValidatorInterceptor(String schema) {

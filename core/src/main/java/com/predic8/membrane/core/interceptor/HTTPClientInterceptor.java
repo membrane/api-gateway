@@ -148,6 +148,10 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         } catch (MalformedURLException e) {
+            if (isBackendMissingInConfiguration(exc)) {
+                createNoTargetResponse(exc);
+                return ABORT;
+            }
             log.info("Malformed URL. Requested path is: {} {}", escapeControlCharsForLog(exc.getRequest().getUri()), escapeControlCharsForLog(e.getMessage()));
             log.debug("", e);
             user(router.getConfiguration().isProduction(), getDisplayName())
@@ -244,6 +248,29 @@ public class HTTPClientInterceptor extends AbstractInterceptor {
                     .buildAndSetResponse(exc);
             return ABORT;
         }
+    }
+
+    /**
+     * To be called if the destination is malformed. Its host comes from the target or the flow, since
+     * RuleMatchingInterceptor reduces the URI of the request to its path. So the configuration is wrong and not the
+     * request, e.g. because there is no target. That is different for a forward proxy, which is no AbstractServiceProxy,
+     * and for a target with an expression: there the host can come from the request.
+     */
+    private boolean isBackendMissingInConfiguration(Exchange exc) {
+        return exc.getProxy() instanceof AbstractServiceProxy asp && !asp.getTarget().isUrlIsTemplate();
+    }
+
+    private void createNoTargetResponse(Exchange exc) {
+        final var msg = "The flow of %s ended without a response, and the destination '%s' is not a complete URL to send the request to. End the flow with 'return', configure a 'target' with a 'url' or 'host', or set a 'destination' with a complete URL. If an internal API is called, check its flow and target as well."
+                .formatted(exc.getProxy().getName(), uriForLog(getDestination(exc)));
+        log.warn(msg);
+        internal(router.getConfiguration().isProduction(), getDisplayName())
+                .title("No target configured")
+                .addSubSee("no-target")
+                .internal("proxy", exc.getProxy().getName())
+                .internal("url", uriForLog(exc.getRequest().getUri()))
+                .detail(msg)
+                .buildAndSetResponse(exc);
     }
 
     // Used to update the httpClientConfig in tests

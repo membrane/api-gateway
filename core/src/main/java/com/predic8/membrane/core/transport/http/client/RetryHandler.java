@@ -228,6 +228,13 @@ public class RetryHandler {
 
     private boolean shouldAbortRetries(Exchange exc, Exception e, String dest, int attempt) {
         log.debug("Checking if call should abort immediately. Exception {}", e.getMessage());
+        // Whoever cancelled the call does not want another attempt, whatever the exception is: interrupting a virtual
+        // thread closes the socket it is blocked on, and waiting for an HTTP/2 response throws an InterruptedException,
+        // which clears the interrupt flag.
+        if (e instanceof InterruptedException || Thread.currentThread().isInterrupted()) {
+            log.debug("Call to {} was interrupted.", dest);
+            return true;
+        }
         // The request body could not be read, e.g. the client stopped sending or it exceeded a limit. Its
         // failure is recorded, so another attempt would only send the request header fields again.
         if (e instanceof ReadingBodyException rbe && rbe.belongsTo(exc.getRequest())) {

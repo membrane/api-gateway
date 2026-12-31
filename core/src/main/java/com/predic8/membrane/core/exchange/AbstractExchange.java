@@ -340,17 +340,29 @@ public abstract class AbstractExchange {
 	/**
 	 * @return the URL the request was sent to. Before it was sent, the first of the
 	 *         {@link #getDestinations() destinations} if it is an absolute URL, otherwise the {@link #getServer() server}.
-	 *         Null if Membrane answered without sending it.
+	 *         For a CONNECT request host and port, without a scheme.
+	 *         Null if Membrane answered without sending it, or if the destination names no host.
 	 */
 	public String getTargetUrl() {
 		if (usedDestination != null)
-			return usedDestination;
+			return isAbsoluteUrl(usedDestination) || isConnect() ? usedDestination : null;
 		// Answered by Membrane itself, e.g. a cache hit or a rejected request: the destinations were never called.
 		if (getResponse() != null)
 			return null;
-		if (!destinations.isEmpty() && destinations.getFirst() != null && destinations.getFirst().contains("://"))
+		if (!destinations.isEmpty() && destinations.getFirst() != null && isAbsoluteUrl(destinations.getFirst()))
 			return destinations.getFirst();
 		return getServer();
+	}
+
+	/**
+	 * Looks only at the start of the destination: the query of a path can contain a URL, too.
+	 */
+	private static boolean isAbsoluteUrl(String destination) {
+		return getSchemeAndAuthority(destination).contains("://");
+	}
+
+	private boolean isConnect() {
+		return getRequest() != null && getRequest().isCONNECTRequest();
 	}
 
 	/**

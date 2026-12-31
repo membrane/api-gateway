@@ -354,7 +354,8 @@ public class ConsistentVersionNumbers {
 			s.filter(Files::isRegularFile)
 					.filter(p -> {
 						String n = p.getFileName().toString();
-						return n.equals("run-docker.sh") || n.equals("run-docker.cmd");
+						// Also variants such as run-docker-jms.sh
+						return n.matches("run-docker(-[a-z0-9]+)*\\.(sh|cmd)");
 					})
 					.filter(p -> !p.toString().contains(File.separator + "target" + File.separator))
 					.forEach(p -> {

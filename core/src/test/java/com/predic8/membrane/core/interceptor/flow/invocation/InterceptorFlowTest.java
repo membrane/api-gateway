@@ -202,4 +202,44 @@ public class InterceptorFlowTest extends AbstractInterceptorFlowTest {
     void global() throws Exception {
         assertFlow(">b?b<a",GLOBAL(ABORT(A),B),ABORT);
     }
+
+    @Test
+    void chain() throws Exception {
+        assertFlow(">a>b>c<c<b<a", A, CHAIN(B, C));
+    }
+
+    @Test
+    void chainWhenAborted() throws Exception {
+        assertFlow(">a>b>c?c?b?a", A, CHAIN(B, C), ABORT);
+    }
+
+    @Test
+    void chainWhenAbortedInResponse() throws Exception {
+        assertFlow(">a>b>c?c?b?a", A, CHAIN(B, C), RESPONSE(ABORT));
+    }
+
+    @Test
+    void chainChildAbortsUnwindsOnce() throws Exception {
+        assertFlow(">a>b?b?a", A, CHAIN(B, ABORT, C), D);
+    }
+
+    @Test
+    void abortInChain() throws Exception {
+        assertFlow(">a>c?c<b?a", A, CHAIN(ABORT(B), C), ABORT);
+    }
+
+    @Test
+    void timeWhenAborted() throws Exception {
+        assertFlow(">a>b>c?c?b?a", A, TIME(B, C), ABORT);
+    }
+
+    @Test
+    void timeWhenAbortedInResponse() throws Exception {
+        assertFlow(">a>b>c?c?b?a", A, TIME(B, C), RESPONSE(ABORT));
+    }
+
+    @Test
+    void timeChildAbortsUnwindsOnce() throws Exception {
+        assertFlow(">a>b?b?a", A, TIME(B, ABORT, C), D);
+    }
 }
