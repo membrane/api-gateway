@@ -29,6 +29,7 @@ import java.net.*;
 
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
+import static com.predic8.membrane.core.util.NetworkTestUtil.*;
 import static io.restassured.RestAssured.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -125,8 +126,9 @@ public class ReverseProxyingInterceptorTest {
 
 	@Test
 	void flowOfApiWithoutTargetRunsIfDestinationHeaderNamesTheGateway() throws Exception {
+		final var port = freePort();
 		final var api = new APIProxy();
-		api.setKey(new APIProxyKey(2000));
+		api.setKey(new APIProxyKey(port));
 		api.getFlow().add(new ReturnInterceptor());
 		final var router = new TestRouter();
 		try {
@@ -134,9 +136,9 @@ public class ReverseProxyingInterceptorTest {
 			router.start();
 
 			given()
-				.header(DESTINATION, "http://localhost:2000/self/new")
+				.header(DESTINATION, "http://localhost:%d/self/new".formatted(port))
 			.when()
-				.get("http://localhost:2000/self")
+				.get("http://localhost:%d/self".formatted(port))
 			.then()
 				.statusCode(200);
 		} finally {
