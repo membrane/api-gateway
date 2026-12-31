@@ -58,6 +58,7 @@ public class InternalProxy extends AbstractServiceProxy implements NotPortOpenin
 
     @Override
     public void init() {
+        super.init();
         ((InternalProxyKey)key).setServiceName(getName());
 
         if (schedule != null)
