@@ -27,6 +27,7 @@ import java.net.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.*;
 import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
@@ -48,7 +49,12 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (!isTargetInternal(exchange))
             return CONTINUE;
 
-        Proxy currentProxy = exchange.getProxy(); // Store current rule (non- "internal://..." rule )
+        Proxy currentProxy = exchange.getProxy(); // Store current rule (an internal API if it was started by a schedule)
+
+        if (hasOwnTargetSettings(currentProxy)) {
+            exchange.getProperties().remove(SSL_CONTEXT);
+            exchange.getProperties().remove(SNI_SERVER_NAME);
+        }
 
         Outcome outcome;
         try {
@@ -110,7 +116,12 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
     private @Nullable Outcome routeService(Exchange exchange) throws Exception {
         AbstractServiceProxy service = getRuleByDest(exchange);
         final var serviceName = getAuthority(exchange.getDestinations().getFirst());
+        // Read before assignRule() replaces them
+        final var callerSslContext = exchange.getProperty(SSL_CONTEXT);
+        final var callerServerName = exchange.getProperty(SNI_SERVER_NAME);
         RuleMatchingInterceptor.assignRule(exchange, service);
+        if (service.getTargetSSL() != null)
+            setOrRemoveProperty(exchange, SNI_SERVER_NAME, service.getTargetSSL().getServerName());
         updateRequestPath(exchange);
         // The caller may have set an unmodifiable list, but plugins change the list in place
         exchange.setDestinations(new ArrayList<>(exchange.getDestinations()));
@@ -122,9 +133,27 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             return outcome;
         }
         if (isTargetInternal(exchange)) {
+            if (hasOwnTargetSettings(service)) {
+                setOrRemoveProperty(exchange, SSL_CONTEXT, callerSslContext);
+                setOrRemoveProperty(exchange, SNI_SERVER_NAME, callerServerName);
+            }
             return routeService(exchange); // Service calls service, so continue recursively
         }
         return outcome;
+    }
+
+    /**
+     * The ssl of an internal API is only for its own backend. The ssl of other APIs is passed on to the next API.
+     */
+    private static boolean hasOwnTargetSettings(Proxy proxy) {
+        return proxy instanceof InternalProxy api && api.getTargetSSL() != null;
+    }
+
+    private static void setOrRemoveProperty(Exchange exchange, String key, @Nullable Object value) {
+        if (value != null)
+            exchange.setProperty(key, value);
+        else
+            exchange.getProperties().remove(key);
     }
 
     /**

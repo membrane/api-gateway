@@ -93,7 +93,7 @@ public class MessageAnalyser extends AbstractInterceptor {
         ExtractedData data = null;
         try {
             data = analyse(exc.getRequest());
-        } catch (InvalidContentTypeException e) {
+        } catch (MessageException e) {
 			throw e;
         } catch (Exception e) {
 			log.error("Could not analyse request.", e);
@@ -124,7 +124,7 @@ public class MessageAnalyser extends AbstractInterceptor {
         ExtractedData data = null;
         try {
             data = analyse(exc.getResponse());
-        } catch (InvalidContentTypeException e) {
+        } catch (MessageException e) {
             throw e;
         } catch (Exception e) {
             log.error("Could not analyse response.", e);
@@ -153,7 +153,7 @@ public class MessageAnalyser extends AbstractInterceptor {
 
 		ExtractedData res = new ExtractedData();
 
-		if (msg.isBodyEmpty() && !msg.isXML()) {
+		if (msg.isEmptyOnceRead()) {
 			return res;
 		}
 

@@ -74,7 +74,7 @@ public class SoapOperationExtractor extends AbstractInterceptor {
 
 	private Outcome handleRequestInternal(Exchange exc) throws IOException, XMLStreamException {
 
-		if (exc.getRequest().isBodyEmpty() && !exc.getRequest().isXML()) {
+		if (exc.getRequest().isEmptyOnceRead()) {
 			return CONTINUE;
 		}
 

@@ -13,15 +13,23 @@
    limitations under the License. */
 package com.predic8.membrane.servlet.config.spring;
 
+import org.springframework.beans.factory.xml.XmlBeanDefinitionReader;
 import org.springframework.web.context.support.XmlWebApplicationContext;
 
 import com.predic8.membrane.core.config.spring.BaseLocationApplicationContext;
+import com.predic8.membrane.core.config.spring.ConfigurationDocumentLoader;
 
 public class BaseLocationXmlWebApplicationContext extends XmlWebApplicationContext implements BaseLocationApplicationContext {
 
 	@Override
 	public String getBaseLocation() {
 		return getConfigLocations()[0];
+	}
+
+	@Override
+	protected void initBeanDefinitionReader(XmlBeanDefinitionReader reader) {
+		super.initBeanDefinitionReader(reader);
+		reader.setDocumentLoader(new ConfigurationDocumentLoader());
 	}
 
 }

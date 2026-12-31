@@ -18,8 +18,11 @@ package com.predic8.membrane.core.interceptor.beautifier;
 import com.fasterxml.jackson.databind.*;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.util.*;
 import org.jetbrains.annotations.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.net.*;
 import java.nio.charset.*;
@@ -112,6 +115,54 @@ class BeautifierInterceptorTest {
         assertFalse(xmlExc.getRequest().getBody().toString().contains("\n"));
         interceptor.handleRequest(xmlExc);
         assertTrue(xmlExc.getRequest().getBody().toString().contains("\n"));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyGzipRequestIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(interceptor);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyGzipResponseIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(interceptor);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void undecodableBodyIsPassedOnUntouched(UndecodableBody undecodable) throws Exception {
+        undecodable.applyTo(response, "<foo/>");
+        final var body = response.getBody().getContent();
+        jsonExc.setResponse(response);
+
+        assertEquals(CONTINUE, interceptor.handleResponse(jsonExc));
+        assertArrayEquals(body, response.getBody().getContent());
+        assertEquals("gzip", response.getHeader().getContentEncoding());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void bodyWithInvalidContentTypeIsPassedOnUntouched(InvalidContentType contentType) {
+        response.setBodyContent(xml);
+        jsonExc.setResponse(contentType.applyTo(response));
+
+        assertEquals(CONTINUE, interceptor.handleResponse(jsonExc));
+        assertArrayEquals(xml, response.getBody().getContent());
+    }
+
+    /**
+     * The JSON parser does not read behind the document. The body must not be replaced with the part that
+     * arrived, or the receiver takes it for complete.
+     */
+    @ParameterizedTest
+    @EnumSource
+    void brokenOffChunkedBodyIsNotReplaced(BrokenOffChunkedBody brokenOff) {
+        brokenOff.applyTo(response, "{\"a\":1}").getHeader().setContentType(APPLICATION_JSON);
+        jsonExc.setResponse(response);
+
+        assertEquals(CONTINUE, interceptor.handleResponse(jsonExc));
+        assertThrows(ReadingBodyException.class, () -> response.getBody().getContent());
     }
 
     @Nested
