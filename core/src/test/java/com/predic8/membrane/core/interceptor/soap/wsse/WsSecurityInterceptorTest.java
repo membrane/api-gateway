@@ -16,9 +16,11 @@ package com.predic8.membrane.core.interceptor.soap.wsse;
 import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider;
 import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider.UserConfig;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.predic8.membrane.core.util.InvalidContentType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
@@ -600,6 +602,18 @@ class WsSecurityInterceptorTest extends AbstractWsSecurityTest {
         assertEquals(CONTINUE, securingInitialized(new TimestampSecurePart()).handleRequest(exchange));
 
         assertEquals(0, parseBody().getElementsByTagNameNS(XENC_NS, "EncryptedKey").getLength());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(securingInitialized(new TimestampSecurePart()), SOAP_BODY);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(securingInitialized(new TimestampSecurePart()), SOAP_BODY);
     }
 
     private WsSecurityInterceptor securingInitialized(SecurePart... parts) {

@@ -23,11 +23,14 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.InvalidContentType;
 import org.apache.commons.fileupload.MultipartStream;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -224,11 +227,14 @@ class XOPReconstitutorTest {
                 () -> reconstitutor.getReconstitutedMessage(response));
     }
 
-    @Test
-    void unparsableContentTypeFallsBackToOriginalStream() throws IOException {
-        final var response = response("{}", UNPARSABLE_CONTENT_TYPE);
+    @ParameterizedTest
+    @EnumSource
+    void reconstituteIfNecessaryRejectsInvalidContentType(InvalidContentType contentType) {
+        final var response = contentType.applyTo(response("<a/>", "text/xml"));
 
-        assertEquals("{}", IOUtils.toString(reconstitutor.reconstituteIfNecessary(response), UTF_8));
+        final var e = assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
+                () -> reconstitutor.reconstituteIfNecessary(response));
+        assertTrue(e.belongsTo(response));
     }
 
     /**
@@ -267,7 +273,7 @@ class XOPReconstitutorTest {
     }
 
     // -------------------------------------------------------------------------
-    // Fallback behaviour — reconstituteIfNecessary never throws
+    // Fallback behaviour — reconstituteIfNecessary only throws for an invalid Content-Type
     // -------------------------------------------------------------------------
 
     @Test
