@@ -14,25 +14,34 @@
 package com.predic8.membrane.core.interceptor.administration;
 
 import com.predic8.membrane.core.exchangestore.LimitedMemoryExchangeStore;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.rest.QueryParameter;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.transport.http.HttpClient;
+import com.predic8.membrane.core.transport.http.client.HttpClientConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.http.Header.*;
+import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.SPRING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AdminRESTInterceptorTest {
@@ -143,6 +152,52 @@ class AdminRESTInterceptorTest {
         final var detail = new ObjectMapper().readTree(interceptor.getExchange(params("/admin/rest/exchanges/" + exc.getId(), "/admin/rest/exchanges/(-?\\d+)"), "").getBodyAsStringDecoded());
         assertEquals("http://node2.example.com:8080", detail.get("target").asText());
         assertEquals("http://node2.example.com:8080/orders?token=secret", detail.get("targetUrl").asText());
+    }
+
+    /**
+     * The destination of an API without a target is only the path and query of the request, so the client has no
+     * host to connect to.
+     */
+    @Test
+    void callWithoutTargetHasNone() throws Exception {
+        final var exchange = failingCall("/foo?x=1");
+
+        assertTrue(exchange.get("target").isNull(), exchange.toString());
+        assertTrue(exchange.get("targetUrl").isNull(), exchange.toString());
+    }
+
+    @Test
+    void failedConnectionKeepsTheTarget() throws Exception {
+        // Bound but not listening, so nothing else can take the port. Depending on the platform a connection is
+        // refused or times out.
+        try (final var reserved = new Socket()) {
+            reserved.bind(new InetSocketAddress("127.0.0.1", 0));
+            final var target = "http://127.0.0.1:" + reserved.getLocalPort();
+
+            final var exchange = failingCall(target + "/foo?x=1");
+
+            assertEquals(target, exchange.get("target").asText());
+            assertEquals(target + "/foo?x=1", exchange.get("targetUrl").asText());
+        }
+    }
+
+    /**
+     * @return the details of a call to the destination, which must not be reachable
+     */
+    private JsonNode failingCall(String destination) throws Exception {
+        final var exc = get("/foo?x=1").buildExchange();
+        exc.setProxy(orderApi());
+        exc.setDestinations(List.of(destination));
+        final var config = new HttpClientConfiguration();
+        config.getConnection().setTimeout(200);
+        config.getRetryHandler().setRetries(0);
+        try (final var client = new HttpClient(config)) {
+            assertThrows(IOException.class, () -> client.call(exc));
+        }
+        exc.setResponse(Response.internalServerError().build());
+        store.snap(exc, REQUEST);
+
+        return new ObjectMapper().readTree(interceptor.getExchange(params("/admin/rest/exchanges/" + exc.getId(), "/admin/rest/exchanges/(-?\\d+)"), "").getBodyAsStringDecoded());
     }
 
     private static ServiceProxy orderApi() {
