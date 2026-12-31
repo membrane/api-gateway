@@ -51,20 +51,48 @@ public enum UndecodableBody {
     TRUNCATED_GZIP {
         @Override
         byte[] encode(String body) throws IOException {
-            final var compressed = new ByteArrayOutputStream();
-            try (final var gzip = new GZIPOutputStream(compressed)) {
-                gzip.write(body.getBytes(UTF_8));
-            }
-            return Arrays.copyOf(compressed.toByteArray(), compressed.size() / 2);
+            return truncatedGzip(body);
+        }
+    },
+
+    /** Fails while the XOP package is reassembled, i.e. before the parser gets a stream. */
+    TRUNCATED_GZIP_XOP {
+        @Override
+        byte[] encode(String body) throws IOException {
+            return truncatedGzip("""
+                    --xop\r
+                    Content-Type: application/xop+xml; charset=UTF-8; type="text/xml"\r
+                    Content-ID: <root@example.com>\r
+                    \r
+                    %s\r
+                    --xop--\r
+                    """.formatted(body));
+        }
+
+        @Override
+        String contentType() {
+            return "multipart/related; type=\"application/xop+xml\"; boundary=xop; start=\"<root@example.com>\"";
         }
     };
 
     abstract byte[] encode(String body) throws IOException;
 
+    String contentType() {
+        return TEXT_XML_UTF8;
+    }
+
+    private static byte[] truncatedGzip(String body) throws IOException {
+        final var compressed = new ByteArrayOutputStream();
+        try (final var gzip = new GZIPOutputStream(compressed)) {
+            gzip.write(body.getBytes(UTF_8));
+        }
+        return Arrays.copyOf(compressed.toByteArray(), compressed.size() / 2);
+    }
+
     /** Replaces the body of the message with the undecodable form of the given one. */
     public <T extends Message> T applyTo(T message, String body) throws IOException {
         message.setBodyContent(encode(body));
-        message.getHeader().setContentType(TEXT_XML_UTF8);
+        message.getHeader().setContentType(contentType());
         message.getHeader().setValue(CONTENT_ENCODING, "gzip"); // after setBodyContent(), which removes it
         return message;
     }
