@@ -46,6 +46,7 @@ import java.util.HashSet;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.apache.commons.codec.binary.Base64.encodeBase64;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 /**
  * Reassemble a multipart XOP message (see
@@ -62,17 +63,19 @@ public class XOPReconstitutor {
 	 * @return the reassembled body of an XOP package, or the decoded body as it is if the message is not
 	 * XOP or cannot be reassembled
 	 * @throws InvalidContentTypeException if there are several Content-Type fields or the field cannot be
-	 * parsed. It is unknown then whether the message is XOP, so there is no body to fall back to. Callers
-	 * must pass it on instead of treating it as a verdict on the content.
+	 * parsed. It is unknown then whether the message is XOP, so there is no body to fall back to.
+	 * @throws ReadingBodyException if the body cannot be read or decoded. Callers must pass both exceptions
+	 * on instead of treating them as a verdict on the content.
 	 */
 	public InputStream reconstituteIfNecessary(Message message) {
 		try {
 			Message reconstitutedMessage = getReconstitutedMessage(message);
 			if (reconstitutedMessage != null)
 				return reconstitutedMessage.getBodyAsStream();
-		} catch (InvalidContentTypeException e) {
-			throw e;
 		} catch (MessageException e) {
+			// Only a broken package leaves a body to fall back to.
+			if (throwableOfType(e, XopReassemblyException.class) == null)
+				throw e;
 			// Invalid input from the sender; already logged where it is detected.
 			log.debug("Falling back to the original body.", e);
 		} catch (Exception e) {

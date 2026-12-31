@@ -13,8 +13,12 @@
    limitations under the License. */
 package com.predic8.membrane.core.http;
 
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -139,6 +143,38 @@ class MessageTest {
     void isEncodedOnlyWithACoding() throws Exception {
         assertTrue(requestWithContentEncoding("", "unknown").isEncoded());
         assertFalse(requestWithContentEncoding(",", "").isEncoded());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyBodyIsEmptyOnceRead(EmptyGzipBody empty) {
+        assertTrue(empty.applyTo(Response.ok().build()).isEmptyOnceRead());
+    }
+
+    @Test
+    void isBodyEmptyDoesNotReadTheBody() {
+        final var response = EmptyGzipBody.CHUNKED.applyTo(Response.ok().build());
+
+        assertFalse(response.isBodyEmpty());
+        assertFalse(response.getBody().isRead());
+    }
+
+    /** The empty content is encoded, so there is something to decode. */
+    @Test
+    void encodedEmptyContentIsNotEmpty() throws Exception {
+        final var response = Response.ok().build();
+        response.setBodyContent(gzip(""));
+        response.getHeader().setValue("Content-Encoding", "gzip");
+
+        assertFalse(response.isEmptyOnceRead());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void brokenOffBodyIsNotReportedAsEmpty(BrokenOffChunkedBody brokenOff) {
+        final var response = brokenOff.applyTo(Response.ok().build(), "<foo/>");
+
+        assertThrows(ReadingBodyException.class, response::isEmptyOnceRead);
     }
 
     private static Message requestWithContentEncoding(String... fieldLines) throws URISyntaxException {
