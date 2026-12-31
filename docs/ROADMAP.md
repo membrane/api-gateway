@@ -296,6 +296,19 @@
   - Story: 7.8 can validate SOAP header blocks (#3582) but leaves it off by default, so an update does not start rejecting messages whose headers passed before. With `bound`, the header blocks the WSDL binds with `soap:header` and `soap:headerfault` are validated against the WSDL's schemas.
   - **Breaking**: a message with an invalid bound header block is rejected. Name `headers: none` in the release notes as the way to keep the old behavior.
   - Change the default of the `headers` field and `@default` of `setHeaders` in `ValidatorInterceptor`, and of the `WSDLValidator` constructors without a `HeaderValidation` parameter.
+- OpenAPI: map the matched base path to the base path of the backend server
+  - Story: the `servers` of an OpenAPI are alternatives for the same API, so with `/public` and `https://backend.example/v1`, `/public/pets` and `https://backend.example/v1/pets` are the same operation. An `api` without a `target` accepts requests under the base path of every server, but `OpenAPIInterceptor.setDestinationsFromOpenAPI` takes only scheme, host and port from the server URL and appends the request URI unchanged. `/public/pets` is forwarded to `https://backend.example/public/pets`. Forwarding is only right if the matched base path is also that of the backend.
+  - Affected:
+    - relative and absolute servers with different paths (answered every request with 500 before #4098)
+    - several absolute servers with different paths: with `https://a.example/v1` and `https://b.example/v2`, a request to `/v1/pets` can go to `https://b.example/v1/pets`
+    - `rewrite.basePath`: with `/boutique` for `http://localhost:3000/store`, the backend gets `/boutique/products`
+  - The validator knows only one base path, that of the first server or `rewrite.basePath` (`@TODO` in `OpenAPIValidator.init`). With validation, requests under the base path of any other server get a 404.
+  - Idea: `handleRequest` already determines the matched base path. Replace it with the path of each absolute server when building the destinations, and match the paths of the OpenAPI relative to the matched base path in the validator.
+  - Security: base paths are matched in routing form (`toRoutingPath`), but the raw URI is forwarded. Cutting the prefix off the raw URI by length is wrong for `//public/pets`, `/public;x=1/pets` or encoded characters. The path that is validated and the path the backend gets must select the same operation. Keep the query string and the encoding of the remaining path.
+  - To decide: whether `rewrite.basePath` maps back to the path of the server URL as well, or keeps forwarding the rewritten path.
+  - Tests: different base paths for relative + absolute and for several absolute servers, in both orders, with and without validation; `rewrite.basePath`; the URI forms above.
+  - **Breaking**: backends that expect the incoming base path get the one from the server URL. For `rewrite.basePath`, today's behavior is documented in `tutorials/openapi/40-Explicit-Rewrite.apis.yaml`, which has to change with it.
+  - Related: "Resolve the backend URL (destination) late", #4099 (server URL without a leading slash).
 - To discuss: make the regex engine a swappable component, with RE2/J or a comparable linear-time engine as the default
   - Story: configured regular expressions run on `java.util.regex`, which backtracks. Overlapping quantifiers can take quadratic or worse time on crafted requests (ReDoS). Today the operator has to avoid such patterns, see https://www.membrane-api.io/security/membrane-redos-protection.html.
   - A linear-time engine such as RE2/J (`com.google.re2j`, 114 KB, no dependencies) rules this out whatever the pattern.
