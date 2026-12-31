@@ -221,6 +221,10 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
         exc.getRequest().setUri(
                 getURI(exc).replaceAll(mapping.regex, mapping.soapURI));
 
+        // A target with a url has no host to build a destination from, it already names the endpoint
+        if (((AbstractServiceProxy) exc.getProxy()).getTargetHost() == null)
+            return;
+
         String newDestination = getNewDestination(exc);
         exc.getDestinations().clear();
         exc.getDestinations().add(newDestination);

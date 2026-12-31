@@ -109,11 +109,14 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      */
     private @Nullable Outcome routeService(Exchange exchange) throws Exception {
         AbstractServiceProxy service = getRuleByDest(exchange);
+        final var serviceName = getAuthority(exchange.getDestinations().getFirst());
         RuleMatchingInterceptor.assignRule(exchange, service);
         updateRequestPath(exchange);
+        // The caller may have set an unmodifiable list, but plugins change the list in place
+        exchange.setDestinations(new ArrayList<>(exchange.getDestinations()));
         Outcome outcome = callInterceptors(exchange, service.getFlow());
-        exchange.getDestinations().clear();
-        exchange.getDestinations().add(getTargetAsUri(exchange, service));
+        if (!hasFlowChosenBackend(exchange, serviceName))
+            exchange.setDestinations(new ArrayList<>(List.of(getTargetAsUri(exchange, service))));
         if (outcome == ABORT || outcome == RETURN) {
             return outcome;
         }
@@ -157,6 +160,17 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         return CONTINUE;
     }
 
+    /**
+     * During its flow, a service sees the internal:// destination it was called with, because plugins take the request
+     * path from there. A path alone, or another path of the same service, is no backend: the target is used then.
+     */
+    private boolean hasFlowChosenBackend(Exchange exchange, String serviceName) {
+        final var destinations = exchange.getDestinations();
+        if (destinations.isEmpty() || destinations.getFirst().startsWith("/"))
+            return false;
+        return !isTargetInternal(exchange) || !getAuthority(destinations.getFirst()).equals(serviceName);
+    }
+
     private boolean isTargetInternal(Exchange exc) {
         return exc.getDestinations().getFirst().startsWith("internal:");
     }
@@ -195,7 +209,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         }
     }
 
-    private static @Nullable String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {
+    private static @NotNull String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {
         if (service.getTargetURL() != null) {
             return service.getTargetURL();
         }
