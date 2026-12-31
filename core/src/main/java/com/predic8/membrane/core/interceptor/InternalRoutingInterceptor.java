@@ -182,6 +182,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                 getFlowController().setErrorResponse(exchange, interceptor.getDisplayName(), Flow.REQUEST, e);
                 recordAbortionReason(exchange, e);
                 return ABORT;
+            } catch (Error e) {
+                // Abort instead of letting it escape, so that the abort handlers release their resources.
+                log.warn("Error from interceptor {}. Aborting.", interceptor.getDisplayName(), e);
+                recordAbortionReason(exchange, e);
+                return ABORT;
             }
         }
         return CONTINUE;
