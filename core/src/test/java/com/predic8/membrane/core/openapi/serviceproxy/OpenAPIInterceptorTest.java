@@ -16,16 +16,24 @@
 
 package com.predic8.membrane.core.openapi.serviceproxy;
 
+import com.predic8.membrane.core.config.security.KeyStore;
+import com.predic8.membrane.core.config.security.SSLParser;
+import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
 import com.predic8.membrane.core.openapi.OpenAPIValidator;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.transport.http.HttpClient;
+import com.predic8.membrane.core.transport.ssl.StaticSSLContext;
 import com.predic8.membrane.core.util.URIFactory;
+import io.swagger.v3.oas.models.servers.Server;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,11 +42,24 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.net.ssl.ExtendedSSLSession;
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SNIServerName;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.net.ServerSocket;
 import java.util.*;
 
+import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
+import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
 import static com.predic8.membrane.core.http.Header.ALLOW;
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.http.Request.put;
 import static com.predic8.membrane.core.http.ThrowingInputStream.closedChannel;
@@ -52,6 +73,10 @@ import static com.predic8.membrane.core.openapi.util.OpenAPITestUtils.getMapFrom
 import static com.predic8.membrane.core.util.ProblemDetailsTestUtil.parse;
 import static com.predic8.membrane.test.TestAppender.captureLog;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
+import static java.net.InetAddress.getLoopbackAddress;
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.util.concurrent.CompletableFuture.supplyAsync;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OpenAPIInterceptorTest {
@@ -370,6 +395,101 @@ class OpenAPIInterceptorTest {
         urls.add("https://localhost:5000/foo/boo");
 
         assertEquals(urls, exc.getDestinations());
+    }
+
+    /**
+     * The backend selects its certificate by the SNI of the TLS handshake, so it has to be the host of the connection.
+     */
+    @Test
+    void sniIsHostOfTheServerThatIsCalled() throws Exception {
+        try (final var backend = createTlsBackend()) {
+            final var exc = get("/foo/boo").buildExchange();
+
+            assertEquals(CONTINUE, createInterceptor(backendUrl(backend), "https://other.example.com/foo").handleRequest(exc));
+
+            assertEquals(List.of(new SNIHostName("localhost")), callAndGetSni(backend, exc));
+        }
+    }
+
+    @Test
+    void sniIsHostOfTheDestinationChosenInTheFlow() throws Exception {
+        try (final var backend = createTlsBackend()) {
+            final var exc = get("/foo/boo").buildExchange();
+            final var destination = new DestinationInterceptor();
+            destination.setUrl(backendUrl(backend));
+
+            assertEquals(CONTINUE, createInterceptor("https://other.example.com/foo").handleRequest(exc));
+            assertEquals(CONTINUE, destination.handleRequest(exc));
+
+            assertEquals(List.of(new SNIHostName("localhost")), callAndGetSni(backend, exc));
+        }
+    }
+
+    /**
+     * The dispatcher sets the serverName configured in the ssl of a target without host and url before the OpenAPI is evaluated.
+     */
+    @Test
+    void configuredSniIsKept() throws Exception {
+        try (final var backend = createTlsBackend()) {
+            final var exc = get("/foo/boo").buildExchange();
+            exc.setProperty(SNI_SERVER_NAME, "configured.example.com");
+
+            assertEquals(CONTINUE, createInterceptor(backendUrl(backend)).handleRequest(exc));
+
+            assertEquals(List.of(new SNIHostName("configured.example.com")), callAndGetSni(backend, exc));
+        }
+    }
+
+    private OpenAPIInterceptor createInterceptor(String... serverUrls) {
+        final var proxy = createProxy(router, specInfo3Servers);
+        proxy.getBasePaths().get("/foo/").getApi().setServers(Arrays.stream(serverUrls).map(url -> new Server().url(url)).toList());
+        final var interceptor = new OpenAPIInterceptor(proxy);
+        interceptor.init(router);
+        return interceptor;
+    }
+
+    private static String backendUrl(ServerSocket backend) {
+        return "https://localhost:%d/foo".formatted(backend.getLocalPort());
+    }
+
+    private static SSLServerSocket createTlsBackend() throws IOException {
+        final var ssl = new SSLParser();
+        ssl.setKeyStore(new KeyStore());
+        ssl.getKeyStore().setLocation("classpath:/ssl-rsa.keystore");
+        ssl.getKeyStore().setKeyPassword("secret");
+        return (SSLServerSocket) new StaticSSLContext(ssl, new ResolverMap(), null).createServerSocket(0, 1, getLoopbackAddress());
+    }
+
+    /**
+     * @return the server names the backend got in the TLS handshake
+     */
+    private static List<SNIServerName> callAndGetSni(SSLServerSocket backend, Exchange exc) throws Exception {
+        final var ssl = new SSLParser();
+        ssl.setTrustStore(new TrustStore());
+        ssl.getTrustStore().setLocation("classpath:/ssl-rsa-pub.keystore");
+        ssl.getTrustStore().setPassword("secret");
+        ssl.setEndpointIdentificationAlgorithm(""); // the certificate was not issued for 'localhost'
+        exc.setProperty(SSL_CONTEXT, new StaticSSLContext(ssl, new ResolverMap(), null));
+
+        backend.setSoTimeout(10_000);
+        final var sni = supplyAsync(() -> answerRequest(backend));
+        try (final var client = new HttpClient()) {
+            client.call(exc);
+        }
+        assertEquals(200, exc.getResponse().getStatusCode());
+        return sni.get(10, SECONDS);
+    }
+
+    private static List<SNIServerName> answerRequest(SSLServerSocket backend) {
+        try (final var socket = (SSLSocket) backend.accept()) {
+            final var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), US_ASCII));
+            //noinspection StatementWithEmptyBody
+            while (!in.readLine().isEmpty()); // up to the end of the header
+            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(US_ASCII));
+            return ((ExtendedSSLSession) socket.getSession()).getRequestedServerNames();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     @Test

@@ -38,7 +38,6 @@ import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.BodyFailureProblems.bodyFailure;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
-import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
 import static com.predic8.membrane.core.http.Header.ALLOW;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
@@ -407,7 +406,6 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
         exc.getDestinations().clear();
         rec.api.getServers().forEach(server -> {
             URL url = getServerUrlFromOpenAPI( server);
-            exc.setProperty(SNI_SERVER_NAME, url.getHost());
             exc.getDestinations().add(getUrlWithoutPath(url) + exc.getRequest().getUri());
         });
     }
