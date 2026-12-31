@@ -15,6 +15,8 @@
 package com.predic8.membrane.core.schedule;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -42,6 +45,7 @@ import java.util.function.IntSupplier;
 import static com.predic8.membrane.core.exchange.ExchangeState.COMPLETED;
 import static com.predic8.membrane.core.exchange.ExchangeState.FAILED;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
@@ -282,6 +286,43 @@ class ScheduleTest {
                 router.stop();
             }
         }
+    }
+
+    /**
+     * The body is read after the flow, so the flow controller does not handle this error.
+     */
+    @Test
+    void errorWhileReadingResponseBodyDoesNotStopLaterCalls() throws Exception {
+        final var router = new TestRouter();
+        final var api = scheduledApi("PT0.1S");
+        final var runs = new AtomicInteger();
+        api.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(final Exchange exc) {
+                runs.incrementAndGet();
+                final var response = Response.ok().build();
+                response.setBody(new Body(failingStream(), 10)); // Without a length it would not be read
+                exc.setResponse(response);
+                return RETURN;
+            }
+        });
+        router.add(api);
+        try {
+            router.start();
+            await(runs::get, 2);
+        } finally {
+            api.destroy();
+            router.stop();
+        }
+    }
+
+    private static InputStream failingStream() {
+        return new InputStream() {
+            @Override
+            public int read() {
+                throw new Error("boom");
+            }
+        };
     }
 
     private static boolean isFinished(final Exchange exc) {

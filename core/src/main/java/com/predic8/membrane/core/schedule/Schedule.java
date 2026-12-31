@@ -85,7 +85,8 @@ public class Schedule {
     }
 
     /**
-     * Runs on the scheduler thread and catches every exception, so that it is logged and later runs still happen.
+     * Runs on the scheduler thread and catches every exception and {@link Error}, so that it is logged and later runs
+     * still happen: the executor drops a task that throws, without logging it.
      */
     private void run(final Router router, final InternalProxy api) {
         if (!api.isActive()) {
@@ -121,6 +122,8 @@ public class Schedule {
         } catch (Exception e) {
             log.warn("Scheduled call of {} failed: {}", api.getName(), escapeControlCharsForLog(e.getMessage()));
             log.debug("Stack trace of the failed scheduled call of {}:", api.getName(), e);
+        } catch (Error e) {
+            log.error("Scheduled call of {} failed.", api.getName(), e);
         }
     }
 
