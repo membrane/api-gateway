@@ -75,14 +75,14 @@ public class PeerFlowControl {
      * @param streamInfo the stream that wants to send, which may differ from this window's stream for the connection window
      * @return the number of bytes reserved, between 1 and {@code wantLength}
      * @throws StreamClosedException if the stream is closed while waiting, as the peer will not grant more window then
-     * @throws IOException if the frame sender stops while waiting, for the same reason
+     * @throws FrameSenderStoppedException if the frame sender stops while waiting, for the same reason
      */
     public synchronized int reserve(int wantLength, StreamInfo streamInfo) throws IOException {
         final var streamId = streamInfo.getStreamId();
         boolean warned = false;
         while (available() <= 0) {
             if (sender.isStopped())
-                throw new IOException("HTTP/2 frame sender stopped while stream %d waited for flow-control window".formatted(streamId));
+                throw new FrameSenderStoppedException("HTTP/2 frame sender stopped while stream %d waited for flow-control window".formatted(streamId));
             if (streamInfo.isClosed())
                 throw new StreamClosedException("HTTP/2 stream %d was closed while it waited for flow-control window".formatted(streamId));
             if (!warned) {
