@@ -22,6 +22,7 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.schedule.Schedule;
@@ -78,6 +79,10 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         // The settings of an internal API are not used for the backend of the next one
         route("chain", null, target("internal://plain-backend", clientSsl("first")));
         internal("plain-backend", target("http://localhost:" + plainPort, null));
+
+        // The flow chooses another backend than the target
+        route("flow-https", null, target("localhost", plainPort, clientSsl(null)), destination("https://localhost:" + tlsPort));
+        route("flow-internal", null, target("localhost", tlsPort, clientSsl(null)), destination("internal://plain-backend"));
 
         // Without own settings, the ones of the calling API are used
         route("caller", clientSsl(null), target("localhost", tlsPort, null));
@@ -169,6 +174,8 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
             "url,           tls",
             "url-http,      tls",
             "chain,         plain",
+            "flow-https,    tls",
+            "flow-internal, plain",
             "caller,        tls",
             "caller-chain,  tls",
             "regular,       tls",
@@ -236,6 +243,12 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         final var ssl = new SSLParser();
         ssl.setKeyStore(keyStore);
         return ssl;
+    }
+
+    private static Interceptor destination(String url) {
+        final var destination = new DestinationInterceptor();
+        destination.setUrl(url);
+        return destination;
     }
 
     private static Interceptor serverName() {

@@ -24,9 +24,8 @@ import com.predic8.membrane.core.exchange.AbstractExchange;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.DispatchingInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
-import com.predic8.membrane.core.proxies.AbstractServiceProxy;
-import com.predic8.membrane.core.proxies.SSLableProxy;
 import com.predic8.membrane.core.util.xml.parser.HardenedStaxInputFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,10 +65,17 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public class REST2SOAPInterceptor extends SOAPRESTHelper {
 
     private static final Logger log = LoggerFactory.getLogger(REST2SOAPInterceptor.class.getName());
+    private final DispatchingInterceptor dispatching = new DispatchingInterceptor();
     private List<Mapping> mappings = new ArrayList<>();
 
     public REST2SOAPInterceptor() {
         name = "rest 2 soap gateway";
+    }
+
+    @Override
+    public void init() {
+        super.init();
+        dispatching.init(router);
     }
 
     @Override
@@ -95,7 +101,8 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
 
         modifyRequest(exc, mapping);
 
-        return CONTINUE;
+        // Computes the destination again from the target and the new request URI
+        return dispatching.handleRequest(exc);
     }
 
     @Override
@@ -186,7 +193,7 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
         header.setContentType(isSOAP12(exc) ? APPLICATION_SOAP_XML : TEXT_XML_UTF8);
 
         exc.setProperty("mapping", mapping);
-        setServiceEndpoint(exc, mapping);
+        exc.getRequest().setUri(getURI(exc).replaceAll(mapping.regex, mapping.soapURI));
     }
 
     private boolean isSOAP12(AbstractExchange exc) {
@@ -215,32 +222,6 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
     private void setJSONContentType(Header header) {
         header.removeFields(CONTENT_TYPE);
         header.setContentType(APPLICATION_JSON_UTF8);
-    }
-
-    private void setServiceEndpoint(AbstractExchange exc, Mapping mapping) {
-        exc.getRequest().setUri(
-                getURI(exc).replaceAll(mapping.regex, mapping.soapURI));
-
-        String newDestination = getNewDestination(exc);
-        exc.getDestinations().clear();
-        exc.getDestinations().add(newDestination);
-
-        log.debug("destination set to: {}", newDestination);
-    }
-
-    private String getNewDestination(AbstractExchange exc) {
-        return getProtocol(exc) + "://" + ((AbstractServiceProxy) exc.getProxy()).getTargetHost() + ":"
-               + ((AbstractServiceProxy) exc.getProxy()).getTargetPort()
-               + exc.getRequest().getUri();
-    }
-
-    private String getProtocol(AbstractExchange exc) {
-        if (exc.getProxy() instanceof SSLableProxy sp) {
-            if (sp.getSslOutboundContext() != null) {
-                return "https";
-            }
-        }
-        return "http";
     }
 
     private String getURI(AbstractExchange exc) {
