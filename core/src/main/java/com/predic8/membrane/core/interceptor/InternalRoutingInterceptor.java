@@ -110,6 +110,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      */
     private @Nullable Outcome routeService(Exchange exchange) throws Exception {
         AbstractServiceProxy service = getRuleByDest(exchange);
+        // Read before assignRule() replaces them
         final var callerSslContext = exchange.getProperty(SSL_CONTEXT);
         final var callerServerName = exchange.getProperty(SNI_SERVER_NAME);
         RuleMatchingInterceptor.assignRule(exchange, service);
@@ -123,9 +124,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             return outcome;
         }
         if (isTargetInternal(exchange)) {
-            // The ssl settings of a service are only for its own backend
-            setOrRemoveProperty(exchange, SSL_CONTEXT, callerSslContext);
-            setOrRemoveProperty(exchange, SNI_SERVER_NAME, callerServerName);
+            // The ssl of an internal API is only for its own backend. The ssl of other APIs is passed on.
+            if (service instanceof InternalProxy) {
+                setOrRemoveProperty(exchange, SSL_CONTEXT, callerSslContext);
+                setOrRemoveProperty(exchange, SNI_SERVER_NAME, callerServerName);
+            }
             return routeService(exchange); // Service calls service, so continue recursively
         }
         return outcome;

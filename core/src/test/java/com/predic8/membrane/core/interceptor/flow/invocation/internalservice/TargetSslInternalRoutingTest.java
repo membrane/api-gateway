@@ -34,7 +34,8 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * ssl in the target of an internal API is used for the backend of that API, like in an API with a port.
+ * ssl in the target of an internal API is used for the backend of that API, like in an API with a port. Only an API
+ * with a port passes it on to the next API.
  */
 class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
 
@@ -63,6 +64,10 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         route("caller-chain", clientSsl(null), target("internal://tls-backend", clientSsl("first")));
         internal("tls-backend", target("http://localhost:" + tlsPort, null));
 
+        // The settings of a regular API are used for the backend of the next one
+        routeOverRegularApi("regular", null, clientSsl(null), target("http://localhost:" + tlsPort, null));
+        routeOverRegularApi("regular-https", null, clientSsl(null), target("https://localhost:" + tlsPort, null));
+
         // The answer is the server name that is used for the backend
         route("name", null, target("localhost", tlsPort, clientSsl("own")), serverName());
         route("name-caller", clientSsl("caller"), target("localhost", tlsPort, null), serverName());
@@ -70,17 +75,35 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         route("name-none", clientSsl("caller"), target("localhost", tlsPort, clientSsl(null)), serverName());
         route("name-chain", clientSsl("caller"), target("internal://name-last", clientSsl("own")));
         internal("name-last", target("localhost", tlsPort, null), serverName());
+        routeOverRegularApi("name-regular", clientSsl("caller"), clientSsl("regular"), target("localhost", tlsPort, null), serverName());
     }
 
     /**
      * Routes /name/... to internal://name
      */
     private void route(String name, SSLParser callerSsl, Target target, Interceptor... flow) throws Exception {
+        caller(name, callerSsl);
+        internal(name, target, flow);
+    }
+
+    /**
+     * Routes /name/... to the API name with a port, and from there to internal://name-last
+     */
+    private void routeOverRegularApi(String name, SSLParser callerSsl, SSLParser regularSsl, Target target, Interceptor... flow) throws Exception {
+        caller(name, callerSsl);
+        api(api -> {
+            api.setName(name);
+            api.setKey(new ServiceProxyKey("*", "*", "/only-called-internally/" + name, port));
+            api.setTarget(target("internal://" + name + "-last", regularSsl));
+        });
+        internal(name + "-last", target, flow);
+    }
+
+    private void caller(String name, SSLParser ssl) throws Exception {
         api(api -> {
             api.setKey(new ServiceProxyKey("*", "*", "/" + name + "/.*", port));
-            api.setTarget(target("internal://" + name, callerSsl));
+            api.setTarget(target("internal://" + name, ssl));
         });
-        internal(name, target, flow);
     }
 
     private void internal(String name, Target target, Interceptor... flow) throws Exception {
@@ -107,12 +130,14 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
 
     @ParameterizedTest
     @CsvSource({
-            "host,         tls",
-            "url,          tls",
-            "url-http,     tls",
-            "chain,        plain",
-            "caller,       tls",
-            "caller-chain, tls"
+            "host,          tls",
+            "url,           tls",
+            "url-http,      tls",
+            "chain,         plain",
+            "caller,        tls",
+            "caller-chain,  tls",
+            "regular,       tls",
+            "regular-https, tls"
     })
     void backendIsCalled(String name, String expected) {
         assertEquals(expected, get(name));
@@ -120,11 +145,12 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
 
     @ParameterizedTest
     @CsvSource({
-            "name,        own",
-            "name-caller, caller",
-            "name-own,    own",
-            "name-none,   none",
-            "name-chain,  caller"
+            "name,         own",
+            "name-caller,  caller",
+            "name-own,     own",
+            "name-none,    none",
+            "name-chain,   caller",
+            "name-regular, regular"
     })
     void serverName(String name, String expected) {
         assertEquals(expected, get(name));
