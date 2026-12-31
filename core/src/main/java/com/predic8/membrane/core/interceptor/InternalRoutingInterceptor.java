@@ -114,6 +114,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         updateRequestPath(exchange);
         // The caller may have set an unmodifiable list, but plugins change the list in place
         exchange.setDestinations(new ArrayList<>(exchange.getDestinations()));
+        addRequestPathToDestination(exchange, serviceName);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
         if (!hasFlowChosenBackend(exchange, serviceName))
             exchange.setDestinations(new ArrayList<>(List.of(getTargetAsUri(exchange, service))));
@@ -207,6 +208,19 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (path != null && !path.isEmpty()) {
             exchange.getRequest().setUri(path);
         }
+    }
+
+    /**
+     * The target of an internal API is used as configured, so it may have no path. Plugins such as the rewriter take
+     * the request path from the destination.
+     */
+    private static void addRequestPathToDestination(Exchange exchange, String serviceName) throws URISyntaxException {
+        final var destinations = exchange.getDestinations();
+        final var path = new URI(destinations.getFirst()).getPath();
+        final var requestUri = exchange.getRequest().getUri();
+        // Without the leading slash, the request URI would change the name of the service
+        if ((path == null || path.isEmpty()) && requestUri.startsWith("/"))
+            destinations.set(0, "internal://" + serviceName + requestUri);
     }
 
     private static @NotNull String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {

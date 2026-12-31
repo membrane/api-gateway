@@ -68,6 +68,14 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
         route("balancer-failover", new Target(), balancer(closedPort, flowPort));
         route("rewriter-absolute", url(targetBackend), rewriter("^/rewriter-absolute/(.*)", flowBackend + "/$1", "rewrite"));
 
+        // Called by another internal API, whose target has no path
+        route("chained-rewriter", url("internal://second-rewriter"));
+        internal("second-rewriter", url(targetBackend), rewriter("^/chained-rewriter/(.*)", flowBackend + "/$1", "rewrite"));
+        route("chained-rewriter-any", url("internal://second-rewriter-any"));
+        internal("second-rewriter-any", url(targetBackend), rewriter("^/(.*)", flowBackend + "/$1", "rewrite"));
+        route("chained-destination", url("internal://second-destination"));
+        internal("second-destination", new Target(), captureRoutingTestInterceptor, answer("second"));
+
         // The flow chooses another internal API
         route("next", url(targetBackend), destination("internal://destination"));
         route("next-target", new Target(), destination("internal://target"));
@@ -96,6 +104,10 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
             api.getTarget().setUrl("internal://" + name);
         });
 
+        internal(name, target, flow);
+    }
+
+    private void internal(String name, Target target, Interceptor... flow) throws Exception {
         internal(api -> {
             api.setName(name);
             api.add(flow);
@@ -119,6 +131,8 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
             "/balancer/foo,                flow /balancer/foo",
             "/balancer-target/foo,         flow /balancer-target/foo",
             "/rewriter-absolute/foo,       flow /foo",
+            "/chained-rewriter/foo,        flow /foo",
+            "/chained-rewriter-any/foo,    flow /chained-rewriter-any/foo",
             "/next/foo,                    flow /set",
             "/next-target/foo,             target /configured",
             "/next-immutable/foo,          flow /set"
@@ -136,6 +150,15 @@ class FlowDestinationInternalRoutingTest extends AbstractInternalServiceRoutingI
     })
     void targetIsCalledIfTheFlowChoosesNoBackend(String path, String expected) {
         assertEquals(expected, get(path));
+    }
+
+    /**
+     * Plugins such as webServer take the request path from the destination.
+     */
+    @Test
+    void destinationOfAChainedApiHasTheRequestPath() {
+        get("/chained-destination/foo");
+        assertEquals("internal://second-destination/chained-destination/foo", captureRoutingTestInterceptor.destination);
     }
 
     /**
