@@ -36,6 +36,7 @@ import static com.predic8.membrane.core.interceptor.balancer.BalancerUtil.*;
 import static com.predic8.membrane.core.util.HttpUtil.isCrossOrigin;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.ERROR;
 import static com.predic8.membrane.core.util.URLParamUtil.parseQueryString;
+import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
 
 /**
  * @description Receives control requests at <code>/clustermanager/{up|down|takeout}</code>, with <code>host</code>
@@ -89,7 +90,7 @@ public class ClusterNotificationInterceptor extends AbstractInterceptor {
             return ABORT;
         }
         if (isCrossOrigin(exc)) {
-            log.info("Rejected cross-origin request to {}", exc.getOriginalRequestUri());
+            log.info("Rejected cross-origin request to {}", uriForLog(uri));
             exc.setResponse(Response.forbidden("Cross-origin requests may not change the cluster.").build());
             return ABORT;
         }

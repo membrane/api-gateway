@@ -18,9 +18,14 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.MalformedHeaderException;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
+import com.predic8.membrane.core.interceptor.groovy.GroovyInterceptor;
+import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor;
 import com.predic8.membrane.core.lang.ExchangeExpression.Language;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
 import com.predic8.membrane.core.proxies.NullProxy;
+import com.predic8.membrane.core.proxies.Proxy;
+import com.predic8.membrane.core.proxies.ProxyRule;
 import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.Router;
@@ -36,6 +41,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -533,6 +540,162 @@ class HTTPClientInterceptorTest {
                     // the test fails on the missing response
                 }
             });
+        }
+    }
+
+    @Nested
+    class noTarget {
+
+        @Test
+        void flowWithoutReturnYields500NamingBothWaysOut() throws Exception {
+            final var api = new APIProxy();
+            api.setName("orders");
+
+            final var exc = call(api);
+
+            assertEquals(500, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("No target configured"), body);
+            assertTrue(body.contains("orders"), body);
+            assertTrue(body.contains("'return'"), body);
+            assertTrue(body.contains("'target'"), body);
+        }
+
+        /**
+         * A target with only a port is there, but it names no backend.
+         */
+        @Test
+        void messageSaysWhatTheTargetNeeds() throws Exception {
+            final var api = new APIProxy();
+            api.getTarget().setPort(8080);
+
+            final var body = call(api).getResponse().getBodyAsStringDecoded();
+
+            assertTrue(body.contains("'url'"), body);
+            assertTrue(body.contains("'host'"), body);
+        }
+
+        /**
+         * E.g. from a placeholder that resolves to an empty value.
+         */
+        @Test
+        void emptyTargetUrlYields500() throws Exception {
+            final var api = new APIProxy();
+            api.getTarget().setUrl("");
+
+            assertEquals(500, call(api).getResponse().getStatusCode());
+        }
+
+        /**
+         * The destination has a scheme and a port then, but no host.
+         */
+        @Test
+        void emptyTargetHostYields500() throws Exception {
+            final var api = new APIProxy();
+            api.getTarget().setHost("");
+
+            final var exc = call(api);
+
+            assertEquals(500, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("No target configured"), body);
+            assertTrue(body.contains("http://:80/foo"), body);
+        }
+
+        /**
+         * The internal fields are logged in production mode.
+         */
+        @Test
+        void queryValuesAreMasked() throws Exception {
+            final var exc = call(get("/foo?access_token=secret").buildExchange(), new APIProxy());
+
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("/foo?access_token="), body);
+            assertFalse(body.contains("secret"), body);
+        }
+
+        /**
+         * OPTIONS * is routed to an API without a path. Its target is no path, but no backend either.
+         */
+        @Test
+        void asteriskFormYields500() throws Exception {
+            final var exc = options("/").buildExchange();
+            exc.getRequest().setUri("*");
+
+            assertEquals(500, call(exc, new APIProxy()).getResponse().getStatusCode());
+        }
+
+        /**
+         * A forward proxy never has a target. There the client has to send the complete URL.
+         */
+        @Test
+        void requestWithoutHostToForwardProxyStaysAClientError() throws Exception {
+            assertEquals(400, call(new ProxyRule()).getResponse().getStatusCode());
+        }
+
+        /**
+         * The expression can take the host from the request, so the request can be wrong.
+         */
+        @Test
+        void targetExpressionWithoutHostStaysAClientError() throws Exception {
+            final var api = new APIProxy();
+            api.getTarget().setUrl("${header.backend}");
+            api.getTarget().init(router);
+
+            assertEquals(400, call(get("/foo").header("backend", "/bar").buildExchange(), api).getResponse().getStatusCode());
+        }
+
+        @Test
+        void destinationWithoutHostSetByTheFlowYields500() throws Exception {
+            final var destination = new DestinationInterceptor();
+            destination.setUrl("/backend");
+
+            final var exc = call(get("/foo").buildExchange(), new APIProxy(), destination);
+
+            assertEquals(500, exc.getResponse().getStatusCode());
+            final var body = exc.getResponse().getBodyAsStringDecoded();
+            assertTrue(body.contains("/backend"), body);
+            assertTrue(body.contains("'destination'"), body);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"exc.setDestinations(['/backend'])", "exc.destinations[0] = '/backend'"})
+        void destinationWithoutHostSetByAScriptYields500(String script) throws Exception {
+            final var groovy = new GroovyInterceptor();
+            groovy.setSrc(script + "; CONTINUE");
+            groovy.init(router);
+
+            assertEquals(500, call(get("/foo").buildExchange(), new APIProxy(), groovy).getResponse().getStatusCode());
+        }
+
+        /**
+         * A rewriter only changes the path, there is still no backend.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"/bar", "bar", "bar?url=http://example.com/"})
+        void rewrittenPathYields500(String rewritten) throws Exception {
+            final var rewriter = new RewriteInterceptor();
+            rewriter.getMappings().add(new RewriteInterceptor.Mapping("^/foo", rewritten, "rewrite"));
+            rewriter.init(router);
+
+            assertEquals(500, call(get("/foo").buildExchange(), new APIProxy(), rewriter).getResponse().getStatusCode());
+        }
+
+        private Exchange call(Proxy proxy) throws Exception {
+            return call(get("/foo").buildExchange(), proxy);
+        }
+
+        private Exchange call(Exchange exc, Proxy proxy, Interceptor... flow) {
+            exc.getDestinations().clear();
+            exc.setProxy(proxy);
+            final var dispatching = new DispatchingInterceptor();
+            dispatching.init(router);
+            assertEquals(Outcome.CONTINUE, dispatching.handleRequest(exc));
+            for (final var interceptor : flow)
+                assertEquals(Outcome.CONTINUE, interceptor.handleRequest(exc));
+            hci.init(router);
+            assertEquals(Outcome.ABORT, hci.handleRequest(exc));
+            return exc;
         }
     }
 

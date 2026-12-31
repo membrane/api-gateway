@@ -14,6 +14,8 @@
 package com.predic8.membrane.core.util;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
@@ -76,6 +78,16 @@ public class ContentTypeDetectorTest {
 				contentType(TEXT_XML_UTF8).
 				body("<!DOCTYPE s:Envelope [<!ENTITY x \"y\">]><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body/></s:Envelope>").
 				build()));
+	}
+
+	/**
+	 * The detector only classifies, so it does not reject the message. But it must not decide for one of
+	 * the media types a recipient may see.
+	 */
+	@ParameterizedTest
+	@EnumSource
+	void invalidContentTypeIsUnknown(InvalidContentType contentType) {
+		assertEquals(UNKNOWN, detectEffectiveContentType(contentType.applyTo(ok().body("<foo/>").build())));
 	}
 
 	@Test

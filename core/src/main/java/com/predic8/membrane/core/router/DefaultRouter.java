@@ -415,7 +415,8 @@ public class DefaultRouter extends AbstractRouter implements ApplicationContextA
         } else if (bdc.action().isDeleted())
             getRuleManager().removeRule((Proxy) oldBean);
         else if (bdc.action().isModified()) {
-            getRuleManager().replaceRule((Proxy) oldBean, newProxy);
+            if (!getRuleManager().replaceRule((Proxy) oldBean, newProxy))
+                throw new IllegalStateException("Cannot replace API '%s': it is not registered.".formatted(newProxy.getName()));
         }
     }
 

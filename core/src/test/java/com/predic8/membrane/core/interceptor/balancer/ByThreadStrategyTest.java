@@ -31,6 +31,7 @@ import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
+import static com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor.DISPATCHED_NODE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -60,7 +61,7 @@ public class ByThreadStrategyTest {
 		assertSame(node, strategy.dispatch(lb, first));
 
 		// the balancer records the dispatched node and sets the original request URI; then the request completes
-		first.setProperty("dispatchedNode", node);
+		first.setProperty(DISPATCHED_NODE, node);
 		first.setOriginalRequestUri("http://localhost:2000/");
 		strategy.done(first);
 
@@ -85,7 +86,7 @@ public class ByThreadStrategyTest {
 		// an abort without a dispatched node must not free another request's slot
 		var first = new Exchange(null);
 		assertSame(node, strategy.dispatch(lb, first));
-		first.setProperty("dispatchedNode", node);
+		first.setProperty(DISPATCHED_NODE, node);
 		lb.handleAbort(new Exchange(null));
 
 		// the held slot must still be reserved after the unrelated abort
@@ -94,7 +95,7 @@ public class ByThreadStrategyTest {
 		// a session-reused request carries the dispatched node but owns no
 		// reservation, so aborting it must not free the first request's slot either
 		var sessionReuse = new Exchange(null);
-		sessionReuse.setProperty("dispatchedNode", node);
+		sessionReuse.setProperty(DISPATCHED_NODE, node);
 		lb.handleAbort(sessionReuse);
 		assertThrows(RuntimeException.class, () -> strategy.dispatch(lb, new Exchange(null)));
 

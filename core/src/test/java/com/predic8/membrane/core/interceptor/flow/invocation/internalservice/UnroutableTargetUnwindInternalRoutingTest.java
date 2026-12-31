@@ -16,13 +16,11 @@
 
 package com.predic8.membrane.core.interceptor.flow.invocation.internalservice;
 
-import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
 
-import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.*;
 import static io.restassured.RestAssured.*;
 import static org.hamcrest.Matchers.*;
@@ -92,15 +90,6 @@ class UnroutableTargetUnwindInternalRoutingTest extends AbstractInternalServiceR
                 .body(containsString(message))
                 .body(endsWith("}?c?b?a"));
         assertTrue(assertInstanceOf(Exception.class, captureAbortionReason.reason).getMessage().contains(message));
-    }
-
-    private static class CaptureAbortionReasonInterceptor extends AbstractInterceptor {
-        volatile Object reason;
-
-        @Override
-        public void handleAbort(Exchange exchange) {
-            reason = exchange.getProperty(ABORTION_REASON);
-        }
     }
 
     private static class FailingInitInterceptor extends AbstractInterceptor {

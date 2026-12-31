@@ -14,6 +14,7 @@
 
 package com.predic8.membrane.core.util;
 
+import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.Response;
@@ -232,6 +233,7 @@ public class SOAPUtil {
      *
      * @return the detail entries in document order; empty if the fault carries no detail, the
      *         detail element is empty, or the message could not be parsed.
+     * @throws InvalidContentTypeException if the Content-Type of the message is invalid
      */
     public static List<QName> extractFaultDetailElements(XOPReconstitutor xopr, Message msg, SoapVersion version) {
         var entries = new ArrayList<QName>();
@@ -280,6 +282,8 @@ public class SOAPUtil {
                     }
                 }
             }
+        } catch (InvalidContentTypeException e) {
+            throw e;
         } catch (Exception e) {
             log.debug("Could not extract fault detail elements: {}", e.getMessage());
         }
