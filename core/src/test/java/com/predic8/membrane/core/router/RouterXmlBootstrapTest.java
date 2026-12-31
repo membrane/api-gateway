@@ -15,35 +15,77 @@
 package com.predic8.membrane.core.router;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import static com.predic8.membrane.core.router.RouterXmlBootstrap.initByXML;
+import static com.predic8.membrane.core.router.RouterXmlBootstrap.initFromXMLString;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
 import static java.util.Objects.requireNonNull;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Loads files next to an XML configuration from directories whose names contain characters with a meaning in a URI.
+ * Loads XML configurations with the limits of Java 24 and newer. The build lifts them with system
+ * properties, so they are set explicitly here. That way older JDKs apply them, too.
+ * <p>
+ * Also loads files next to an XML configuration from directories whose names contain characters with a meaning in a URI.
  * "conf%41" must not be read as "confA".
  */
 class RouterXmlBootstrapTest {
 
-    @TempDir
-    Path tempDir;
+    private static final List<String> ENTITY_SIZE_LIMITS = List.of("jdk.xml.maxGeneralEntitySizeLimit", "jdk.xml.totalEntitySizeLimit");
+    private static final String JAVA_25_DEFAULT = "100000";
+
+    private final Map<String, String> previousLimits = new HashMap<>();
 
     private Router router;
 
+    @TempDir
+    Path tempDir;
+
+    @BeforeEach
+    void setLimits() {
+        ENTITY_SIZE_LIMITS.forEach(limit -> previousLimits.put(limit, System.setProperty(limit, JAVA_25_DEFAULT)));
+    }
+
     @AfterEach
     void tearDown() {
+        previousLimits.forEach((limit, previous) -> {
+            if (previous == null)
+                System.clearProperty(limit);
+            else
+                System.setProperty(limit, previous);
+        });
         if (router != null)
             router.stop();
+    }
+
+    @Test
+    void fileLoadsWithEntitySizeLimits() throws IOException {
+        final var config = tempDir.resolve("proxies.xml");
+        Files.writeString(config, config("<router/>"));
+
+        router = initByXML(config.toString());
+        assertNotNull(router);
+    }
+
+    @Test
+    void stringLoadsWithEntitySizeLimits() {
+        router = initFromXMLString(config("<router/>"));
+        assertNotNull(router);
     }
 
     @ParameterizedTest
@@ -89,19 +131,25 @@ class RouterXmlBootstrapTest {
 
     private void start(Path directory, String api) throws Exception {
         final var config = directory.resolve("proxies.xml");
-        Files.writeString(config, """
+        Files.writeString(config, config("""
+                <router>
+                    %s
+                </router>
+                """.formatted(api)));
+        router = initByXML(config.toString().replace("%", "%25"));
+        final var proxy = router.getRuleManager().getRules().getFirst();
+        assertTrue(proxy.isActive(), proxy.getErrorState());
+    }
+
+    private static String config(String router) {
+        return """
                 <spring:beans xmlns="http://membrane-soa.org/proxies/1/"
                               xmlns:spring="http://www.springframework.org/schema/beans"
                               xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                               xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
                                                   http://membrane-soa.org/proxies/1/ http://membrane-soa.org/schemas/proxies-1.xsd">
-                    <router>
-                        %s
-                    </router>
+                    %s
                 </spring:beans>
-                """.formatted(api));
-        router = initByXML(config.toString().replace("%", "%25"));
-        final var proxy = router.getRuleManager().getRules().getFirst();
-        assertTrue(proxy.isActive(), proxy.getErrorState());
+                """.formatted(router);
     }
 }
