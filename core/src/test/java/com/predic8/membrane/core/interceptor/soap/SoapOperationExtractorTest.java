@@ -15,8 +15,11 @@ package com.predic8.membrane.core.interceptor.soap;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.util.InvalidContentType;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -93,6 +96,13 @@ public class SoapOperationExtractorTest {
 		assertFalse(received.get(), "SoapOperationExtractor must not fetch external DTD");
 	}
 
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+		contentType.assertRequestIsRejected(extractor, """
+				<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><op xmlns="http://example.com/"/></s:Body></s:Envelope>""");
+	}
 
 	private Exchange getExchange(String path) throws Exception {
 		return post("/test").body(getClass().getClassLoader().getResourceAsStream(path)).buildExchange();

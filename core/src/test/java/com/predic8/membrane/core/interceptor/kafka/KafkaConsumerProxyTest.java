@@ -20,6 +20,7 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.Result;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.interceptor.templating.StaticInterceptor;
 import com.predic8.membrane.core.openapi.serviceproxy.APIProxy;
@@ -142,7 +143,7 @@ class KafkaConsumerProxyTest {
 
     /**
      * Router with normal APIs on localhost:2000, /ok returns 200, /bad returns 400, /timeout returns 408,
-     * /busy returns 429 and /fail returns 500, and internal APIs forwarding to them.
+     * /busy returns 429 and /fail returns 500, internal APIs forwarding to them and one without a target.
      */
     private void startRouter(final KafkaConsumerProxy consumer) throws Exception {
         router = new TestRouter();
@@ -153,6 +154,7 @@ class KafkaConsumerProxyTest {
         router.add(backend("/fail", 500));
         router.add(internal("ok-handler", "http://localhost:2000/ok"));
         router.add(internal("fail-handler", "http://localhost:2000/fail"));
+        router.add(internal("no-target-handler", null));
         router.add(consumer);
         router.start();
     }
@@ -207,6 +209,42 @@ class KafkaConsumerProxyTest {
         startRouter(consumer(stub, "http://localhost:2000/bad"));
 
         assertEquals(REJECT, stub.handler.handle(message()));
+    }
+
+    /**
+     * The configuration is wrong, not the message, so the message is not skipped.
+     */
+    @Test
+    void flowWithoutTargetAndReturnRetriesMessage() throws Exception {
+        final var stub = new StubConsumer();
+        startRouter(consumer(stub, null));
+
+        assertEquals(RETRY, stub.handler.handle(message()));
+    }
+
+    @Test
+    void destinationWithoutHostSetByTheFlowRetriesMessage() throws Exception {
+        final var stub = new StubConsumer();
+        final var consumer = consumer(stub, null);
+        final var destination = new DestinationInterceptor();
+        destination.setUrl("/backend");
+        consumer.getFlow().add(destination);
+        startRouter(consumer);
+
+        assertEquals(RETRY, stub.handler.handle(message()));
+    }
+
+    @Test
+    void internalApiWithoutTargetAndReturnRetriesMessage() throws Exception {
+        final var stub = new StubConsumer();
+        startRouter(consumer(stub, "internal://no-target-handler"));
+
+        final var exc = message();
+        assertEquals(RETRY, stub.handler.handle(exc));
+
+        // An internal API that is not found yields RETRY as well
+        final var body = exc.getResponse().getBodyAsStringDecoded();
+        assertTrue(body.contains("No target configured"), body);
     }
 
     /**

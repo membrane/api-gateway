@@ -91,6 +91,8 @@ public class CorsInterceptor extends AbstractInterceptor {
 
     public static final String WILDCARD = "*";
 
+    private static final String REQUEST_ORIGINS = "membrane.cors.requestorigins";
+
     /**
      * If true, all origins, methods and headers are allowed **without validation**.
      * This is more permissive than setting origins/methods/headers to '*',
@@ -131,16 +133,17 @@ public class CorsInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
+        rememberOrigin(exc);
         if (!exc.getRequest().isOPTIONSRequest())
             return CONTINUE; // no preflight -> let pass
-        return preflightHandler.handle(exc);
+        return preflightHandler.handle(exc, getRequestOrigin(exc));
     }
 
     @Override
     public Outcome handleResponse(Exchange exc) {
         // Whether Access-Control-Allow-Origin is set depends on Origin, also when the request has none
         addVaryOrigin(exc.getResponse().getHeader());
-        return responseHandler.handle(exc);
+        return responseHandler.handle(exc, getRequestOrigin(exc));
     }
 
     /**
@@ -153,6 +156,36 @@ public class CorsInterceptor extends AbstractInterceptor {
         if (exc.getResponse() == null)
             return;
         handleResponse(exc);
+    }
+
+    /**
+     * Plugins after this one may change or remove the Origin field, but the browser checks the response against the
+     * origin it has sent. If the exchange passes this cors more than once, the first pass counts.
+     */
+    private void rememberOrigin(Exchange exc) {
+        final var origins = requestOrigins(exc);
+        // Not putIfAbsent: null stands for a request without Origin
+        if (!origins.containsKey(this))
+            origins.put(this, getNormalizedOrigin(exc));
+    }
+
+    private String getRequestOrigin(Exchange exc) {
+        final var origins = requestOrigins(exc);
+        // Not remembered if this cors is only in the response flow
+        return origins.containsKey(this) ? origins.get(this) : getNormalizedOrigin(exc);
+    }
+
+    /**
+     * Origins per cors: with internal routing an exchange can pass several, and each may see a different Origin.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<CorsInterceptor, String> requestOrigins(Exchange exc) {
+        Map<CorsInterceptor, String> origins = exc.getProperty(REQUEST_ORIGINS, Map.class);
+        if (origins == null) {
+            origins = new IdentityHashMap<>();
+            exc.setProperty(REQUEST_ORIGINS, origins);
+        }
+        return origins;
     }
 
     private boolean isWildcardOriginAllowed() {
@@ -184,10 +217,19 @@ public class CorsInterceptor extends AbstractInterceptor {
      * @description Configures the list of allowed origins for CORS requests.
      *
      * <p>Origins must be specified as complete URLs including protocol (http/https).
-     * Use '*' to allow all origins, or 'null' to allow requests with no origin header (from file).</p>
+     * Use '*' to allow all origins except 'null'. Browsers send <code>Origin: null</code> e.g. for local files and
+     * sandboxed iframes. Add 'null' to allow these requests too, e.g. <code>* null</code>.</p>
+     *
+     * <p>For any other origin, <code>Access-Control-Allow-Origin</code>, <code>Access-Control-Allow-Credentials</code>
+     * and <code>Access-Control-Expose-Headers</code> are removed from the response, also when the backend or the
+     * <code>cors</code> of an internal API has set them.</p>
+     *
+     * <p>If a plugin in the request flow changes or removes the <code>Origin</code> header, place <code>cors</code>
+     * before it in the flow. A <code>cors</code> that is only in the <code>response</code> flow only sees the
+     * changed value, not the origin the client has sent.</p>
      *
      * @param origins space-separated list of allowed origins
-     * @default "*" (allow all origins)
+     * @default "*" (allow all origins except null)
      *
      * @example
      * <pre><code><cors origins="https://example.com https://app.example.com null" /></code></pre>
@@ -290,6 +332,9 @@ public class CorsInterceptor extends AbstractInterceptor {
      * <p>When enabled, browsers will include cookies, authorization headers, and client certificates
      * in cross-origin requests. This also requires the client to set <code>withCredentials: true</code>
      * in their request configuration.</p>
+     *
+     * <p>When disabled, an <code>Access-Control-Allow-Credentials: true</code> set by the backend is removed from
+     * responses to CORS requests, i.e. requests with an <code>Origin</code> header.</p>
      *
      * <p><strong>Security Restriction:</strong> Cannot be used with wildcard origins (*) due to security risks.</p>
      *

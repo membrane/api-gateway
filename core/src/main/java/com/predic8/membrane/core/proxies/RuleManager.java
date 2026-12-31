@@ -357,11 +357,20 @@ public class RuleManager {
         proxies.remove(proxy);
     }
 
-    public synchronized void replaceRule(Proxy proxy, Proxy newProxy) {
+    /**
+     * Initializes the new proxy and puts it in the place of the given one. Does nothing if the given proxy is not
+     * registered anymore, e.g. because it was removed or replaced while the caller prepared the new one.
+     *
+     * @return false if the given proxy is not registered
+     */
+    public synchronized boolean replaceRule(Proxy proxy, Proxy newProxy) {
+        final int i = proxies.indexOf(proxy);
+        if (i == -1)
+            return false;
+
         checkIdIsUnique(newProxy, proxy);
         getExchangeStore().removeAllExchanges(proxy);
 
-        int i = proxies.indexOf(proxy);
         replacing = proxy;
         try {
             newProxy.init(router);
@@ -369,6 +378,7 @@ public class RuleManager {
             replacing = null;
         }
         proxies.set(i, newProxy);
+        return true;
     }
 
     public synchronized void removeAllRules() {

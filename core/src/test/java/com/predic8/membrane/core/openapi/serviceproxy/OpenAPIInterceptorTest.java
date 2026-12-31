@@ -38,6 +38,7 @@ import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -53,6 +54,8 @@ import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
@@ -78,6 +81,7 @@ import static java.net.InetAddress.getLoopbackAddress;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static java.util.concurrent.CompletableFuture.supplyAsync;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OpenAPIInterceptorTest {
@@ -540,6 +544,58 @@ class OpenAPIInterceptorTest {
         openAPIInterceptor.init(router);
         assertEquals(CONTINUE, openAPIInterceptor.handleRequest(exc));
         assertEquals(0, exc.getDestinations().size());
+    }
+
+    /**
+     * OpenAPI allows relative server URLs, and without servers the default is "/". They name no backend, so the
+     * destination stays as it was. The flow can then answer the request or choose the backend.
+     */
+    @ParameterizedTest
+    @CsvSource(nullValues = "none", value = {
+            "none, /pets",
+            "/, /pets",
+            "/v1, /v1/pets",
+            "//localhost:3000/v1, /v1/pets",
+    })
+    void relativeServerKeepsDestination(String serverUrl, String uri, @TempDir Path dir) throws Exception {
+        final var exc = get(uri).buildExchange();
+        exc.setDestinations(new ArrayList<>(List.of(uri)));
+
+        assertEquals(CONTINUE, createPetsInterceptor(dir, serverUrl == null ? List.of() : List.of(serverUrl)).handleRequest(exc));
+
+        assertEquals(List.of(uri), exc.getDestinations());
+        assertNull(exc.getProperty(SNI_SERVER_NAME));
+    }
+
+    @Test
+    void relativeServerIsNoDestinationNextToAnAbsoluteOne(@TempDir Path dir) throws Exception {
+        final var exc = get("/v1/pets").buildExchange();
+        exc.setDestinations(new ArrayList<>(List.of("/v1/pets")));
+
+        assertEquals(CONTINUE, createPetsInterceptor(dir, List.of("https://localhost:3000/v1", "/v1")).handleRequest(exc));
+
+        assertEquals(List.of("https://localhost:3000/v1/pets"), exc.getDestinations());
+        assertEquals("localhost", exc.getProperty(SNI_SERVER_NAME));
+    }
+
+    private OpenAPIInterceptor createPetsInterceptor(Path dir, List<String> serverUrls) throws IOException {
+        final var servers = serverUrls.isEmpty() ? "" : "servers:\n" + serverUrls.stream().map("  - url: %s\n"::formatted).collect(joining());
+        final var spec = new OpenAPISpec();
+        spec.location = Files.writeString(dir.resolve("pets.oas.yaml"), """
+                openapi: 3.0.3
+                info:
+                  title: Pets
+                  version: "1"
+                %spaths:
+                  /pets:
+                    get:
+                      responses:
+                        "200":
+                          description: ok
+                """.formatted(servers)).toString();
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, spec));
+        interceptor.init(router);
+        return interceptor;
     }
 
     @Test

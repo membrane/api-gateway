@@ -50,6 +50,7 @@ import static com.predic8.membrane.core.openapi.util.UriUtil.getUrlWithoutPath;
 import static com.predic8.membrane.core.openapi.util.Utils.getOpenapiValidatorRequest;
 import static com.predic8.membrane.core.openapi.util.Utils.getOpenapiValidatorResponse;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.empty;
+import static com.predic8.membrane.core.util.URIUtil.startsWithUriScheme;
 import static com.predic8.membrane.core.util.URIUtil.toDecodedDelimiterRoutingPaths;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
@@ -403,10 +404,18 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
         return (Map<String, Boolean>) extensions.get(X_MEMBRANE_VALIDATION);
     }
 
+    /**
+     * A relative server URL, like the default "/" of an OpenAPI without servers, names no backend. If there are only
+     * such servers, the destination stays as it is, so that the flow can answer the request or choose the backend.
+     */
     protected void setDestinationsFromOpenAPI(OpenAPIRecord rec, Exchange exc) {
+        final var absoluteServers = rec.api.getServers().stream().filter(server -> startsWithUriScheme(server.getUrl())).toList();
+        if (absoluteServers.isEmpty())
+            return;
+
         exc.getDestinations().clear();
         final var httpsHosts = new HashSet<String>();
-        rec.api.getServers().forEach(server -> {
+        absoluteServers.forEach(server -> {
             URL url = getServerUrlFromOpenAPI( server);
             if ("https".equals(url.getProtocol()))
                 httpsHosts.add(url.getHost());

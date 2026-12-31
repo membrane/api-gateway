@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Schematron Validation
+#
+# Schematron checks business rules that XML Schema 1.0 cannot express, e.g. that the
+# number of legs fits the species.
+#
+# 1.) Inspect the rules in animals.sch
+#
+# 2.) Start Membrane:
+#     ./membrane.sh -c 55-Schematron-Validation.yaml
+#
+# 3.) Send valid animals:
+#     curl -d @animals.xml -H "Content-Type: application/xml" localhost:2000
+#
+#     Ok
+#
+# 4.) Send a parrot with 4 legs:
+#     curl -d "<animals><animal species='parrot' legs='4'>Sunny</animal></animals>" -H "Content-Type: application/xml" localhost:2000
+#
+#     ...
+#     <text> Sunny is a parrot and must have 2 legs.</text>
+#     ...
+
+api:
+  port: 2000
+  flow:
+    - request:
+        - validator:
+            schematron: animals.sch
+        - static:
+            src: Ok
+        - return:
+            status: 200
+
+# NOTE:
+#   - Membrane supports Schematron 1.5 with XPath 1.0, not ISO Schematron.
+#   - Write the rules with <assert>. A <report> does not reject a message.
+#
+# See also:
+#  - 50-XSD-Schema-validation.yaml for validating the structure of a document
