@@ -51,6 +51,9 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
  * endpoint to point to the gateway, and serves the rewritten WSDL at <code>?wsdl</code>. A built-in
  * service explorer is available at the same address. When a <code>path</code> is configured, request paths
  * are automatically rewritten between the gateway path and the backend path.
+ * With an <code>internal://</code> WSDL the <code>soap:address</code> host and port are not used: SOAP requests go to
+ * the internal API of the WSDL, at the path of the WSDL URL, unless a <code>target</code> <code>url</code> is
+ * configured.
  * See tutorials/soap/20-SOAPProxy.yaml.
  * @explanation If the WSDL is unavailable at startup, the proxy becomes inactive. Reinitialization can be
  * triggered via the admin console or automatically by the router, which periodically retries.
@@ -157,7 +160,7 @@ public class SOAPProxy extends AbstractServiceProxy {
         var location = getLocation(service);
 
         // Signal to the later processing that the outgoing connection is using TLS
-        if (location.startsWith("https")) {
+        if (!isInternalWsdl() && location.startsWith("https")) {
             target.setSslParser(new SSLParser());
         }
 
@@ -254,13 +257,18 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     private void setTarget(URL url) {
-        if (wsdl.startsWith("internal:")) {
+        if (isInternalWsdl()) {
             // The internal API of the WSDL plus the path, without the query, e.g. internal://cities-api/cities
-            target.setUrl(wsdl.replaceFirst("[?#].*", ""));
+            if (target.getUrl() == null)
+                target.setUrl(wsdl.replaceFirst("[?#].*", ""));
             return;
         }
         target.setHost(url.getHost());
         target.setPort(getPort(url));
+    }
+
+    private boolean isInternalWsdl() {
+        return wsdl.startsWith("internal:");
     }
 
     private int getPort(URL url) {
@@ -315,7 +323,10 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     /**
-     * @description URL or file path of the WSDL document. Both HTTP/HTTPS URLs and <code>file:</code> paths are supported.
+     * @description URL or file path of the WSDL document. HTTP/HTTPS URLs, <code>file:</code> paths and
+     * <code>internal://</code> URLs of an internal API are supported. With <code>internal://</code>, SOAP requests go to
+     * the same internal API at the path of the WSDL URL, and the <code>soap:address</code> in the WSDL is not used as
+     * the target. A configured <code>target</code> <code>url</code> takes precedence.
      * @example https://www.predic8.de/city-service?wsdl
      */
     @Required

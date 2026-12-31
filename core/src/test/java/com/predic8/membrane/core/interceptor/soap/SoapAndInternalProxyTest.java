@@ -14,6 +14,8 @@
 package com.predic8.membrane.core.interceptor.soap;
 
 import com.predic8.membrane.core.config.*;
+import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.interceptor.server.*;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy.*;
@@ -25,11 +27,13 @@ import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
 
 import java.io.*;
+import java.util.*;
 
 import static io.restassured.RestAssured.*;
 import static java.nio.charset.StandardCharsets.*;
 import static java.util.Objects.*;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Checks the combination of a soapProxy and internalProxy, using "internal://internalProxyName/path/to/the?wsdl".
@@ -39,6 +43,13 @@ public class SoapAndInternalProxyTest {
 
     Router router;
 
+    /**
+     * Separate router: the backend has to listen already while the soapProxy loads its WSDL through it.
+     */
+    Router backendRouter;
+
+    private final List<String> internalApiPostUris = new ArrayList<>();
+
     @BeforeEach
     void setup() {
         router = new TestRouter();
@@ -47,6 +58,8 @@ public class SoapAndInternalProxyTest {
     @AfterEach
     void teardown() {
         router.stop();
+        if (backendRouter != null)
+            backendRouter.stop();
     }
 
     @Test
@@ -76,6 +89,50 @@ public class SoapAndInternalProxyTest {
             .statusCode(200)
             .body("Envelope.Body.getCityResponse.country", equalTo("Germany"));
         // @formatter:on
+
+        assertEquals(List.of("/cities"), internalApiPostUris);
+    }
+
+    @Test
+    void httpsSoapAddressDoesNotEnableTlsForPlainHttpTargetOfInternalProxy() throws Exception {
+        startBackend(new ArrayList<>());
+        router.add(createForwardingInternalProxyWithHttpsSoapAddress());
+        router.add(createSoapProxy(null));
+        router.start();
+
+        // @formatter:off
+        given()
+            .body(getBody())
+            .contentType("text/xml")
+            .post("http://localhost:3047/cities")
+        .then()
+            .statusCode(200)
+            .body("Envelope.Body.getCityResponse.country", equalTo("Germany"));
+        // @formatter:on
+    }
+
+    @Test
+    void configuredTargetUrlIsNotReplacedByInternalWsdl() throws Exception {
+        final var backendPostUris = new ArrayList<String>();
+        startBackend(backendPostUris);
+        router.add(createSampleSoapInternalProxy());
+        final var soapProxy = createSoapProxy(null);
+        soapProxy.getTarget().setUrl("http://localhost:3048/configured");
+        router.add(soapProxy);
+        router.start();
+
+        // @formatter:off
+        given()
+            .body(getBody())
+            .contentType("text/xml")
+            .post("http://localhost:3047/cities")
+        .then()
+            .statusCode(200)
+            .body("Envelope.Body.getCityResponse.country", equalTo("Germany"));
+        // @formatter:on
+
+        assertEquals(List.of("/configured"), backendPostUris);
+        assertEquals(List.of(), internalApiPostUris);
     }
 
     private void runCheck() throws Exception {
@@ -128,11 +185,54 @@ public class SoapAndInternalProxyTest {
     private Proxy createSampleSoapInternalProxy() {
         InternalProxy ip = new InternalProxy();
         ip.setName("soapbackend");
+        ip.getFlow().add(recordPostUris(internalApiPostUris));
         ip.getFlow().add(new SampleSoapServiceInterceptor());
         return ip;
     }
 
-    private Proxy createSoapProxy(String path) {
+    /**
+     * Serves a WSDL with an https soap:address and forwards everything else to the plain HTTP backend.
+     */
+    private Proxy createForwardingInternalProxyWithHttpsSoapAddress() throws IOException {
+        final var ip = new InternalProxy();
+        ip.setName("soapbackend");
+        final var wsdl = new String(requireNonNull(this.getClass().getResourceAsStream("/wsdl/city.wsdl")).readAllBytes(), UTF_8)
+                .replace("http://localhost:2000/cities", "https://localhost:3048/cities");
+        ip.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                if (!exc.getRequest().isGETRequest())
+                    return Outcome.CONTINUE;
+                exc.setResponse(Response.ok().contentType("text/xml").body(wsdl).build());
+                return Outcome.RETURN;
+            }
+        });
+        ip.setTarget(new Target("localhost", 3048));
+        return ip;
+    }
+
+    private void startBackend(List<String> postUris) throws Exception {
+        final var backend = new ServiceProxy();
+        backend.setPort(3048);
+        backend.getFlow().add(recordPostUris(postUris));
+        backend.getFlow().add(new SampleSoapServiceInterceptor());
+        backendRouter = new TestRouter();
+        backendRouter.add(backend);
+        backendRouter.start();
+    }
+
+    private Interceptor recordPostUris(List<String> uris) {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                if (exc.getRequest().isPOSTRequest())
+                    uris.add(exc.getRequest().getUri());
+                return Outcome.CONTINUE;
+            }
+        };
+    }
+
+    private SOAPProxy createSoapProxy(String path) {
         SOAPProxy sp = new SOAPProxy();
         sp.setPort(3047);
         sp.setWsdl("internal://soapbackend/cities?wsdl");

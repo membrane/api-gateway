@@ -47,3 +47,5 @@ soapProxy:
 # Other methods, e.g. an API key or an OAuth2 token, need an internal API
 # that adds the credentials. Point the soapProxy to it with:
 #   wsdl: internal://<name of the internal API>/city-service?wsdl
+# The internal API then also receives the SOAP requests, at the path of that
+# URL (here /city-service). The soap:address in the WSDL is not used.
