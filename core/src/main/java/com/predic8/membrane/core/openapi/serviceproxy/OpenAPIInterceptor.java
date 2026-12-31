@@ -38,6 +38,7 @@ import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.BodyFailureProblems.bodyFailure;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
 import static com.predic8.membrane.core.http.Header.ALLOW;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
@@ -404,10 +405,24 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
 
     protected void setDestinationsFromOpenAPI(OpenAPIRecord rec, Exchange exc) {
         exc.getDestinations().clear();
+        final var hosts = new HashSet<String>();
         rec.api.getServers().forEach(server -> {
             URL url = getServerUrlFromOpenAPI( server);
+            hosts.add(url.getHost());
             exc.getDestinations().add(getUrlWithoutPath(url) + exc.getRequest().getUri());
         });
+        setServerNameForSNI(exc, hosts);
+    }
+
+    /**
+     * With servers on different hosts, each connection has to send its own host, which is the default without the
+     * property. A single host is kept as SNI even if the flow chooses another destination: a backend that is called by
+     * its IP address or internal name may have a certificate for the host in the OpenAPI only.
+     */
+    private static void setServerNameForSNI(Exchange exc, Set<String> hosts) {
+        if (hosts.size() != 1 || exc.getProperty(SNI_SERVER_NAME) != null) // already set: serverName of the target
+            return;
+        exc.setProperty(SNI_SERVER_NAME, hosts.iterator().next());
     }
 
     private static URL getServerUrlFromOpenAPI( Server server) {

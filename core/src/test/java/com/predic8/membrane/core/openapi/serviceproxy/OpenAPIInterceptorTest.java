@@ -401,7 +401,7 @@ class OpenAPIInterceptorTest {
      * The backend selects its certificate by the SNI of the TLS handshake, so it has to be the host of the connection.
      */
     @Test
-    void sniIsHostOfTheServerThatIsCalled() throws Exception {
+    void sniIsHostOfTheCalledServerIfTheHostsDiffer() throws Exception {
         try (final var backend = createTlsBackend()) {
             final var exc = get("/foo/boo").buildExchange();
 
@@ -411,17 +411,20 @@ class OpenAPIInterceptorTest {
         }
     }
 
+    /**
+     * The backend may be called by its IP address, but have a certificate for the host in the OpenAPI only.
+     */
     @Test
-    void sniIsHostOfTheDestinationChosenInTheFlow() throws Exception {
+    void sniStaysTheOnlyHostOfTheOpenAPIForAnotherDestination() throws Exception {
         try (final var backend = createTlsBackend()) {
             final var exc = get("/foo/boo").buildExchange();
             final var destination = new DestinationInterceptor();
-            destination.setUrl(backendUrl(backend));
+            destination.setUrl("https://127.0.0.1:%d/foo/boo".formatted(backend.getLocalPort()));
 
-            assertEquals(CONTINUE, createInterceptor("https://other.example.com/foo").handleRequest(exc));
+            assertEquals(CONTINUE, createInterceptor("https://api.example.com/foo", "https://api.example.com:8443/foo").handleRequest(exc));
             assertEquals(CONTINUE, destination.handleRequest(exc));
 
-            assertEquals(List.of(new SNIHostName("localhost")), callAndGetSni(backend, exc));
+            assertEquals(List.of(new SNIHostName("api.example.com")), callAndGetSni(backend, exc));
         }
     }
 
