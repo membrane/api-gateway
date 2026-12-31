@@ -18,21 +18,23 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.proxies.InternalProxy;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.Router;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
-import static com.predic8.membrane.core.http.Request.get;
+import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class InternalRoutingInterceptorTest {
 
     @Test
     void abortInInternalApiNamesPluginAsReason() throws Exception {
-        final var exc = callInternalApi(() -> ABORT);
+        final var exc = callInternalApi(e -> ABORT);
 
         assertEquals("plugin aborted the REQUEST flow.",
                 assertInstanceOf(FlowAbortedException.class, exc.getProperty(ABORTION_REASON)).getMessage());
@@ -42,11 +44,34 @@ class InternalRoutingInterceptorTest {
     void exceptionInInternalApiIsTheAbortionReason() throws Exception {
         final var failure = new RuntimeException("boom");
 
-        final var exc = callInternalApi(() -> {
+        final var exc = callInternalApi(e -> {
             throw failure;
         });
 
         assertSame(failure, exc.getProperty(ABORTION_REASON));
+    }
+
+    @Test
+    void exceptionInInternalApiIsAnsweredWithErrorNamingThePlugin() throws Exception {
+        final var exc = callInternalApi(e -> {
+            throw new RuntimeException("boom");
+        });
+
+        final var problem = exc.getResponse().getBodyAsStringDecoded();
+        assertEquals(500, exc.getResponse().getStatusCode(), problem);
+        assertTrue(problem.contains("Exception caused in plugin during REQUEST flow."), problem);
+    }
+
+    @Test
+    void unreadableRequestInInternalApiIsTheClientsError() throws Exception {
+        final var exc = callInternalApi(e -> {
+            e.getRequest().getBodyAsStringDecoded();
+            return CONTINUE;
+        });
+
+        final var problem = exc.getResponse().getBodyAsStringDecoded();
+        assertEquals(400, exc.getResponse().getStatusCode(), problem);
+        assertTrue(problem.contains("user/body-decoding"), problem);
     }
 
     @Test
@@ -57,11 +82,11 @@ class InternalRoutingInterceptorTest {
                 assertInstanceOf(RuntimeException.class, exc.getProperty(ABORTION_REASON)).getMessage());
     }
 
-    private static Exchange callInternalApi(Supplier<Outcome> behavior) throws Exception {
+    private static Exchange callInternalApi(Function<Exchange, Outcome> behavior) throws Exception {
         final var plugin = new AbstractInterceptor() {
             @Override
             public Outcome handleRequest(Exchange exc) {
-                return behavior.get();
+                return behavior.apply(exc);
             }
         };
         plugin.setDisplayName("plugin");
@@ -79,7 +104,8 @@ class InternalRoutingInterceptorTest {
         final var routing = new InternalRoutingInterceptor();
         routing.init(router);
 
-        final var exc = get("/foo").buildExchange();
+        final var exc = post("/foo").buildExchange();
+        UndecodableBody.NOT_GZIP.applyTo(exc.getRequest(), "<foo/>");
         exc.getDestinations().clear();
         exc.getDestinations().add(destination);
         assertEquals(ABORT, routing.handleRequest(exc));
