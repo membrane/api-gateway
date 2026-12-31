@@ -15,6 +15,7 @@ package com.predic8.membrane.core.interceptor.rest;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.xml.Request;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.xslt.XSLTTransformer;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 abstract class SOAPRESTHelper extends AbstractInterceptor {
 
@@ -71,6 +73,17 @@ abstract class SOAPRESTHelper extends AbstractInterceptor {
 		if (log.isDebugEnabled())
 			log.debug("soap-env: " + new String(soapEnv, UTF_8));
 		msg.setBodyContent(soapEnv);
+	}
+
+	/**
+	 * Passes the failure of a message on, e.g. a body that cannot be decoded. It is not a transformation
+	 * error: the flow controller answers it, depending on whose message it is.
+	 */
+	protected static void rethrowMessageFailure(Exception e) {
+		// The transformer wraps a failure to read the body while it is parsed
+		final var failure = throwableOfType(e, MessageException.class);
+		if (failure != null)
+			throw failure;
 	}
 
 }

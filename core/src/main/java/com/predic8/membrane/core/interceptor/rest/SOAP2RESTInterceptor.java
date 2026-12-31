@@ -48,6 +48,9 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
 
 	@Override
 	public Outcome handleRequest(Exchange exc) {
+		// A parser takes a body that breaks off for a premature end of the document, or does not notice
+		exc.getRequest().getBody().read();
+
 		// save SOAP operationName and namespace in exchange properties to generically construct response name
 		soe.handleRequest(exc);
 
@@ -57,6 +60,7 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
                 transformAndReplaceBody(exc.getRequest(), requestXSLT, new StreamSource(body), exc.getStringProperties());
             }
         } catch (Exception e) {
+			rethrowMessageFailure(e);
 			log.error("", e);
 			user(router.getConfiguration().isProduction(),getDisplayName())
 					.detail("Could not transform using XSLT!")
@@ -81,9 +85,13 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
 
 	@Override
 	public Outcome handleResponse(Exchange exc) {
+		// A parser takes a body that breaks off for a premature end of the document, or does not notice
+		exc.getResponse().getBody().read();
+
         try {
             transformAndReplaceBody(exc.getResponse(), responseXSLT, getExchangeXMLSource(exc), exc.getStringProperties());
         } catch (Exception e) {
+			rethrowMessageFailure(e);
 			log.error("", e);
 			user(router.getConfiguration().isProduction(),getDisplayName())
 					.detail("Could not transform using XSLT!")
