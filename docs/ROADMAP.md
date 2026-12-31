@@ -309,6 +309,17 @@
   - Tests: different base paths for relative + absolute and for several absolute servers, in both orders, with and without validation; `rewrite.basePath`; the URI forms above.
   - **Breaking**: backends that expect the incoming base path get the one from the server URL. For `rewrite.basePath`, today's behavior is documented in `tutorials/openapi/40-Explicit-Rewrite.apis.yaml`, which has to change with it.
   - Related: "Resolve the backend URL (destination) late", #4099 (server URL without a leading slash).
+- OpenAPI: do not take the SNI of backend connections from the OpenAPI
+  - Story: for an `api` without a `target`, `OpenAPIInterceptor` sets the host of the OpenAPI servers as SNI for the TLS handshake (`SNI_SERVER_NAME`). If the flow then chooses another backend, e.g. with `destination` or `balancer`, that name stays: with the server `https://a.example` and a `destination` to `https://c.example`, the handshake with `c.example` asks for `a.example`. The backend may answer with the wrong certificate or refuse the connection.
+  - #4101 fixes the case of servers on different hosts and keeps a configured `serverName`. A single host is kept as SNI on purpose until 8.0, see **Breaking**.
+  - Remove `OpenAPIInterceptor.setServerNameForSNI`. Without the property, `StaticSSLContext.applySNI` takes the host of the connection, and sends no SNI for IP addresses.
+  - **Breaking**: a flow that calls the backend by IP address, e.g. `destination` to `https://10.0.0.5`, fails with 500 if the certificate is only valid for the host in the OpenAPI. Java accepts a certificate for the SNI or for the host of the connection, so the name from the OpenAPI makes that work today. The same applies to an internal host name that is not in the certificate. Such an `api` has to name the host, which already works in 7.x:
+    ```yaml
+    target:
+      ssl:
+        serverName: api.example.com
+    ```
+  - Test the destination with another host name, with an IP address, and with `serverName`.
 - To discuss: make the regex engine a swappable component, with RE2/J or a comparable linear-time engine as the default
   - Story: configured regular expressions run on `java.util.regex`, which backtracks. Overlapping quantifiers can take quadratic or worse time on crafted requests (ReDoS). Today the operator has to avoid such patterns, see https://www.membrane-api.io/security/membrane-redos-protection.html.
   - A linear-time engine such as RE2/J (`com.google.re2j`, 114 KB, no dependencies) rules this out whatever the pattern.
