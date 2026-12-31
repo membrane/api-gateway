@@ -552,6 +552,17 @@ public abstract class Message {
 		return "message";
 	}
 
+	/**
+	 * Whether the message is known to have no content, judged from its Content-Length or a body that was
+	 * already read. Never reads the body, so it neither waits for the sender nor stops the body from being
+	 * streamed.
+	 * <p>
+	 * <code>false</code> can also mean that it is not known yet: an unread body that is chunked or ends with
+	 * the connection does not announce its length. Code that reads the body anyway should use
+	 * {@link #isEmptyOnceRead()}.
+	 *
+	 * @throws ReadingBodyException if the length of the body cannot be determined
+	 */
 	public boolean isBodyEmpty() throws ReadingBodyException {
 		if (header.hasContentLength())
 			return header.getContentLength() == 0;
@@ -561,6 +572,20 @@ public abstract class Message {
         }
 
 		return getBody() instanceof EmptyBody;
+	}
+
+	/**
+	 * Whether the message has no content, for a caller that reads the body anyway. Unlike
+	 * {@link #isBodyEmpty()}, this also recognises an empty body that did not announce its length: it reads
+	 * the body completely into memory to tell. Do not use it for a body that should be streamed, e.g. an
+	 * event stream.
+	 * <p>
+	 * Content that is only empty once its Content-Encoding is removed does not count as empty.
+	 *
+	 * @throws ReadingBodyException if the body cannot be read completely
+	 */
+	public boolean isEmptyOnceRead() throws ReadingBodyException {
+		return isBodyEmpty() || getBody().getLength() == 0;
 	}
 
 	public abstract boolean shouldNotContainBody();

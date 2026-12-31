@@ -16,8 +16,8 @@ package com.predic8.membrane.core.interceptor.xslt;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
@@ -44,6 +44,7 @@ import static com.predic8.membrane.core.util.text.StringUtil.tail;
 import static com.predic8.membrane.core.util.text.StringUtil.truncateAfter;
 import static com.predic8.membrane.core.util.text.TextUtil.linkURL;
 import static com.predic8.membrane.core.util.text.TextUtil.removeFinalChar;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 /**
  * @description Applies an XSLT stylesheet to the body of a request or response and replaces the body with
@@ -116,6 +117,10 @@ public class XSLTInterceptor extends AbstractInterceptor {
         try {
             transformMsg(msg, exc.getStringProperties());
         } catch (TransformerException e) {
+            // The transformer wraps a failure to read the body while it is parsed
+            final var bodyFailure = throwableOfType(e, MessageException.class);
+            if (bodyFailure != null)
+                throw bodyFailure;
             log.debug("", e);
             var cause = getRootCause(e);
             if (cause.getMessage() != null && cause.getMessage().contains("No such file")) {
@@ -132,7 +137,7 @@ public class XSLTInterceptor extends AbstractInterceptor {
             if (handleSAXException(e, exc, msg))
                 return ABORT;
             return createErrorResponse(exc, cause, flow);
-        } catch (InvalidContentTypeException e) {
+        } catch (MessageException e) {
             // Not a transformation error. The flow controller answers it, depending on whose message it is.
             throw e;
         } catch (Exception e) {
@@ -224,7 +229,7 @@ public class XSLTInterceptor extends AbstractInterceptor {
     }
 
     private void transformMsg(Message msg, Map<String, String> parameter) throws Exception {
-        if (msg.isBodyEmpty())
+        if (msg.isEmptyOnceRead())
             return;
         msg.setBodyContent(xsltTransformer.transform(
                 new StreamSource(xopr.reconstituteIfNecessary(msg)), parameter));

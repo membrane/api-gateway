@@ -45,6 +45,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.predic8.membrane.core.exchange.ExchangeState.COMPLETED;
 import static com.predic8.membrane.core.exchange.ExchangeState.FAILED;
+import static com.predic8.membrane.core.http.Response.ok;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.AckMode.AUTO;
 import static com.predic8.membrane.core.interceptor.kafka.KafkaConsumerComponentExtension.AckMode.CLIENT;
@@ -190,6 +192,28 @@ class KafkaConsumerProxyTest {
         assertEquals("/ok", received.getUri());
         assertEquals("kafka", received.getHeader().getFirstValue("X-Source"));
         assertEquals("order", receivedBody);
+    }
+
+    /**
+     * E.g. a script in an abort block that replaces the error with a 200.
+     */
+    @Test
+    void abortedFlowWithSuccessStatusRetriesMessage() throws Exception {
+        final var stub = new StubConsumer();
+        final var consumer = consumer(stub, null);
+        consumer.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(final Exchange exc) {
+                exc.setResponse(ok().build());
+                return ABORT;
+            }
+        });
+        startRouter(consumer);
+
+        final var exc = message();
+        assertEquals(RETRY, stub.handler.handle(exc));
+        assertEquals(200, exc.getResponse().getStatusCode());
+        assertEquals("status 200, flow aborted", exc.getErrorMessage());
     }
 
     @Test
