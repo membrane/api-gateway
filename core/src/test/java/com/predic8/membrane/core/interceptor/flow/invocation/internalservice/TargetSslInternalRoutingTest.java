@@ -24,13 +24,21 @@ import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.proxies.Target;
+import com.predic8.membrane.core.schedule.Schedule;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+
 import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -40,6 +48,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
 
     private int port;
+
+    /**
+     * Answer of the backend and server name for every scheduled call
+     */
+    private final BlockingQueue<String> scheduledCalls = new LinkedBlockingQueue<>();
+
+    private final Schedule schedule = new Schedule();
+
+    @AfterEach
+    void stopSchedule() {
+        schedule.stop(); // TestRouter does not stop it
+    }
 
     @Override
     protected void configure() throws Exception {
@@ -76,6 +96,21 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         route("name-chain", clientSsl("caller"), target("internal://name-last", clientSsl("own")));
         internal("name-last", target("localhost", tlsPort, null), serverName());
         routeOverRegularApi("name-regular", clientSsl("caller"), clientSsl("regular"), target("localhost", tlsPort, null), serverName());
+        // Set by the flow of an internal API without own settings
+        route("name-flow", null, target("internal://name-last", null), setServerName("flow"));
+
+        // A schedule starts with the internal API, there is no calling API
+        scheduled("scheduled", target("internal://scheduled-last", clientSsl("scheduled")));
+        internal("scheduled-last", target("http://localhost:" + plainPort, null), recordScheduledCall());
+    }
+
+    private void scheduled(String name, Target target) throws Exception {
+        schedule.setInterval("PT0.1S");
+        internal(api -> {
+            api.setName(name);
+            api.setSchedule(schedule);
+            api.setTarget(target);
+        });
     }
 
     /**
@@ -150,10 +185,16 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
             "name-own,     own",
             "name-none,    none",
             "name-chain,   caller",
-            "name-regular, regular"
+            "name-regular, regular",
+            "name-flow,    flow"
     })
     void serverName(String name, String expected) {
         assertEquals(expected, get(name));
+    }
+
+    @Test
+    void scheduledApi() throws Exception {
+        assertEquals("plain, server name: none", scheduledCalls.poll(10, SECONDS));
     }
 
     private String get(String name) {
@@ -201,10 +242,34 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         return new AbstractInterceptor() {
             @Override
             public Outcome handleRequest(Exchange exc) {
-                final var serverName = exc.getProperty(SNI_SERVER_NAME, String.class);
-                exc.setResponse(Response.ok(serverName != null ? serverName : "none").build());
+                exc.setResponse(Response.ok(getServerName(exc)).build());
                 return RETURN;
             }
         };
+    }
+
+    private static Interceptor setServerName(String serverName) {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                exc.setProperty(SNI_SERVER_NAME, serverName);
+                return CONTINUE;
+            }
+        };
+    }
+
+    private Interceptor recordScheduledCall() {
+        return new AbstractInterceptor() {
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                scheduledCalls.add("%s, server name: %s".formatted(exc.getResponse().getBodyAsStringDecoded(), getServerName(exc)));
+                return CONTINUE;
+            }
+        };
+    }
+
+    private static String getServerName(Exchange exc) {
+        final var serverName = exc.getProperty(SNI_SERVER_NAME, String.class);
+        return serverName != null ? serverName : "none";
     }
 }
