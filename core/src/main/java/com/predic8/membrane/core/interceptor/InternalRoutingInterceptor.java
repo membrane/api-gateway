@@ -27,6 +27,7 @@ import java.net.*;
 import java.util.*;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.*;
 import static com.predic8.membrane.core.interceptor.FlowController.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
@@ -109,7 +110,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      */
     private @Nullable Outcome routeService(Exchange exchange) throws Exception {
         AbstractServiceProxy service = getRuleByDest(exchange);
+        final var callerSslContext = exchange.getProperty(SSL_CONTEXT);
+        final var callerServerName = exchange.getProperty(SNI_SERVER_NAME);
         RuleMatchingInterceptor.assignRule(exchange, service);
+        if (service.getTargetSSL() != null)
+            setOrRemoveProperty(exchange, SNI_SERVER_NAME, service.getTargetSSL().getServerName());
         updateRequestPath(exchange);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
         exchange.getDestinations().clear();
@@ -118,9 +123,19 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             return outcome;
         }
         if (isTargetInternal(exchange)) {
+            // The ssl settings of a service are only for its own backend
+            setOrRemoveProperty(exchange, SSL_CONTEXT, callerSslContext);
+            setOrRemoveProperty(exchange, SNI_SERVER_NAME, callerServerName);
             return routeService(exchange); // Service calls service, so continue recursively
         }
         return outcome;
+    }
+
+    private static void setOrRemoveProperty(Exchange exchange, String key, @Nullable Object value) {
+        if (value != null)
+            exchange.setProperty(key, value);
+        else
+            exchange.getProperties().remove(key);
     }
 
     /**
