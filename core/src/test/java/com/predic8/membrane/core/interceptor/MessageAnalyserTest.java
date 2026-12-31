@@ -15,7 +15,10 @@ package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.annot.Constants;
 import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.util.InvalidContentType;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
 import static com.predic8.membrane.core.http.Request.post;
@@ -87,6 +90,18 @@ public class MessageAnalyserTest {
 		final var exc = post("/test").contentType(TEXT_XML).body(body).buildExchange();
 
 		assertEquals(CONTINUE, analyser.handleRequest(exc));
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+		contentType.assertRequestIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+		contentType.assertResponseIsRejected(analyser, "<foo/>");
 	}
 
 	private Exchange getResponse(String path) {

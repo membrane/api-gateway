@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
-api:
-  port: 2000
-  flow:
-    - formValidation:
-        - name: name
-          regex: '[a-zA-Z]+'
-  target:
-    url: https://api.predic8.de/shop/v2/products

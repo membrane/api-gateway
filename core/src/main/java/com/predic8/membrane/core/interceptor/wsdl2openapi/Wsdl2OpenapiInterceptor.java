@@ -59,6 +59,7 @@ import java.util.stream.Collectors;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.*;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.InterceptorUtil.getInterceptors;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
@@ -365,24 +366,48 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         } catch (SoapFaultException fault) {
             log.debug("SOAP fault received for operation {}: [{}] {}", operationName, fault.getFaultCode(), fault.getFaultMessage());
             exc.setResponse(SoapFaultProblemDetails.of(fault, runtime.faultDetailSchema(), router.getConfiguration().isProduction(), getDisplayName()));
-            return ABORT;
+            return abortOperation(exc, operationName, fault);
         } catch (BackendErrorException e) {
             log.error("Operation {} failed: {}", operationName, e.getMessage());
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("The service did not carry out the operation")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         } catch (Exception e) {
             log.error("Failed to transform SOAP to JSON for operation {}", operationName, e);
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Could not transform SOAP response to JSON")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         }
 
         return CONTINUE;
+    }
+
+    /**
+     * The operation is only set if its flow ran in the request flow.
+     */
+    @Override
+    public void handleAbort(Exchange exc) {
+        final var operationName = exc.getProperty(operationPropertyKey, String.class);
+        if (operationName != null)
+            invokeOperationAbortHandlers(exc, operationName);
+    }
+
+    /**
+     * Aborts because of a failure after the flow of the operation ran. The FlowController does not call
+     * {@link #handleAbort(Exchange)} on the interceptor that aborts, so the flow is unwound here.
+     */
+    private Outcome abortOperation(Exchange exc, String operationName, Exception cause) {
+        recordAbortionReason(exc, cause);
+        invokeOperationAbortHandlers(exc, operationName);
+        return ABORT;
+    }
+
+    private void invokeOperationAbortHandlers(Exchange exc, String operationName) {
+        router.getFlowController().invokeAbortHandlers(exc, operationsByName.getOrDefault(operationName, DEFAULT_SETTINGS).getFlow());
     }
 
     private byte[] getJsonResponse(Exchange exc, String operationName) throws Exception {
@@ -618,14 +643,14 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
                     .detail("The query string could not be parsed. Check for duplicate or malformed parameters.")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         } catch (JsonProcessingException e) {
             log.debug("The request body of operation {} is not valid JSON", operationName, e);
-            return invalidJson(exc, "The request body is not valid JSON.", e);
+            return invalidJson(exc, operationName, "The request body is not valid JSON.", e);
         } catch (UnmappableJsonException e) {
             log.debug("The request body of operation {} cannot be mapped to XML", operationName, e);
             // Its message is fixed text, written for the client.
-            return invalidJson(exc, e.getMessage(), e);
+            return invalidJson(exc, operationName, e.getMessage(), e);
         } catch (DOMException e) {
             // A field name the JSON body carries is not a legal XML name — a client mistake, so a
             // 400 rather than the 500 any other transformation failure gets. Every other DOM error
@@ -638,7 +663,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
                     .detail("A field name in the request body cannot be mapped to XML.")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         } catch (Exception e) {
             return transformationFailed(exc, operationName, e);
         }
@@ -647,14 +672,14 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
     }
 
     /** A request body that is no JSON object or value is the client's mistake: a 400. */
-    private Outcome invalidJson(Exchange exc, String detail, Exception e) {
+    private Outcome invalidJson(Exchange exc, String operationName, String detail, Exception e) {
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .status(400)
                 .title("Invalid JSON")
                 .detail(detail, true)
                 .exception(e)
                 .buildAndSetResponse(exc);
-        return ABORT;
+        return abortOperation(exc, operationName, e);
     }
 
     private Outcome transformationFailed(Exchange exc, String operationName, Exception e) {
@@ -663,7 +688,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
                 .detail("Could not transform JSON request to SOAP")
                 .exception(e)
                 .buildAndSetResponse(exc);
-        return ABORT;
+        return abortOperation(exc, operationName, e);
     }
 
     private String getServiceAddress() {

@@ -36,12 +36,14 @@ import static com.predic8.membrane.core.interceptor.balancer.BalancerUtil.*;
 import static com.predic8.membrane.core.util.HttpUtil.isCrossOrigin;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.ERROR;
 import static com.predic8.membrane.core.util.URLParamUtil.parseQueryString;
+import static com.predic8.membrane.core.util.URLParamUtil.uriForLog;
 
 /**
  * @description Receives control requests at <code>/clustermanager/{up|down|takeout}</code>, with <code>host</code>
  * and <code>port</code> (and optional <code>balancer</code>/<code>cluster</code>) query parameters, and applies
  * them to update a load balancer's node status. Only POST is accepted; other methods are answered with 405.
- * Requests a browser sends from another site are rejected with 403. <code>up</code> registers a node that is not
+ * Requests a browser sends from another site are rejected with 403. Unknown paths below <code>/clustermanager/</code>
+ * are answered with 404; all other paths continue through the flow. <code>up</code> registers a node that is not
  * known yet, <code>down</code> and <code>takeout</code> answer 404 for an unknown node. Responds with 204 on
  * success, 400 when required parameters are missing or invalid, and 403 when the request's <code>time</code>
  * parameter is older than <code>timeout</code>.
@@ -53,7 +55,9 @@ import static com.predic8.membrane.core.util.URLParamUtil.parseQueryString;
 public class ClusterNotificationInterceptor extends AbstractInterceptor {
     private static final Logger log = LoggerFactory.getLogger(ClusterNotificationInterceptor.class.getName());
 
-    private final Pattern urlPattern = Pattern.compile("/clustermanager/(up|down|takeout)/?\\??(.*)");
+    private static final String CLUSTER_MANAGER_PREFIX = "/clustermanager/";
+
+    private final Pattern urlPattern = Pattern.compile("/clustermanager/(up|down|takeout)/?(?:\\?.*)?");
 
     private int timeout = 0;
 
@@ -63,11 +67,21 @@ public class ClusterNotificationInterceptor extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
-        log.debug(exc.getOriginalRequestUri());
+        String uri = exc.getOriginalRequestUri();
+        log.debug(uri);
 
-        Matcher m = urlPattern.matcher(exc.getOriginalRequestUri());
+        Matcher m = urlPattern.matcher(uri);
 
-        if (!m.matches()) return CONTINUE;
+        if (!m.matches()) {
+            if (uri.startsWith(CLUSTER_MANAGER_PREFIX)) {
+                exc.setResponse(Response.fromStatusCode(
+                        404,
+                        "Unknown cluster manager path. Valid paths: /clustermanager/up, /clustermanager/down, /clustermanager/takeout"
+                ).build());
+                return ABORT;
+            }
+            return CONTINUE;
+        }
 
         log.debug("request received: {}", m.group(1));
 
@@ -76,7 +90,7 @@ public class ClusterNotificationInterceptor extends AbstractInterceptor {
             return ABORT;
         }
         if (isCrossOrigin(exc)) {
-            log.info("Rejected cross-origin request to {}", exc.getOriginalRequestUri());
+            log.info("Rejected cross-origin request to {}", uriForLog(uri));
             exc.setResponse(Response.forbidden("Cross-origin requests may not change the cluster.").build());
             return ABORT;
         }

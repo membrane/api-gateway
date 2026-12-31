@@ -56,7 +56,6 @@ public class RuleReinitializer {
      * Should only be called from timer in this class
      */
     public void retry() {
-        boolean stillFailing = false;
         List<Proxy> inactive = getInactiveRules();
         if (!inactive.isEmpty()) {
             log.info("Trying to activate all inactive rules.");
@@ -64,17 +63,20 @@ public class RuleReinitializer {
                 try {
                     log.info("Trying to start API {}.", proxy.getName());
                     Proxy newProxy = proxy.clone();
-                    if (!newProxy.isActive()) {
-                        log.warn("New rule for API {} is still not active.", proxy.getName());
-                        stillFailing = true;
+                    if (!router.getRuleManager().replaceRule(proxy, newProxy)) {
+                        log.info("API {} was removed or replaced during the retry.", proxy.getName());
+                        continue;
                     }
-                    router.getRuleManager().replaceRule(proxy, newProxy);
-                } catch (CloneNotSupportedException e) {
-                    log.error("", e);
+                    if (!newProxy.isActive())
+                        log.warn("New rule for API {} is still not active.", proxy.getName());
+                } catch (Exception e) {
+                    // Must not end the timer, otherwise the other APIs are not retried anymore
+                    log.error("Could not retry to start API {}.", proxy.getName(), e);
                 }
             }
         }
-        if (stillFailing)
+        // Not collected in the loop, since APIs can be removed or replaced during the retry
+        if (!getInactiveRules().isEmpty())
             log.info("There are still inactive rules.");
         else {
             stop();

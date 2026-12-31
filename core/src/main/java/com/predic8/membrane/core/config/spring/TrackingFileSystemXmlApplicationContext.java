@@ -162,8 +162,12 @@ TrackingApplicationContext, BaseLocationApplicationContext, CheckableBeanFactory
 		return files;
 	}
 
+	/**
+	 * The location of the configuration was decoded by the constructor. A {@code %} is escaped again, because the
+	 * resolver decodes a location that was combined with the base location when it opens the file.
+	 */
 	public String getBaseLocation() {
-		return getConfigLocations()[0];
+		return getConfigLocations()[0].replace("%", "%25");
 	}
 
 	@Override

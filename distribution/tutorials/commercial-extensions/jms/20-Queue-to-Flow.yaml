@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Queue to Flow
+#
+# Runs every message of a JMS queue through a flow. No HTTP is involved.
+#
+# 1.) Follow the preparation steps in README.md.
+#
+# 2.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker-jms.sh -c 20-Queue-to-Flow.yaml
+#       Windows:
+#         run-docker-jms.cmd -c 20-Queue-to-Flow.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 20-Queue-to-Flow.yaml
+#       Windows:
+#         membrane.cmd -c 20-Queue-to-Flow.yaml
+#
+# 3.) Put a message into the queue:
+#     docker compose exec artemis /var/lib/artemis-instance/bin/artemis producer --user artemis --password artemis --message-count 1 --destination queue://orders --message "Order 7"
+#
+# 4.) Look at the output of Membrane:
+#     Received: Order 7
+
+components:
+  broker:
+    jmsConnection:
+      connectionFactory: org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory
+      # Set by run-docker-jms: inside the container, localhost is not the broker
+      brokerURL: "tcp://#{env.BROKER_HOST ?: 'localhost'}:61616"
+      username: artemis
+      password: artemis
+
+---
+jmsConsumer:
+  $ref: '#/components/broker'
+  queue: orders
+  flow:
+    - request:
+        - log:
+            message: "Received: ${body}"
+    # Acknowledges the message, so the broker removes it from the queue
+    - return:
+        status: 200
+
+# NOTE: The status decides what happens to the message. Below 400 it is acknowledged. With 400
+#   or above the broker delivers it again, and finally moves it to its dead-letter queue.
+#   Without return, Membrane looks for a target, and the delivery fails.

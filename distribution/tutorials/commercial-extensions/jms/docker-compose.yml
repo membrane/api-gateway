@@ -1,0 +1,13 @@
+# Broker for the JMS tutorials
+#
+# Start:  docker compose up -d
+# Stop:   docker compose down
+services:
+  artemis:
+    image: apache/artemis:2.57.0
+    ports:
+      - "61616:61616"
+      - "8161:8161"
+    environment:
+      ARTEMIS_USER: artemis
+      ARTEMIS_PASSWORD: artemis

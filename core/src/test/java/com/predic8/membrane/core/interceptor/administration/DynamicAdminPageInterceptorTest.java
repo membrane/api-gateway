@@ -250,6 +250,37 @@ class DynamicAdminPageInterceptorTest {
     }
 
     @Test
+    void startReplacesProxy() throws Exception {
+        final var proxy = addOrdersProxy("/", 3991, "order-api");
+
+        assertEquals(200, dispatch(Request.post("/admin/service-proxy/start?name=order-api")).getResponse().getStatusCode());
+
+        assertFalse(router.getRuleManager().getRules().contains(proxy));
+        assertNotNull(RuleUtil.findRuleByIdentifier(router, "order-api"));
+    }
+
+    @Test
+    void startOfProxyRemovedMeanwhileIsConflict() throws Exception {
+        final var orders = new ServiceProxy(new ServiceProxyKey("*", "*", ".*", 3991, null), "localhost", 80);
+        orders.setId("order-api");
+        // The start action initializes a clone. Removes the proxy at that point, like a concurrent request would.
+        orders.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public void init() {
+                super.init();
+                router.getRuleManager().removeRule(orders);
+            }
+        });
+        orders.init(router);
+        router.getRuleManager().addProxy(orders, MANUAL);
+
+        final var exc = dispatch(Request.post("/admin/service-proxy/start?name=order-api"));
+
+        assertEquals(409, exc.getResponse().getStatusCode());
+        assertNull(RuleUtil.findRuleByIdentifier(router, "order-api"));
+    }
+
+    @Test
     void proxyDeleteIsRenderedAsPostForm() throws Exception {
         final var proxy = new ProxyRule(new ProxyRuleKey(3997, null));
         proxy.setName("p");

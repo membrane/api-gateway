@@ -380,7 +380,8 @@ public class RouterCLI {
         File locFile = new File(location);
         if (locFile.isAbsolute()) return locFile.getCanonicalPath();
 
-        return new File(getUserDir(), location).getCanonicalPath();
+        // Escaped last: symbolic links can only be followed in the real path
+        return escapePercent(new File(getUserDir(), pathFromFileURI(location)).getCanonicalPath());
     }
 
     private static Router initRouterByXml(String config) throws Exception {
@@ -410,7 +411,7 @@ public class RouterCLI {
         return cl;
     }
 
-    private static String getRulesFile(MembraneCommandLine cl) throws IOException {
+    static String getRulesFile(MembraneCommandLine cl) throws IOException {
         ResolverMap rm = new ResolverMap();
         if (hasConfiguration(cl)) {
             String filename = fixBackslashes(getConfiguration(cl));
@@ -464,14 +465,14 @@ public class RouterCLI {
         throw new RuntimeException("No configuration file found."); // unreachable
     }
 
-    private static String tryConfig(String dir, String fileName) {
+    static String tryConfig(String dir, String fileName) {
         if (dir == null || dir.isEmpty()) return null;
         File f = new File(dir, fileName);
         if (!f.isFile()) return null;
         try {
-            return f.getCanonicalPath();
+            return escapePercent(f.getCanonicalPath());
         } catch (IOException e) {
-            return f.getAbsolutePath();
+            return escapePercent(f.getAbsolutePath());
         }
     }
 
@@ -493,25 +494,32 @@ public class RouterCLI {
     private static String getRulesFileFromRelativeSpec(ResolverMap rm, String relativeFile) {
         String try1 = pathFromFileURI(ResolverMap.combine(prefix(getUserDir()), relativeFile));
         if (canResolveConfigurationFile(rm, try1, 1))
-            return try1;
+            return escapePercent(try1);
 
         String try2 = null;
         if (System.getenv(MEMBRANE_HOME) != null) {
             try2 = pathFromFileURI(ResolverMap.combine(prefix(System.getenv(MEMBRANE_HOME)), relativeFile));
             if (canResolveConfigurationFile(rm, try2, 2))
-                return try2;
+                return escapePercent(try2);
         }
         System.err.printf("Could not find Membrane's configuration file at %s%s%n", try1, try2 == null ? "" : " and not at " + try2);
         throw new ExitException();
     }
 
     private static boolean canResolveConfigurationFile(ResolverMap rm, String try1, int attempt) {
-        try (InputStream ignored = rm.resolve(try1)) {
+        try (InputStream ignored = rm.resolve(escapePercent(try1))) {
             return true;
         } catch (Exception e) {
             log.warn("Could not resolve path to configuration (path: {} attempt: {}).", try1, attempt);
         }
         return false;
+    }
+
+    /**
+     * Escapes a {@code %} in the path of a file, because the resolver and the configuration loaders decode a location.
+     */
+    private static String escapePercent(String path) {
+        return path.replace("%", "%25");
     }
 
     public static String getUserDir() {
