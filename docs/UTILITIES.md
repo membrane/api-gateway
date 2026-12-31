@@ -112,6 +112,9 @@ Keep this file in sync when adding, renaming or removing a util class.
 | `util/HttpTestUtil` | Raw HTTP text → `InputStream` for parser tests |
 | `util/StringTestUtil` | `InputStream` from string, CRLF normalization |
 | `util/InvalidContentType` | Several or unparsable Content-Type fields, and assertions that an interceptor answers them with 400 (request) or 502 (response) |
+| `util/EmptyGzipBody` | Empty bodies labelled as gzip (Content-Length 0, chunked, until close), and assertions that an interceptor passes them on |
+| `util/BrokenOffChunkedBody` | Chunked bodies that end within a chunk, inside or behind the document, and assertions that an interceptor answers them with 400 (request) or 502 (response) |
+| `util/UndecodableBody` | Bodies that are not gzip or a truncated gzip stream (plain or an XOP package) despite their Content-Encoding, and assertions that an interceptor answers them with 400 (request) or 502 (response) |
 | `util/ProblemDetailsTestUtil` | Parse a `Response` into `ProblemDetails` |
 | `util/RecordingServerTestUtil` | Throw-away server that records whether it was called |
 | `transport/http/RecordingBackend` | Raw backend that answers with a fixed response and records the connection each request arrived on, to test connection reuse |

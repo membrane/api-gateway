@@ -47,6 +47,12 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
 	}
 
 	@Override
+	public void init() {
+		super.init();
+		di.init(router);
+	}
+
+	@Override
 	public Outcome handleRequest(Exchange exc) {
 		// A parser takes a body that breaks off for a premature end of the document, or does not notice
 		exc.getRequest().getBody().read();
@@ -78,9 +84,7 @@ public class SOAP2RESTInterceptor extends SOAPRESTHelper {
 
 		// reset exchange destination to new request URI
 		exc.getDestinations().clear();
-		di.handleRequest(exc);
-
-		return CONTINUE;
+		return di.handleRequest(exc);
 	}
 
 	@Override

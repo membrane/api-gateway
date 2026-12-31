@@ -15,8 +15,8 @@
 package com.predic8.membrane.core.interceptor.schemavalidation;
 
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -50,6 +50,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static javax.xml.stream.XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES;
 import static javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 public class SchematronValidator extends AbstractMessageValidator {
 	private static final Logger log = LoggerFactory.getLogger(SchematronValidator.class.getName());
@@ -161,10 +162,14 @@ public class SchematronValidator extends AbstractMessageValidator {
 			}
 
 		} catch (TransformerException e) {
+			// The transformer wraps a failure to read the body while it is parsed
+			final var bodyFailure = throwableOfType(e, MessageException.class);
+			if (bodyFailure != null)
+				throw bodyFailure;
 			setErrorMessage(exc, e.getMessage(), true, getSourceOfError(msg));
 			invalid.incrementAndGet();
 			return ABORT;
-		} catch (InvalidContentTypeException e) {
+		} catch (MessageException e) {
 			// Not a validation verdict, answered by the ValidatorInterceptor
 			throw e;
 		} catch (Exception e) {

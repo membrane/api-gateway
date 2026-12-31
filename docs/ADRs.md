@@ -605,10 +605,12 @@ where the only symptom is a rejected message with no obvious cause.
   at the one place it currently matters.
 - The `jdk.xml.*` entity options in `start_router.sh` are a separate mechanism and are untouched by
   this decision. Note they do the opposite of capping: both are set to `0`, which in JAXP means *no
-  limit*, so `jdk.xml.totalEntitySizeLimit=0` removes the JDK's default cap and
-  `jdk.xml.maxGeneralEntitySizeLimit=0` is a no-op. They also only apply when the shell launcher
-  starts the process, so a WAR or embedded deployment does not get them — see
-  [#3128](https://github.com/membrane/api-gateway/issues/3128).
+  limit*, so they remove the JDK's default caps. Up to Java 23 only `jdk.xml.totalEntitySizeLimit`
+  has one (`jdk.xml.maxGeneralEntitySizeLimit=0` is a no-op there); since Java 24 both default to
+  100,000. They also only apply when the shell launcher starts the process, so a WAR or embedded
+  deployment does not get them for the XML in messages — see
+  [#3128](https://github.com/membrane/api-gateway/issues/3128). Membrane's own XML configuration does
+  not depend on them: `ConfigurationDocumentLoader` lifts both limits for that parser only.
 
 ## ADR-006 WS-Security Configuration Grammar
 

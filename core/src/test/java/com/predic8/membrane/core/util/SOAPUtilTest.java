@@ -153,6 +153,14 @@ class SOAPUtilTest {
                 () -> SOAPUtil.extractFaultDetailElements(new XOPReconstitutor(), message, SOAP11));
     }
 
+    @ParameterizedTest
+    @EnumSource
+    void extractFaultDetailElementsRejectsUndecodableBody(UndecodableBody undecodable) throws Exception {
+        final var message = undecodable.applyTo(soapFault(), "<soapenv:Envelope/>");
+        assertThrows(ReadingBodyException.class,
+                () -> SOAPUtil.extractFaultDetailElements(new XOPReconstitutor(), message, SOAP11));
+    }
+
     private static Message soapFault() throws Exception {
         return post("/").body("""
                 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
