@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
+import java.net.URI;
 import java.util.*;
 
 import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
@@ -419,7 +420,7 @@ class OpenAPIInterceptorTest {
         try (final var backend = createTlsBackend()) {
             final var exc = get("/foo/boo").buildExchange();
             final var destination = new DestinationInterceptor();
-            destination.setUrl("https://127.0.0.1:%d/foo/boo".formatted(backend.getLocalPort()));
+            destination.setUrl(new URI("https", null, backend.getInetAddress().getHostAddress(), backend.getLocalPort(), "/foo/boo", null, null).toString());
 
             assertEquals(CONTINUE, createInterceptor("https://api.example.com/foo", "https://api.example.com:8443/foo").handleRequest(exc));
             assertEquals(CONTINUE, destination.handleRequest(exc));
