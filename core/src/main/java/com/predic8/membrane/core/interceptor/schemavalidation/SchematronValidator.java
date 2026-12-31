@@ -22,11 +22,13 @@ import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
 import com.predic8.membrane.core.resolver.ResolverMap;
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.xml.parser.HardenedSaxParser;
 import org.apache.commons.text.StringEscapeUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanFactory;
+import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
 
 import javax.xml.stream.XMLEventReader;
@@ -52,6 +54,8 @@ import static javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES;
 public class SchematronValidator extends AbstractMessageValidator {
 	private static final Logger log = LoggerFactory.getLogger(SchematronValidator.class.getName());
 
+	private static final String SCHEMATRON_1_5_NAMESPACE = "http://www.ascc.net/xml/schematron";
+
 	private final ValidatorPool<Transformer> transformers;
 	private final XMLInputFactory xmlInputFactory;
 	private final ValidatorInterceptor.FailureHandler failureHandler;
@@ -71,12 +75,13 @@ public class SchematronValidator extends AbstractMessageValidator {
 		this.errorDetailsPolicy = errorDetailsPolicy;
 
 		final var fac = getTransformerFactory(beanFactory);
+		final var schema = readSchema(fac, resolverMap, schematron);
 		fac.setURIResolver((href, base) -> new StreamSource(SchematronValidator.class.getResourceAsStream(href)));
 		Transformer t = fac.newTransformer(new StreamSource(SchematronValidator.class.getResourceAsStream("conformance1-5.xsl")));
 
 		// transform schematron-XML into XSLT
 		DOMResult r = new DOMResult();
-		t.transform(new StreamSource(resolverMap.resolve(schematron)), r);
+		t.transform(new DOMSource(schema), r);
 
 		// compile the XSLT once; Templates is thread-safe, the Transformers created from it are not
 		fac.setURIResolver(null);
@@ -86,6 +91,21 @@ public class SchematronValidator extends AbstractMessageValidator {
 		xmlInputFactory = XMLInputFactory.newInstance();
 		xmlInputFactory.setProperty(IS_REPLACING_ENTITY_REFERENCES, false);
 		xmlInputFactory.setProperty(IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+	}
+
+	/**
+	 * The stylesheets do not match elements of another Schematron version. Without the check, compiling their output
+	 * fails with an error that does not name the cause. They accept a schema without a namespace.
+	 */
+	private static Document readSchema(TransformerFactory factory, ResolverMap resolverMap, String location) throws Exception {
+		final var result = new DOMResult();
+		factory.newTransformer().transform(new StreamSource(resolverMap.resolve(location)), result);
+		final var schema = (Document) result.getNode();
+		final var namespace = schema.getDocumentElement().getNamespaceURI();
+		if (namespace != null && !namespace.equals(SCHEMATRON_1_5_NAMESPACE))
+			throw new ConfigurationException("The Schematron schema %s uses the namespace %s, which is not supported. Supported is Schematron 1.5 with the namespace %s."
+					.formatted(location, namespace, SCHEMATRON_1_5_NAMESPACE));
+		return schema;
 	}
 
 	/**
