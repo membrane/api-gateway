@@ -417,15 +417,49 @@ class OpenAPIInterceptorTest {
      */
     @Test
     void sniStaysTheOnlyHostOfTheOpenAPIForAnotherDestination() throws Exception {
+        assertEquals(List.of(new SNIHostName("api.example.com")),
+                callBackendByIpAndGetSni("https://api.example.com/foo", "https://api.example.com:8443/foo"));
+    }
+
+    /**
+     * There is no TLS handshake with a http server, so its host does not matter for the SNI.
+     */
+    @Test
+    void sniStaysTheOnlyHttpsHostOfTheOpenAPIForAnotherDestination() throws Exception {
+        assertEquals(List.of(new SNIHostName("api.example.com")),
+                callBackendByIpAndGetSni("http://localhost:8080/foo", "https://api.example.com/foo"));
+    }
+
+    /**
+     * The host of a http server says nothing about the certificate of a https destination.
+     */
+    @Test
+    void sniIsHostOfTheDestinationIfTheOpenAPIHasOnlyHttpServers() throws Exception {
+        try (final var backend = createTlsBackend()) {
+            final var exc = get("/foo/boo").buildExchange();
+            final var destination = new DestinationInterceptor();
+            destination.setUrl(backendUrl(backend));
+
+            assertEquals(CONTINUE, createInterceptor("http://api.example.com/foo").handleRequest(exc));
+            assertEquals(CONTINUE, destination.handleRequest(exc));
+
+            assertEquals(List.of(new SNIHostName("localhost")), callAndGetSni(backend, exc));
+        }
+    }
+
+    /**
+     * Calls the backend by its IP address, set with a destination in the flow after the OpenAPI.
+     */
+    private List<SNIServerName> callBackendByIpAndGetSni(String... serverUrls) throws Exception {
         try (final var backend = createTlsBackend()) {
             final var exc = get("/foo/boo").buildExchange();
             final var destination = new DestinationInterceptor();
             destination.setUrl(new URI("https", null, backend.getInetAddress().getHostAddress(), backend.getLocalPort(), "/foo/boo", null, null).toString());
 
-            assertEquals(CONTINUE, createInterceptor("https://api.example.com/foo", "https://api.example.com:8443/foo").handleRequest(exc));
+            assertEquals(CONTINUE, createInterceptor(serverUrls).handleRequest(exc));
             assertEquals(CONTINUE, destination.handleRequest(exc));
 
-            assertEquals(List.of(new SNIHostName("api.example.com")), callAndGetSni(backend, exc));
+            return callAndGetSni(backend, exc);
         }
     }
 
