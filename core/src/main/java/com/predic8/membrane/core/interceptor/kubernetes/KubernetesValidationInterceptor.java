@@ -19,6 +19,7 @@ import com.google.common.collect.ImmutableList;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -41,6 +42,7 @@ import java.util.concurrent.ConcurrentMap;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 /**
  * @description Kubernetes Integration is still experimental.
@@ -178,7 +180,7 @@ public class KubernetesValidationInterceptor extends AbstractInterceptor {
         try {
 
 
-            if (exc.getRequest().isBodyEmpty())
+            if (exc.getRequest().isEmptyOnceRead())
                 return CONTINUE;
 
             ObjectMapper mapper = new ObjectMapper(JsonReadLimits.jsonFactory());
@@ -195,6 +197,11 @@ public class KubernetesValidationInterceptor extends AbstractInterceptor {
 
             return RETURN;
         } catch (Exception e) {
+            // FlowController answers a body that could not be read; this is not a validation error.
+            // Jackson wraps the failure if it occurs within a property.
+            final var bodyFailure = throwableOfType(e, MessageException.class);
+            if (bodyFailure != null)
+                throw bodyFailure;
             log.error("", e);
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .component(getDisplayName())
