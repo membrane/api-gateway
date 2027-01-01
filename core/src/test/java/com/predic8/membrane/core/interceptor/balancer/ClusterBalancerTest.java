@@ -20,9 +20,15 @@ import com.predic8.membrane.core.router.*;
 import org.junit.jupiter.api.*;
 
 import java.io.*;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
+import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor.DISPATCHED_NODE;
+import static com.predic8.membrane.core.interceptor.balancer.Node.Status.*;
 import static com.predic8.membrane.test.TestUtil.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -96,7 +102,7 @@ public class ClusterBalancerTest {
         lb.handleRequest(exc);
         assertNull(BalancerUtil.getSessions(r, "Default", "Default").get("444444"));
 
-        Node stickyNode = (Node) exc.getProperty("dispatchedNode");
+        Node stickyNode = (Node) exc.getProperty(DISPATCHED_NODE);
         assertNotNull(stickyNode);
 
         exc.setResponse(getResponse());
@@ -105,6 +111,127 @@ public class ClusterBalancerTest {
 
         assertEquals(stickyNode, BalancerUtil.getSessions(r, "Default", "Default").get("444444").getNode());
 
+    }
+
+    @Test
+    void sessionLeavesTakenOutNodeOnlyWhenItsHealthCheckFails() throws Exception {
+        final var node1 = new Node("localhost", 2000);
+        final var node2 = new Node("localhost", 3000);
+        final var cluster = new Cluster();
+        cluster.setNodes(List.of(node1, node2));
+        final var balancer = new LoadBalancingInterceptor();
+        balancer.setSessionIdExtractor(extractor);
+        balancer.setClusters(List.of(cluster));
+
+        final var sticky = dispatchSession(balancer);
+        final var other = sticky == node1 ? node2 : node1;
+
+        sticky.setStatus(TAKEOUT);
+        sticky.reportHealth(UP);
+        assertSame(sticky, dispatchSession(balancer));
+
+        sticky.reportHealth(DOWN);
+        sticky.setStatus(TAKEOUT); // e.g. a repeated cluster notification, says nothing about the health
+        assertTrue(sticky.isTakeOut());
+        assertSame(other, dispatchSession(balancer));
+
+        sticky.reportHealth(UP);
+        assertTrue(sticky.isTakeOut());
+        assertSame(other, dispatchSession(balancer), "the session must not move back");
+    }
+
+    @Test
+    void abortedRequestIsNoLongerInFlight() throws Exception {
+        final var node = new Node("localhost", 2000);
+        final var balancer = balancerWith(node);
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        assertEquals(1, node.getThreads());
+
+        balancer.handleAbort(exc);
+        assertEquals(0, node.getThreads());
+        assertEquals(1, node.getLost());
+    }
+
+    @Test
+    void abortWithoutDispatchedNode() throws Exception {
+        final var node = new Node("localhost", 2000);
+
+        balancerWith(node).handleAbort(getExchangeWithOutSession());
+        assertEquals(0, node.getThreads());
+    }
+
+    @Test
+    void requestIsNoLongerInFlightWhenSessionExtractionFromResponseFails() throws Exception {
+        final var node = new Node("localhost", 2000);
+        final var balancer = balancerWith(node);
+        balancer.init(r);
+        balancer.setSessionIdExtractor((exchange, flow) -> {
+            if (flow.isResponse())
+                throw new IOException("unreadable response");
+            return null;
+        });
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        exc.setResponse(getResponse());
+        assertEquals(ABORT, balancer.handleResponse(exc));
+        assertEquals(0, node.getThreads());
+    }
+
+    @Test
+    void requestIsInFlightWhileSessionIdIsExtractedFromResponse() throws Exception {
+        final var node = new Node("localhost", 2000);
+        final var threadsDuringExtraction = new AtomicInteger();
+        final var balancer = balancerWith(node);
+        balancer.init(r);
+        balancer.setSessionIdExtractor((exchange, flow) -> {
+            if (flow.isResponse())
+                threadsDuringExtraction.set(node.getThreads());
+            return null;
+        });
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        exc.setResponse(getResponse());
+        assertEquals(CONTINUE, balancer.handleResponse(exc));
+        assertEquals(1, threadsDuringExtraction.get());
+        assertEquals(0, node.getThreads());
+    }
+
+    @Test
+    void answeredRequestIsNotSubtractedTwiceFromLost() throws Exception {
+        final var lostAfterStatistics = new AtomicInteger();
+        final var node = new Node("localhost", 2000) {
+            @Override
+            public void collectStatisticsFrom(Exchange exc) {
+                super.collectStatisticsFrom(exc);
+                lostAfterStatistics.set(getLost());
+            }
+        };
+        final var balancer = balancerWith(node);
+        final var exc = getExchangeWithOutSession();
+
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        exc.setResponse(getResponse());
+        assertEquals(CONTINUE, balancer.handleResponse(exc));
+        assertEquals(0, lostAfterStatistics.get());
+        assertEquals(0, node.getLost());
+    }
+
+    private static LoadBalancingInterceptor balancerWith(Node node) {
+        final var cluster = new Cluster();
+        cluster.setNodes(List.of(node));
+        final var balancer = new LoadBalancingInterceptor();
+        balancer.setClusters(List.of(cluster));
+        return balancer;
+    }
+
+    private Node dispatchSession(LoadBalancingInterceptor balancer) throws IOException {
+        final var exc = getExchangeWithSession();
+        assertEquals(CONTINUE, balancer.handleRequest(exc));
+        return exc.getProperty(DISPATCHED_NODE, Node.class);
     }
 
     @Test

@@ -163,6 +163,11 @@
   - Story: nothing in Membrane calls it since #3353 removed the last caller, a test. All stores still implement it: `MemoryExchangeStore`, `LimitedMemoryExchangeStore`, `FileExchangeStore`, `MongoDBExchangeStore`, `ElasticSearchExchangeStore`, `LokiExchangeStore` and `ForgetfulExchangeStore`.
   - Remove it from the interface and from all stores. `removeAllExchanges(Proxy)` stays: `RuleManager.removeRule()` and `replaceRule()` use it.
   - **Breaking** for code outside Membrane that calls it, and for custom stores that implement it with `@Override`.
+- Rename `Message.isBodyEmpty()` to `isKnownToBeEmpty()`
+  - Story: `isBodyEmpty()` never reads the body. For an unread body that is chunked or ends with the connection it returns `false`, even if the body turns out to be empty, so `false` can also mean "not known yet". Code that reads the body anyway has to use `isEmptyOnceRead()`, but the name does not say so. `transform`, `validator` and `analyser` used the wrong one and failed on an empty body labelled as gzip (PR #4071).
+  - Reading the body in `isBodyEmpty()` is not an option: `log` would hang on event streams, `emptyBody()` would load a body into memory only to drop it, and `openapi` and the body protection plugins inspect the body as a stream.
+  - Check each caller for which of the two it needs. `soap2json`, `json2soap`, `xml2json` with a schema, `kubernetesValidation` and `echo` read the body after the check.
+  - **Breaking** for code outside Membrane and for scripts that call `isBodyEmpty()` or use `bodyEmpty`.
 - Remove `maxDays` from `fileExchangeStore`
   - Story: `maxDays` is documented to delete exchange folders older than the given number of days, but it has never worked when set in a configuration:
     - From 4.1.0, where it was added, nothing called `initializeTimer()`, the method that schedules the cleanup.
@@ -208,6 +213,16 @@
 - Remove SOAP2REST XSLT Interceptor (?):
   - rm HTTP2XMLInterceptor
   - rm com.predic8.membrane.core.http.xml
+- Remove `AbstractXmlElement` and `XMLElement` (`com.predic8.membrane.core.config`)
+  - Story: `AbstractXmlElement` is the hand-written StAX parser and writer of the old configuration (`parse`, `write`, `toXml`, `parseAttributes`, `getElementName`). Today the configuration is read with the annotations (`@MCElement`, `@MCAttribute`, ...), for XML and for YAML. 29 classes still extend it, directly or indirectly, 13 of them without using it.
+  - Unused, remove `extends AbstractXmlElement` and the overridden methods. `core` and its tests compile without them:
+    - `interceptor.balancer`: `ByThreadStrategy`, `RoundRobinStrategy`, `PriorityStrategy`, `faultmonitoring.FaultMonitoringStrategy`, `Node`, `JSESSIONIDExtractor`, `XMLElementSessionIdExtractor`, `PolyglotSessionIdExtractor`
+    - `interceptor.authentication.session`: `SessionManager` (with its subclass `JwtSessionManager`), `AccountBlocker`
+    - `interceptor.formvalidation`: `FormValidationInterceptor.Field`
+    - `interceptor.rest`: `REST2SOAPInterceptor.Mapping`
+  - Still used, all in `com.predic8.membrane.core.http.xml`: `Component`, `Exchange`, `Header`, `Headers`, `Host`, `JSONBody`, `Message` (with `Request` and `Response`), `Param`, `Path`, `PlainBody`, `Port`, `Query`, `URI`, `XMLBody`. They describe an HTTP message as XML for `http2xml`, `rest2Soap` and `soap2Rest`.
+  - The two base types can go once the `http.xml` package is removed (see "Remove SOAP2REST XSLT Interceptor") or no longer needs them. Removing `http2xml` and `soap2Rest` is not enough, as `rest2Soap` uses the package too.
+  - **Breaking** only for code outside Membrane that calls these methods or extends the base class. The configuration does not change.
 - Log harmonization:
   - Decide if log message start with uppercase or lowercase.
      - e.g.:  Error loading log configuration., Started 1 API:, Closing server port:, listening at '*:2000'
@@ -515,3 +530,46 @@ Avoid expanding unrelated unsupported WSDL features. Use the repository’s targ
   - Whether `call` in the response flow needs anything special once results no longer merge.
   - Migration: the orchestration tutorials (`distribution/tutorials/orchestration/`) and the `call` reference docs.
 - **Breaking** with C/D, and with A/B for configurations that rely on header fields being sent or merged, and with B for configurations that rely on error statuses passing through.
+
+## Way back through the flow (Membrane 8.0.0)
+
+### `internalRouting` in the flow of an API: take the way back from the configuration, or don't allow it there
+
+- Story: `internalRouting` sends a request through the flow of an internal API and records the plugins it passed in a list on the exchange. The way back runs that list instead of following the configuration. All `internalRouting` instances share the list. The transport's own instance, which sits behind the flow of every API, is called first on the way back and, since #4091, runs all of it (before, the plugins ran twice). With `A, destination internal://x, internalRouting, D` and a plugin `C` in `x`, the request order is A, C, D, but the response order is C, D, A instead of D, C, A.
+- Goal: the way back is the reverse of the configuration, as for every other plugin with children. `if` evaluates its condition again on the way back, and that alone decides whether its children are called. For `A, if { destination x, internalRouting }, D`:
+
+  | Condition on request | Condition on response | Request | Response |
+  |---|---|---|---|
+  | true | true | A, C, D | D, C, A |
+  | true | false | A, C, D | D, A |
+  | false | true | A, D | D, C, A |
+
+  A `chain` in place of `destination` and `internalRouting` already behaves like this.
+- Problem: `internalRouting` has no attribute and takes the API from the destination on the exchange. On the way back that destination is gone, because routing replaced it with the target of `x`. If the condition was false on the request, it was never set.
+- Option 1: name the API in the configuration, and require it when `internalRouting` is used in a flow:
+  ```yaml
+  flow:
+    - internalRouting:
+        api: x
+    - setHeader: ...
+  ```
+  The way back runs the plugins of `x` in reverse, without anything recorded. A `destination` before it is no longer needed.
+  - Pro: plugins can still run between the internal API and the backend.
+  - Con: a second way to do what `chain` does, except that it also takes over the target of `x`.
+- Option 2: don't allow `internalRouting` in a flow (`excludeFromFlow = true`), like `dispatching` and `userFeature`. A `destination` or `target` with `internal://x` still works through the transport's instance, and shared plugins go into a `chain`.
+  - Pro: only one `internalRouting` is left, so the order problem can't occur. No new attribute.
+  - Con: with only `destination: internal://x`, the plugins after it run before those of `x` on the request (A, D, C). To keep the order, the plugins of `x` have to move into a `chain`.
+- Both options: the transport's instance still has to remember which APIs it routed to, because `destination`, `balancer` or `openapi` can choose them per request, e.g. `if { destination x } else { destination y }`. It needs only the APIs, not a list of plugins: those come from the flows of the APIs, in reverse.
+- Suggestion: option 2, unless there is a use case for plugins between the internal API and the backend. No tutorial or example uses `internalRouting` in a flow.
+- To decide:
+  - Option 1 or 2.
+  - With option 1, the plugins of `x` miss `handleAbort` when `internalRouting` is inside an `if`, `choose` or `for`, because these don't pass it on to their children. Today the transport's instance calls them if the backend call aborts. See the next section.
+- Tests: the order on the way back for response and abort, the table above, an internal API that routes to another one, and an internal API that returns early.
+- **Breaking**: option 1 for flows that use `internalRouting` without `api`, option 2 for all flows that use it. They fail at startup; name the replacement in the error message and the migration guide.
+
+### Reject plugins that release something on the way back inside `if`, `choose`, `for` or `request`
+
+- Story: `balancer` and `throttle` count running requests, `openTelemetry` ends its span. They do this in `handleResponse` and `handleAbort`. `if` and `choose` evaluate their condition again in the response flow, so a plugin that ran on the request can miss `handleResponse`. `if`, `choose` and `for` don't pass `handleAbort` on, and the children of `request` are never called on the way back. The request then stays counted as running, and nothing in the log points to it.
+- Idea: fail at startup with a `ConfigurationException` that names the plugin and the alternative: put the plugin into an internal API and only the `destination` into the `if`, e.g. `if { destination internal://x }`. The transport's `internalRouting` then always calls the plugins of `x` on the way back, also on abort.
+- Find nested plugins too, e.g. a `balancer` in a `chain` in an `if`, and with option 1 of the previous section also those of an API named in `internalRouting`.
+- **Breaking**: configurations with one of these plugins inside a conditional or a `request` block fail at startup.

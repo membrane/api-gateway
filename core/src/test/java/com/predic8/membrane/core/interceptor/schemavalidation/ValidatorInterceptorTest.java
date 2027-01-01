@@ -25,10 +25,16 @@ import com.predic8.membrane.core.interceptor.schemavalidation.json.SchemaMapping
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.resolver.ResourceRetrievalException;
 import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.predic8.membrane.core.util.EmptyGzipBody;
+import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -492,6 +498,211 @@ public class ValidatorInterceptorTest {
 
         final var e = assertThrows(ConfigurationException.class, () -> interceptor.init(router));
         assertTrue(e.getMessage().contains("requireBoundHeaders"), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsRequestWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleRequest.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleResponse.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsRequestWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsRequestWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsResponseWithInvalidContentType(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsRequestWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleRequest.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleResponse.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsRequestWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsRequestWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(createSchematronValidatorInterceptor(), "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsResponseWithUndecodableBody(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(createSchematronValidatorInterceptor(), "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlPassesOnEmptyGzipRequest(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(createValidatorInterceptor(ARTICLE_SERVICE_WSDL));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlPassesOnEmptyGzipResponse(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(createValidatorInterceptor(ARTICLE_SERVICE_WSDL));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaPassesOnEmptyGzipRequest(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaPassesOnEmptyGzipResponse(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronPassesOnEmptyGzipRequest(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(createSchematronValidatorInterceptor());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronPassesOnEmptyGzipResponse(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(createSchematronValidatorInterceptor());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleRequest.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void wsdlRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(createValidatorInterceptor(ARTICLE_SERVICE_WSDL),
+                new String(getContent(getPathFromResource("/validation/articleResponse.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schemaRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(createSchemaValidatorInterceptor(getPathFromResource("/validation/order.xsd")),
+                new String(getContent(getPathFromResource("/validation/order.xml")), UTF_8));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void schematronRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(createSchematronValidatorInterceptor(),
+                "<order><item/></order>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaPassesOnEmptyGzipRequest(EmptyGzipBody empty, @TempDir Path dir) throws Exception {
+        empty.assertRequestIsPassedOn(createJsonSchemaValidatorInterceptor(dir));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaPassesOnEmptyGzipResponse(EmptyGzipBody empty, @TempDir Path dir) throws Exception {
+        empty.assertResponseIsPassedOn(createJsonSchemaValidatorInterceptor(dir));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaRejectsRequestWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff, @TempDir Path dir) throws Exception {
+        brokenOff.assertRequestIsRejected(createJsonSchemaValidatorInterceptor(dir), """
+                {"name": "Lion"}""");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void jsonSchemaRejectsResponseWithBrokenOffChunkedBody(BrokenOffChunkedBody brokenOff, @TempDir Path dir) throws Exception {
+        brokenOff.assertResponseIsRejected(createJsonSchemaValidatorInterceptor(dir), """
+                {"name": "Lion"}""");
+    }
+
+    private ValidatorInterceptor createJsonSchemaValidatorInterceptor(Path dir) throws IOException {
+        final var schema = dir.resolve("animal.schema.json");
+        Files.writeString(schema, """
+                {"type": "object", "required": ["name"]}""");
+        final var interceptor = new ValidatorInterceptor();
+        interceptor.setResourceResolver(new ResolverMap());
+        interceptor.setJsonSchema(schema.toUri().toString());
+        interceptor.init(router);
+        return interceptor;
+    }
+
+    private ValidatorInterceptor createSchematronValidatorInterceptor() {
+        final var interceptor = new ValidatorInterceptor();
+        interceptor.setResourceResolver(new ResolverMap());
+        interceptor.setSchematron("classpath:/validation/order.sch");
+        interceptor.init(router);
+        return interceptor;
     }
 
     private ValidatorInterceptor createSchemaValidatorInterceptor(String schema) {

@@ -17,12 +17,14 @@ package com.predic8.membrane.core.interceptor.schemavalidation;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 
 import javax.xml.transform.TransformerFactory;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -151,12 +153,42 @@ class SchematronValidatorTest {
         assertEquals(ABORT, validator.validateMessage(post("/foo").body(ORDER_WITHOUT_ITEM).buildExchange(), REQUEST));
     }
 
+    /**
+     * ISO Schematron is a different version with its own namespace.
+     */
+    @Test
+    void unsupportedNamespaceIsReported(@TempDir Path dir) throws Exception {
+        final var schematron = copyWithNamespace(dir, "xmlns=\"http://purl.oclc.org/dsdl/schematron\"");
+
+        final var e = assertThrows(ConfigurationException.class, () -> createValidator(schematron, ErrorDetailsPolicy.FULL, null));
+
+        assertTrue(e.getMessage().contains(schematron), e.getMessage());
+        assertTrue(e.getMessage().contains("http://purl.oclc.org/dsdl/schematron"), e.getMessage());
+        assertTrue(e.getMessage().contains("http://www.ascc.net/xml/schematron"), e.getMessage());
+    }
+
+    @Test
+    void schemaWithoutNamespaceIsAccepted(@TempDir Path dir) throws Exception {
+        final var validator = createValidator(copyWithNamespace(dir, ""), ErrorDetailsPolicy.FULL, null);
+        assertEquals(CONTINUE, validator.validateMessage(post("/foo").body(ORDER_WITH_ITEM).buildExchange(), REQUEST));
+        assertEquals(ABORT, validator.validateMessage(post("/foo").body(ORDER_WITHOUT_ITEM).buildExchange(), REQUEST));
+    }
+
+    private static String copyWithNamespace(Path dir, String namespaceDeclaration) throws IOException {
+        return Files.writeString(dir.resolve("order.sch"), Files.readString(Path.of(SCHEMATRON))
+                .replace("xmlns=\"http://www.ascc.net/xml/schematron\"", namespaceDeclaration)).toString();
+    }
+
     private static SchematronValidator createValidator(ErrorDetailsPolicy policy) throws Exception {
         return createValidator(policy, transformerFactoryBean());
     }
 
     private static SchematronValidator createValidator(ErrorDetailsPolicy policy, BeanFactory beanFactory) throws Exception {
-        return new SchematronValidator(SCHEMATRON, ValidatorInterceptor.FailureHandler.VOID,
+        return createValidator(SCHEMATRON, policy, beanFactory);
+    }
+
+    private static SchematronValidator createValidator(String schematron, ErrorDetailsPolicy policy, BeanFactory beanFactory) throws Exception {
+        return new SchematronValidator(schematron, ValidatorInterceptor.FailureHandler.VOID,
                 new TestRouter().getResolverMap(), beanFactory, policy);
     }
 

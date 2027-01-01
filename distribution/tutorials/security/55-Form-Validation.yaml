@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://www.membrane-api.io/v7.10.1.json
+#
+# Tutorial: Form Validation
+#
+# Checks the fields of HTML forms against regular expressions and rejects
+# requests with invalid values.
+#
+# 1.) Start Membrane:
+#     with Docker:
+#       Linux/Mac:
+#         ./run-docker.sh -c 55-Form-Validation.yaml
+#       Windows:
+#         run-docker.cmd -c 55-Form-Validation.yaml
+#
+#     or with Java:
+#       Linux/Mac:
+#         ./membrane.sh -c 55-Form-Validation.yaml
+#       Windows:
+#         membrane.cmd -c 55-Form-Validation.yaml
+#
+# 2.) Send a valid form (curl -d posts it like a browser does):
+#     curl -i -d "name=John&quantity=5" localhost:2000
+#
+#     HTTP/1.1 200 Ok
+#
+# 3.) Send a name with digits:
+#     curl -i -d "name=John123&quantity=5" localhost:2000
+#
+#     HTTP/1.1 400 Bad Request
+#
+# 4.) Send a quantity that is not a number:
+#     curl -i -d "name=John&quantity=five" localhost:2000
+#
+#     HTTP/1.1 400 Bad Request
+#
+# Reference: https://www.membrane-api.io/docs/current/formValidation.html
+
+api:
+  port: 2000
+  flow:
+    - formValidation:
+        # The expression must match the whole value, not only a part of it.
+        - name: name
+          regex: '[a-zA-Z]+'
+        - name: quantity
+          regex: '\d+'
+    - return:
+        status: 200
+
+# NOTE: Only fields that are present are checked. A form without a quantity passes.
+#
+# See also:
+#  - ../openapi/60-Form-URL-Encoded.apis.yaml to validate forms against an OpenAPI
+#    description, including required fields and number ranges

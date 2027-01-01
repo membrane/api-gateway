@@ -294,7 +294,7 @@ public class Http2ExchangeHandler implements Runnable {
                     // TODO: this could be solved via synchronization
                     while (!streamInfo.getDataFramesToBeSent().isEmpty()) {
                         if (sender.isStopped())
-                            throw new IOException("HTTP/2 frame sender stopped before the trailer could be sent");
+                            throw new FrameSenderStoppedException("HTTP/2 frame sender stopped before the trailer could be sent");
                         try {
                             Thread.sleep(50);
                         } catch (InterruptedException e) {

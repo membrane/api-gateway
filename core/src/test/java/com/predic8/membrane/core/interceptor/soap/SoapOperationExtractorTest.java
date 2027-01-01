@@ -15,8 +15,14 @@ package com.predic8.membrane.core.interceptor.soap;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
+import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -93,6 +99,33 @@ public class SoapOperationExtractorTest {
 		assertFalse(received.get(), "SoapOperationExtractor must not fetch external DTD");
 	}
 
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+		contentType.assertRequestIsRejected(extractor, """
+				<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><op xmlns="http://example.com/"/></s:Body></s:Envelope>""");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void emptyGzipRequestIsPassedOn(EmptyGzipBody empty) throws Exception {
+		empty.assertRequestIsPassedOn(extractor);
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+		undecodable.assertRequestIsRejected(extractor, """
+				<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><op xmlns="http://example.com/"/></s:Body></s:Envelope>""");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+		brokenOff.assertRequestIsRejected(extractor, """
+				<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><op xmlns="http://example.com/"/></s:Body></s:Envelope>""");
+	}
 
 	private Exchange getExchange(String path) throws Exception {
 		return post("/test").body(getClass().getClassLoader().getResourceAsStream(path)).buildExchange();

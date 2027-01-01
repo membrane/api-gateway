@@ -20,6 +20,7 @@ import com.predic8.membrane.core.config.Path;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.openapi.serviceproxy.*;
 import com.predic8.membrane.core.proxies.ServiceProxy;
@@ -37,6 +38,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,6 +49,7 @@ import static com.predic8.membrane.annot.Constants.SOAP12_NS;
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
 import static com.predic8.membrane.core.http.Header.SOAP_ACTION;
 import static com.predic8.membrane.core.http.MimeType.*;
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.wsdl2openapi.Wsdl2OpenApiConverter.ApiInfo;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
 import static java.nio.charset.StandardCharsets.UTF_16;
@@ -1182,5 +1185,111 @@ class Wsdl2OpenapiInterceptorTest {
         // second's handleResponse must not see first's matched operation and must not
         // attempt to transform the (SOAP) response body a second time.
         assertEquals(Outcome.CONTINUE, second.handleResponse(exc));
+    }
+
+    @Test
+    void anAbortAfterwardsReachesTheFlowOfTheOperation() throws Exception {
+        final var plugin = new RecordingInterceptor();
+        final var interceptor = interceptorWithOperationFlow(plugin);
+        final var exc = getCityExchange(interceptor, GET_CITY_RESPONSE);
+
+        interceptor.handleAbort(exc);
+
+        assertEquals(List.of("request", "abort"), plugin.calls);
+    }
+
+    @Test
+    void anAbortDoesNotReachAnOperationThatWasNotCalled() {
+        final var plugin = new RecordingInterceptor();
+
+        interceptorWithOperationFlow(plugin).handleAbort(new Exchange(null));
+
+        assertEquals(List.of(), plugin.calls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"name\": ",         // broken JSON
+            "[{\"name\": \"x\"}]", // not an object
+            "{\"a b\": \"x\"}"     // no XML name
+    })
+    void aFailedRequestConversionAbortsTheFlowOfTheOperation(String body) throws Exception {
+        final var plugin = new RecordingInterceptor();
+        final var exc = new Exchange(null);
+        exc.setRequest(new Request.Builder().post("/get-city").body(body).build());
+
+        assertEquals(Outcome.ABORT, interceptorWithOperationFlow(plugin).handleRequest(exc));
+
+        assertEquals(List.of("request", "abort"), plugin.calls);
+        assertNotNull(plugin.reason, "the cause is available to the plugins of the operation");
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {CITY_NOT_FOUND_FAULT, "invalid XML"})
+    void aFailedResponseConversionAbortsTheFlowOfTheOperation(String soap) throws Exception {
+        final var plugin = new RecordingInterceptor();
+        final var interceptor = interceptorWithOperationFlow(plugin);
+        final var exc = getCityExchange(interceptor, soap);
+
+        assertEquals(Outcome.ABORT, interceptor.handleResponse(exc));
+
+        assertEquals(List.of("request", "abort"), plugin.calls);
+        assertNotNull(plugin.reason, "the cause is available to the plugins of the operation");
+        assertEquals(500, exc.getResponse().getStatusCode());
+    }
+
+    @Test
+    void anAbortInTheFlowOfTheOperationUnwindsItOnce() throws Exception {
+        final var plugin = new RecordingInterceptor();
+        final var aborting = new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                return Outcome.ABORT;
+            }
+        };
+        final var exc = new Exchange(null);
+        exc.setRequest(new Request.Builder().post("/get-city").body("{\"name\":\"Bonn\"}").build());
+
+        assertEquals(Outcome.ABORT, interceptorWithOperationFlow(plugin, aborting).handleRequest(exc));
+
+        assertEquals(List.of("request", "abort"), plugin.calls);
+    }
+
+    /** The interceptor for cities-with-fault.wsdl with {@code flow} as the flow of getCity. */
+    private static Wsdl2OpenapiInterceptor interceptorWithOperationFlow(AbstractInterceptor... flow) {
+        final var settings = new OperationSettings();
+        settings.setFlow(List.of(flow));
+        final var operations = new OperationsConfig();
+        operations.setEntry(Map.of("getCity", settings));
+        final var interceptor = wsdl2openapi("classpath:/ws/cities-with-fault.wsdl");
+        interceptor.setOperations(operations);
+        interceptor.init(new DummyTestRouter(), apiProxyWith(interceptor));
+        return interceptor;
+    }
+
+    /** Records which handlers are called, and the abortion reason the abort handler sees. */
+    private static class RecordingInterceptor extends AbstractInterceptor {
+
+        private final List<String> calls = new ArrayList<>();
+        private Object reason;
+
+        @Override
+        public Outcome handleRequest(Exchange exc) {
+            calls.add("request");
+            return Outcome.CONTINUE;
+        }
+
+        @Override
+        public Outcome handleResponse(Exchange exc) {
+            calls.add("response");
+            return Outcome.CONTINUE;
+        }
+
+        @Override
+        public void handleAbort(Exchange exc) {
+            calls.add("abort");
+            reason = exc.getProperty(ABORTION_REASON);
+        }
     }
 }

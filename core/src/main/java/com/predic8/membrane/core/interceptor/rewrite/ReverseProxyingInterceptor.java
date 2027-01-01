@@ -22,15 +22,16 @@ import org.slf4j.*;
 
 import java.net.*;
 
-import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
+import static com.predic8.membrane.core.util.URLParamUtil.*;
 import static com.predic8.membrane.core.util.URLUtil.*;
 
 /**
  * @description Rewrites the scheme, hostname and port in the "Location" header in HTTP responses,
  * as well as in the "Destination" header in HTTP requests. The rewriting reflects the different schemes,
- * hostnames and ports used to access Membrane  vs. the target HTTP server.
+ * hostnames and ports used to access Membrane  vs. the target HTTP server. The "Destination" header is left unchanged
+ * if the host of the target is not known before the flow, e.g. because the API has no <code>target</code>.
  * @topic 9. Misc
  */
 @MCElement(name="reverseProxying")
@@ -63,7 +64,7 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
             try {
                 exc.getRequest().getHeader().setValue(DESTINATION, new URL(destination).getFile());
             } catch (MalformedURLException e) {
-                log.error("Invalid destination URL: {}",destination, e);
+                log.info("Invalid destination URL: {}", uriForLog(destination));
             }
             return CONTINUE;
 		}
@@ -71,13 +72,9 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
         try {
             target = new URL(exc.getDestinations().getFirst());
         } catch (MalformedURLException e) {
-			log.error("Could not parse target URL: {}",destination);
-			internal(router.getConfiguration().isProduction(),getDisplayName())
-					.detail("Could not parse target URL")
-					.internal("URL", exc.getDestinations().getFirst())
-					.exception(e)
-					.buildAndSetResponse(exc);
-			return ABORT;
+			// The host of the backend is not known yet: without a target, the destination is only the request path.
+			log.debug("Destination header is not rewritten, host of the backend is unknown: {}", exc.getDestinations().getFirst());
+			return CONTINUE;
         }
         // rewrite to our schema, host and port
 		exc.getRequest().getHeader().setValue(DESTINATION,
@@ -109,7 +106,7 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
             try {
                 exc.getResponse().getHeader().setValue(LOCATION, new URL(location).getFile());
             } catch (MalformedURLException e) {
-				log.error("Could not parse URL for Location header: {}",location, e);
+				log.error("Could not parse URL for Location header: {}", uriForLog(location));
             }
             return CONTINUE;
 		}
@@ -134,7 +131,7 @@ public class ReverseProxyingInterceptor extends AbstractInterceptor {
 		} catch (MalformedURLException e) {
 			if (e.getMessage().startsWith("unknown protocol:"))
 				return false;
-			log.warn("Location 1: {} Location 2: {}", location1, location2, e);
+			log.warn("Could not compare {} with {}: invalid URL", uriForLog(location1), uriForLog(location2));
 			return false;
 		}
 	}

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.*;
 import java.util.*;
 import java.util.function.*;
 
+import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static io.restassured.RestAssured.*;
 
@@ -77,6 +78,15 @@ abstract class AbstractInternalServiceRoutingInterceptorTest {
 
     protected String call() {
         return given().post("http://localhost:2000/original-path").getBody().asString();
+    }
+
+    protected static class CaptureAbortionReasonInterceptor extends AbstractInterceptor {
+        volatile Object reason;
+
+        @Override
+        public void handleAbort(Exchange exchange) {
+            reason = exchange.getProperty(ABORTION_REASON);
+        }
     }
 
     protected static class CaptureRoutingTestInterceptor extends AbstractInterceptor {

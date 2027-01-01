@@ -55,6 +55,8 @@ public class StreamInfo {
     private boolean isTrailer;
     private volatile IOException abortCause;
     private volatile boolean refused;
+    /** Whether the peer ended its message before receiving was aborted, see {@link #isMessageComplete()}. */
+    private volatile boolean messageComplete;
     /** The content-length the message declares, or -1. Accessed on the receiver thread only. */
     private long expectedContentLength = -1;
     private long receivedContentLength;
@@ -252,7 +254,14 @@ public class StreamInfo {
         // TODO: stop sending frames
     }
 
+    /** Whether the peer sent its message completely. Stays true if the connection ends afterwards. */
+    boolean isMessageComplete() {
+        return messageComplete;
+    }
+
     public synchronized void receivedEndStream(boolean fromDataFrame) {
+        if (abortCause == null)
+            messageComplete = true;
         if (state == StreamState.OPEN)
             setState(StreamState.HALF_CLOSED_REMOTE);
         if (state == StreamState.HALF_CLOSED_LOCAL)

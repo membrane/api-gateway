@@ -116,7 +116,7 @@ public class FrameSender implements Runnable {
     /**
      * Queues a DATA frame, waiting while the stream already has the maximum number of DATA frames buffered.
      *
-     * @throws IOException if the sender has been stopped, so the frame would never be sent
+     * @throws FrameSenderStoppedException if the sender has been stopped, so the frame would never be sent
      */
     public void sendData(Frame frame) throws IOException {
         StreamInfo streamInfo = streams.get(frame.getStreamId());
@@ -134,7 +134,7 @@ public class FrameSender implements Runnable {
         }
         // stop() releases a permit to wake a waiting writer.
         if (stopped)
-            throw new IOException("HTTP/2 frame sender stopped");
+            throw new FrameSenderStoppedException("HTTP/2 frame sender stopped");
         streamInfo.getDataFramesToBeSent().add(frame);
         totalBufferedFrames.incrementAndGet();
         // The stream may have been closed meanwhile, e.g. while waiting for buffer space. streamClosed() removes it
