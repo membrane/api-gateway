@@ -972,6 +972,15 @@ class Wsdl2OpenapiInterceptorTest {
     }
 
     @Test
+    void aTargetWithAPortButNoHostIsRejected() {
+        final var target = new Target();
+        target.setPort(8080);
+
+        final var e = assertThrows(ConfigurationException.class, () -> getCityDestinations("classpath:/ws/cities.wsdl", target));
+        assertTrue(e.getMessage().contains("has a port, but no host"), e.getMessage());
+    }
+
+    @Test
     void sslIsUsedForAnHttpsAddressInTheWsdl(@TempDir java.nio.file.Path dir) throws Exception {
         final var target = new Target();
         target.setSslParser(clientSsl());

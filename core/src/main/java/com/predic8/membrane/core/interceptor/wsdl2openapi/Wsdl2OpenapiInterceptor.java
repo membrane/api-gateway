@@ -216,6 +216,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         operationRouter = new OperationRouter(basePath, buildRoutes(selectedPort, operationsByName));
         operationRuntimes = buildOperationRuntimes(selectedPort, operationRouter.getRoutes());
         wsdlServiceAddress = selectedPort.address();
+        checkTargetPortHasHost();
         wsdlServicePath = getWsdlServicePath();
         checkSslMatchesWsdlServiceAddress();
 
@@ -720,6 +721,16 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
     private boolean hasTargetUrl() {
         return apiProxy.getTargetURL() != null && !apiProxy.getTargetURL().isEmpty();
+    }
+
+    private void checkTargetPortHasHost() {
+        if (!apiProxy.getTarget().hasPort() || hasTargetUrl() || apiProxy.getTargetHost() != null)
+            return;
+        throw new ConfigurationException("""
+                The target of api '%s' has a port, but no host.
+
+                Set the host of the target, or remove the port to call the address in the WSDL %s.""".formatted(
+                apiProxy.getName(), wsdl));
     }
 
     /**
