@@ -72,6 +72,7 @@ import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIPublisher.PA
 import static com.predic8.membrane.core.util.HttpUtil.getMessageForStatusCode;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.ERROR;
 import static com.predic8.membrane.core.util.URLParamUtil.getParams;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.wsdl.parser.Operation.Direction.OUTPUT;
 import static java.util.Locale.ROOT;
 import static org.w3c.dom.DOMException.INVALID_CHARACTER_ERR;
@@ -216,9 +217,11 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         operationRouter = new OperationRouter(basePath, buildRoutes(selectedPort, operationsByName));
         operationRuntimes = buildOperationRuntimes(selectedPort, operationRouter.getRoutes());
         wsdlServiceAddress = selectedPort.address();
+        checkTargetHostIsNotBlank();
         checkTargetPortHasHost();
         wsdlServicePath = getWsdlServicePath();
         checkSslMatchesWsdlServiceAddress();
+        warnIfTargetIsCalledWithoutTls();
 
         var openApiModel = wsdl2OpenApi.generate();
         queryParamNames = collectQueryParamNames(openApiModel);
@@ -725,6 +728,16 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         return apiProxy.getTargetURL() != null && !apiProxy.getTargetURL().isEmpty();
     }
 
+    private void checkTargetHostIsNotBlank() {
+        if (hasTargetUrl() || apiProxy.getTargetHost() == null || !apiProxy.getTargetHost().isBlank())
+            return;
+        throw new ConfigurationException("""
+                The host of the target of api '%s' is empty.
+
+                Set the host of the target, or remove the target to call the address in the WSDL %s.""".formatted(
+                apiProxy.getName(), wsdl));
+    }
+
     private void checkTargetPortHasHost() {
         if (!apiProxy.getTarget().hasPort() || hasTargetUrl() || apiProxy.getTargetHost() != null)
             return;
@@ -749,6 +762,15 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
                 Set the url of the target to the https:// address of the service, or remove ssl from the target.""".formatted(
                 apiProxy.getName(), wsdl, wsdlServiceAddress));
+    }
+
+    private void warnIfTargetIsCalledWithoutTls() {
+        if (apiProxy.getTargetSSL() != null || hasTargetUrl() || apiProxy.getTargetHost() == null)
+            return;
+        if (wsdlServiceAddress == null || !wsdlServiceAddress.toLowerCase(ROOT).startsWith("https://"))
+            return;
+        log.warn("wsdl2openapi in api '{}' calls {}:{} without TLS, but the address in the WSDL starts with https://. Add ssl to the target to use TLS.",
+                escapeControlCharsForLog(apiProxy.getName()), apiProxy.getTargetHost(), apiProxy.getTargetPort());
     }
 
     /**

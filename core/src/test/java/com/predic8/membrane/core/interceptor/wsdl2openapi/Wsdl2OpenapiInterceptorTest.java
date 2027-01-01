@@ -997,6 +997,27 @@ class Wsdl2OpenapiInterceptorTest {
         assertTrue(e.getMessage().contains("has a port, but no host"), e.getMessage());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void aTargetWithAnEmptyHostIsRejected(String host) {
+        final var e = assertThrows(ConfigurationException.class,
+                () -> getCityDestinations("classpath:/ws/cities.wsdl", new Target(host, 8080)));
+        assertTrue(e.getMessage().contains("host of the target"), e.getMessage());
+    }
+
+    @Test
+    void anEmptyHostIsIgnoredIfTheTargetHasAUrl() throws Exception {
+        final var target = new Target("");
+        target.setUrl("http://backend:8081/other");
+        assertEquals(List.of("http://backend:8081/other"), getCityDestinations("classpath:/ws/cities.wsdl", target));
+    }
+
+    @Test
+    void aTargetWithAHostButNoSslIsCalledWithoutTls(@TempDir java.nio.file.Path dir) throws Exception {
+        assertEquals(List.of("http://backend:80/cities"),
+                getCityDestinations(citiesWsdl(dir, "https://wsdl:8443/cities"), new Target("backend")));
+    }
+
     @Test
     void sslIsUsedForAnHttpsAddressInTheWsdl(@TempDir java.nio.file.Path dir) throws Exception {
         final var target = new Target();
