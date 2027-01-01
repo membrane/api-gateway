@@ -17,7 +17,9 @@ import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exceptions.ProblemDetails;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.proxies.AbstractServiceProxy;
+import com.predic8.membrane.core.router.Router;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -59,18 +61,8 @@ public class DispatchingInterceptor extends AbstractInterceptor {
             exc.getDestinations().clear();
             try {
                 exc.getDestinations().add(getForwardingDestination(exc));
-            } catch (IllegalArgumentException e) {
-                createInvalidCharacterProblemDetails(exc)
-                        .detail(e.getMessage())
-                        .buildAndSetResponse(exc);
-                return ABORT;
-            } catch (URISyntaxException e) {
-                var pd = createInvalidCharacterProblemDetails(exc)
-                        .detail(getMessageForURISyntaxException(exc, e))
-                        .internal("destination", e.getInput());
-                if (e.getIndex() >= 0)
-                    pd.internal("index", e.getIndex());
-                pd.buildAndSetResponse(exc);
+            } catch (IllegalArgumentException | URISyntaxException e) {
+                setInvalidPathResponse(exc, e, router);
                 return ABORT;
             } catch (Exception e) {
                 internal(router.getConfiguration().isProduction(), getDisplayName())
@@ -86,14 +78,30 @@ public class DispatchingInterceptor extends AbstractInterceptor {
         return CONTINUE;
     }
 
-    private ProblemDetails createInvalidCharacterProblemDetails(Exchange exc) {
-        return user(getRouter().getConfiguration().isProduction(), "invalid-path")
+    /**
+     * Answers a request whose URI can't be parsed by {@link #getTargetAddress}.
+     */
+    static void setInvalidPathResponse(Exchange exc, Exception e, Router router) {
+        final var pd = createInvalidCharacterProblemDetails(exc, router);
+        if (e instanceof URISyntaxException use) {
+            pd.detail(getMessageForURISyntaxException(use)).internal("destination", use.getInput());
+            if (use.getIndex() >= 0)
+                pd.internal("index", use.getIndex());
+        } else {
+            pd.detail(e.getMessage());
+        }
+        pd.buildAndSetResponse(exc);
+    }
+
+    private static ProblemDetails createInvalidCharacterProblemDetails(Exchange exc, Router router) {
+        return user(router.getConfiguration().isProduction(), "invalid-path")
             .title("Request path contains an invalid character.")
              .internal("path", exc.getRequest().getUri());
     }
 
-    private static @NotNull String getMessageForURISyntaxException(Exchange exc, URISyntaxException e) {
-        var uri = exc.getOriginalRelativeURI();
+    private static @NotNull String getMessageForURISyntaxException(URISyntaxException e) {
+        // The index refers to the input. The original URI of the client may be another one, if a flow changed it.
+        final var uri = e.getInput();
         if (e.getIndex() >= 0 && e.getIndex() < uri.length()) {
             return "The request path contains an invalid character '%s' at pos %d".formatted(uri.charAt(e.getIndex()), e.getIndex());
         }
@@ -120,22 +128,30 @@ public class DispatchingInterceptor extends AbstractInterceptor {
     protected String getAddressFromTargetElement(Exchange exc) throws MalformedURLException, URISyntaxException {
         if (!(exc.getProxy() instanceof AbstractServiceProxy asp))
             return null;
+        return getTargetAddress(exc, asp, router);
+    }
 
+    /**
+     * The address of the target for the current request URI.
+     *
+     * @return null if the proxy has no target
+     */
+    static @Nullable String getTargetAddress(Exchange exc, AbstractServiceProxy asp, Router router) throws MalformedURLException, URISyntaxException {
         if (asp.getTargetURL() != null) {
             var targetURL = asp.getTargetURL();
             if (asp.getTarget().isUrlUsedAsIs())
                 return targetURL;
-            return combine(router.getConfiguration().getUriFactory(),targetURL,asPathReference(getUri(exc)));
+            return combine(router.getConfiguration().getUriFactory(),targetURL,asPathReference(getUri(exc, router)));
         }
         if (asp.getTargetHost() != null) {
-            return new URL(asp.getTargetScheme(), asp.getTargetHost(), asp.getTargetPort(), getUri(exc)).toString();
+            return new URL(asp.getTargetScheme(), asp.getTargetHost(), asp.getTargetPort(), getUri(exc, router)).toString();
         }
 
         // That's fine. Maybe it is a <soapProxy> without a target
         return null;
     }
 
-    private String getUri(Exchange exc) throws URISyntaxException {
+    private static String getUri(Exchange exc, Router router) throws URISyntaxException {
         if (exc.getRequest().isCONNECTRequest()) {
             return exc.getRequest().getUri();
         }
