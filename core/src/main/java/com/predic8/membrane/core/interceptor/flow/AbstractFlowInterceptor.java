@@ -42,7 +42,7 @@ public abstract class AbstractFlowInterceptor extends AbstractInterceptor {
             i.init(router,proxy);
     }
 
-    protected void createProblemDetails(Flow flow, Interceptor interceptor, Exchange exc, Exception e) {
+    protected void createProblemDetails(Flow flow, Interceptor interceptor, Exchange exc, Throwable e) {
         recordAbortionReason(exc, e);
         router.getFlowController().setErrorResponse(exc, interceptor.getDisplayName(), flow, e);
     }
