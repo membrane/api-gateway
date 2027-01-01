@@ -658,6 +658,36 @@ class OpenAPIInterceptorTest {
         assertFalse(log.contains("\nFORGED"), log.getMessages().toString());
     }
 
+    /**
+     * The statistics are kept as long as the proxy, so their size must not depend on the content of the requests.
+     */
+    @Test
+    void validationStatisticsDoNotDependOnRequestValues() throws Exception {
+        specCustomers.validateRequests = YES;
+        final var proxy = createProxy(router, specCustomers);
+        final var interceptor = new OpenAPIInterceptor(proxy);
+        interceptor.init(router);
+
+        for (int i = 0; i < 5; i++) {
+            assertRejected(interceptor, get("/customers/a" + i), 400);
+            assertRejected(interceptor, get("/unknown" + i), 404);
+            assertRejected(interceptor, new Request.Builder().method("FOO" + i).url(new URIFactory(), "/customers"), 405);
+            assertRejected(interceptor, post("/customers").contentType("text/x" + i).body("a"), 415);
+            assertRejected(interceptor, post("/customers").contentType(APPLICATION_JSON)
+                    .body("{\"id\": \"1\", \"firstName\": \"a\", \"unknown%d\": 1}".formatted(i)), 400);
+        }
+
+        final var stats = proxy.getValidationStatisticCollector().getStats();
+        assertEquals(5, stats.size(), stats::toString);
+        assertTrue(stats.values().stream().allMatch(count -> count == 5), stats::toString);
+    }
+
+    private static void assertRejected(OpenAPIInterceptor interceptor, Request.Builder request, int statusCode) throws Exception {
+        final var exc = request.buildExchange();
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+        assertEquals(statusCode, exc.getResponse().getStatusCode());
+    }
+
     @Test
     void validateResponse() throws Exception {
         specCustomers.validateResponses = YES;
