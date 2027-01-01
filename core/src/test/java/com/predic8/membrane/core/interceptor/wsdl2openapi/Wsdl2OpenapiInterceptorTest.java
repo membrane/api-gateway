@@ -17,6 +17,9 @@ package com.predic8.membrane.core.interceptor.wsdl2openapi;
 import com.predic8.membrane.core.interceptor.soap2json.SelectedPort;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.config.Path;
+import com.predic8.membrane.core.config.security.KeyStore;
+import com.predic8.membrane.core.config.security.SSLParser;
+import com.predic8.membrane.core.config.security.TrustStore;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
@@ -25,13 +28,17 @@ import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.openapi.serviceproxy.*;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
+import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.router.TestRouter;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.wsdl.parser.Definitions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -42,6 +49,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.annot.Constants.SOAP11_NS;
@@ -51,9 +59,14 @@ import static com.predic8.membrane.core.http.Header.SOAP_ACTION;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.wsdl2openapi.Wsdl2OpenApiConverter.ApiInfo;
+import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
+import static io.restassured.RestAssured.given;
 import static java.nio.charset.StandardCharsets.UTF_16;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.nio.file.Files.readString;
+import static java.nio.file.Files.writeString;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
@@ -909,6 +922,108 @@ class Wsdl2OpenapiInterceptorTest {
         assertEquals(List.of("http://localhost:2001/city-service"), exc.getDestinations());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "backend, 8080, http://backend:8080/services/cities",
+            "backend, -1,   http://backend:80/services/cities",
+            "::1,     8080, http://[::1]:8080/services/cities"
+    })
+    void hostAndPortOfTheTargetReplaceTheOnesInTheWsdl(String host, int port, String expected) throws Exception {
+        assertEquals(List.of(expected), getCityDestinations("classpath:/ws/cities.wsdl", new Target(host, port)));
+    }
+
+    @Test
+    void urlOfTheTargetWinsOverItsHost() throws Exception {
+        final var target = new Target("ignored", 8080);
+        target.setUrl("http://backend:8081/other");
+        assertEquals(List.of("http://backend:8081/other"), getCityDestinations("classpath:/ws/cities.wsdl", target));
+    }
+
+    @Test
+    void aTargetWithoutHostAndUrlLeavesTheAddressToTheWsdl() throws Exception {
+        assertEquals(List.of("http://localhost:2001/services/cities"), getCityDestinations("classpath:/ws/cities.wsdl", new Target()));
+    }
+
+    @Test
+    void anAddressThatIsNoUrlIsRejectedIfItsPathIsNeeded(@TempDir java.nio.file.Path dir) throws Exception {
+        final var wsdl = citiesWsdl(dir, "REPLACE_WITH_ACTUAL_URL");
+
+        final var e = assertThrows(ConfigurationException.class,
+                () -> getCityDestinations(wsdl, new Target("backend", 8080)));
+        assertTrue(e.getMessage().contains("REPLACE_WITH_ACTUAL_URL"), e.getMessage());
+
+        final var target = new Target("backend", 8080);
+        target.setUrl("http://backend:8080/services/cities");
+        assertEquals(List.of("http://backend:8080/services/cities"), getCityDestinations(wsdl, target));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://backend:8443/cities", "HTTP://backend:8443/cities"})
+    void sslIsRejectedIfTheAddressInTheWsdlIsCalledWithoutTls(String address, @TempDir java.nio.file.Path dir) throws Exception {
+        final var wsdl = citiesWsdl(dir, address);
+        final var target = new Target();
+        target.setSslParser(clientSsl());
+
+        final var e = assertThrows(ConfigurationException.class, () -> getCityDestinations(wsdl, target));
+        assertTrue(e.getMessage().contains(address), e.getMessage());
+
+        target.setUrl("https://backend:8443/cities");
+        assertEquals(List.of("https://backend:8443/cities"), getCityDestinations(wsdl, target));
+    }
+
+    @Test
+    void sslIsUsedForAnHttpsAddressInTheWsdl(@TempDir java.nio.file.Path dir) throws Exception {
+        final var target = new Target();
+        target.setSslParser(clientSsl());
+        assertEquals(List.of("https://backend:8443/cities"), getCityDestinations(citiesWsdl(dir, "https://backend:8443/cities"), target));
+    }
+
+    /**
+     * The address in the WSDL starts with http://
+     */
+    @Test
+    void aTargetWithHostPortAndSslIsCalledWithTls() throws Exception {
+        final var ports = freePorts(2);
+        final var backendUri = new AtomicReference<String>();
+
+        final var backend = new APIProxy();
+        backend.setKey(new APIProxyKey(ports[1]));
+        backend.setSslInboundParser(serverSsl());
+        backend.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                backendUri.set(exc.getRequest().getUri());
+                exc.setResponse(Response.ok(GET_CITY_RESPONSE).contentType(TEXT_XML).build());
+                return Outcome.RETURN;
+            }
+        });
+
+        final var api = apiProxyWith(wsdl2openapi("classpath:/ws/cities.wsdl"));
+        api.setKey(new APIProxyKey(ports[0]));
+        final var target = new Target("localhost", ports[1]);
+        target.setSslParser(clientSsl());
+        api.setTarget(target);
+
+        final var router = new TestRouter();
+        router.getConfiguration().setHotDeploy(false);
+        router.add(backend);
+        router.add(api);
+        router.start();
+        try {
+            given()
+                .contentType(APPLICATION_JSON)
+                .body("{\"name\":\"Bonn\"}")
+            .when()
+                .post("http://localhost:%s/get-city".formatted(ports[0]))
+            .then()
+                .statusCode(200)
+                .body("country", equalTo("Germany"));
+        } finally {
+            router.stop();
+        }
+        assertEquals("/services/cities", backendUri.get());
+    }
+
     @Test
     void portsOfDifferentPortTypesRequireOneToBeSelected() {
         var interceptor = wsdl2openapi("classpath:/ws/multiple-ports-in-a-service.wsdl");
@@ -1158,6 +1273,46 @@ class Wsdl2OpenapiInterceptorTest {
         var interceptor = new Wsdl2OpenapiInterceptor();
         interceptor.setWsdl(wsdl);
         return interceptor;
+    }
+
+    /** Runs a getCity request through handleRequest and returns where it is sent to. */
+    private static List<String> getCityDestinations(String wsdl, Target target) throws Exception {
+        final var interceptor = wsdl2openapi(wsdl);
+        final var proxy = apiProxyWith(interceptor);
+        proxy.setTarget(target);
+        interceptor.init(new DummyTestRouter(), proxy);
+
+        final var exc = new Exchange(null);
+        exc.setRequest(new Request.Builder().post("/get-city").body("{\"name\":\"Bonn\"}").build());
+        assertEquals(Outcome.CONTINUE, interceptor.handleRequest(exc));
+        return exc.getDestinations();
+    }
+
+    /** Writes cities.wsdl with another address and returns its location. */
+    private static String citiesWsdl(java.nio.file.Path dir, String address) throws Exception {
+        final var wsdl = dir.resolve("cities.wsdl");
+        writeString(wsdl, readString(java.nio.file.Path.of(getPathFromResource("ws/cities.wsdl")))
+                .replace("http://localhost:2001/services/cities", address));
+        return wsdl.toUri().toString();
+    }
+
+    private static SSLParser serverSsl() {
+        final var keyStore = new KeyStore();
+        keyStore.setLocation("classpath:/ssl-rsa.keystore");
+        keyStore.setKeyPassword("secret");
+        final var ssl = new SSLParser();
+        ssl.setKeyStore(keyStore);
+        return ssl;
+    }
+
+    private static SSLParser clientSsl() {
+        final var trustStore = new TrustStore();
+        trustStore.setLocation("classpath:/ssl-rsa-pub.keystore");
+        trustStore.setPassword("secret");
+        final var ssl = new SSLParser();
+        ssl.setTrustStore(trustStore);
+        ssl.setEndpointIdentificationAlgorithm("");
+        return ssl;
     }
 
     private static APIProxy apiProxyWith(Wsdl2OpenapiInterceptor... interceptors) {

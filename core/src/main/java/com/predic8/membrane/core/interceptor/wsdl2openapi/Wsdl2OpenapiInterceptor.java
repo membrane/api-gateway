@@ -53,10 +53,13 @@ import org.xml.sax.InputSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
@@ -70,6 +73,7 @@ import static com.predic8.membrane.core.util.HttpUtil.getMessageForStatusCode;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.ERROR;
 import static com.predic8.membrane.core.util.URLParamUtil.getParams;
 import static com.predic8.membrane.core.util.wsdl.parser.Operation.Direction.OUTPUT;
+import static java.util.Locale.ROOT;
 import static org.w3c.dom.DOMException.INVALID_CHARACTER_ERR;
 
 /**
@@ -85,6 +89,10 @@ import static org.w3c.dom.DOMException.INVALID_CHARACTER_ERR;
  * <p>
  * An API exposes a single port of a single service of the WSDL. To expose several services of one
  * WSDL, declare one API per service.
+ * </p>
+ * <p>
+ * The service is called at the address in the WSDL, unless the <i>target</i> of the API names another
+ * backend. If the target has a host and port, only the path is taken from the address in the WSDL.
  * </p>
  * <p>
  * The generated OpenAPI document's title is the enclosing <i>api</i>'s <code>name</code>.
@@ -168,8 +176,13 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
     /** Replaced wholesale by init(), keyed by operation name — one entry per route. */
     private Map<String, OperationRuntime> operationRuntimes = Map.of();
-    /** The WSDL's own soap:address, used when the api has no target url. Set by init(). */
+    /** The WSDL's own soap:address, used when the api has a target with neither url nor host. Set by init(). */
     private String wsdlServiceAddress;
+    /**
+     * Path and query of the WSDL's soap:address, for a target with a host. {@code null} if the target has none, or the
+     * WSDL has no address. Set by init().
+     */
+    private String wsdlServicePath;
     private OpenAPIPublisherInterceptor publisher;
 
     private final String instanceId = UUID.randomUUID().toString();
@@ -203,6 +216,8 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         operationRouter = new OperationRouter(basePath, buildRoutes(selectedPort, operationsByName));
         operationRuntimes = buildOperationRuntimes(selectedPort, operationRouter.getRoutes());
         wsdlServiceAddress = selectedPort.address();
+        wsdlServicePath = getWsdlServicePath();
+        checkSslMatchesWsdlServiceAddress();
 
         var openApiModel = wsdl2OpenApi.generate();
         queryParamNames = collectQueryParamNames(openApiModel);
@@ -630,7 +645,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
             exc.setProperty(operationPropertyKey, operationName);
 
-            String serviceAddress = getServiceAddress();
+            String serviceAddress = getServiceAddress(exc);
             if (serviceAddress != null) {
                 exc.setDestinations(List.of(serviceAddress));
             }
@@ -691,12 +706,52 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         return abortOperation(exc, operationName, e);
     }
 
-    private String getServiceAddress() {
-        String url = apiProxy.getTargetURL();
-        if (url != null && !url.isEmpty()) {
-            return url;
+    private String getServiceAddress(Exchange exc) throws MalformedURLException {
+        if (hasTargetUrl()) {
+            return apiProxy.getTargetURL();
         }
-        return wsdlServiceAddress;
+        if (wsdlServicePath == null) {
+            return wsdlServiceAddress;
+        }
+        // Not the scheme of the api: one called by another api can use the ssl of its caller
+        final var scheme = exc.getProperty(SSL_CONTEXT) != null ? "https" : "http";
+        return new URL(scheme, apiProxy.getTargetHost(), apiProxy.getTargetPort(), wsdlServicePath).toString();
+    }
+
+    private boolean hasTargetUrl() {
+        return apiProxy.getTargetURL() != null && !apiProxy.getTargetURL().isEmpty();
+    }
+
+    /**
+     * With ssl, the service must not be called without TLS only because the address in the WSDL starts with http://.
+     */
+    private void checkSslMatchesWsdlServiceAddress() {
+        if (apiProxy.getTargetSSL() == null || hasTargetUrl() || apiProxy.getTargetHost() != null)
+            return;
+        if (wsdlServiceAddress == null || !wsdlServiceAddress.toLowerCase(ROOT).startsWith("http://"))
+            return;
+        throw new ConfigurationException("""
+                The target of api '%s' has ssl settings, but the address in the WSDL %s starts with http://:
+                %s
+
+                Set the url of the target to the https:// address of the service, or remove ssl from the target.""".formatted(
+                apiProxy.getName(), wsdl, wsdlServiceAddress));
+    }
+
+    /**
+     * The path the client calls is the one of the generated API, so a target with a host needs the path from the WSDL.
+     */
+    private String getWsdlServicePath() {
+        if (hasTargetUrl() || apiProxy.getTargetHost() == null || wsdlServiceAddress == null)
+            return null;
+        try {
+            return new URL(wsdlServiceAddress).getFile();
+        } catch (MalformedURLException e) {
+            throw new ConfigurationException("""
+                    The target of api '%s' has a host, so the path of the service is taken from the WSDL %s.
+                    But its address '%s' is not a URL. Set the url of the target instead of host and port.""".formatted(
+                    apiProxy.getName(), wsdl, wsdlServiceAddress), e);
+        }
     }
 
     public String getWsdl() {
