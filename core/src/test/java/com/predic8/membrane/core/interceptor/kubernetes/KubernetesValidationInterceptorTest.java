@@ -37,6 +37,11 @@ class KubernetesValidationInterceptorTest {
     private static final String DELETE_REVIEW = """
             {"apiVersion": "admission.k8s.io/v1", "kind": "AdmissionReview", "request": {"uid": "42"}}""";
 
+    /** The object comes first, so that a body cut in half breaks off within it. */
+    private static final String CREATE_REVIEW = """
+            {"request": {"uid": "42", "object": {"apiVersion": "membrane-api.io/v1beta2", "kind": "serviceproxy",
+              "metadata": {"name": "demo"}, "spec": {"port": 2000}}}, "apiVersion": "admission.k8s.io/v1", "kind": "AdmissionReview"}""";
+
     private KubernetesValidationInterceptor interceptor;
 
     @BeforeEach
@@ -88,5 +93,12 @@ class KubernetesValidationInterceptorTest {
     @EnumSource
     void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
         undecodable.assertRequestIsRejected(interceptor, DELETE_REVIEW);
+    }
+
+    /** Jackson wraps a failure that occurs within a property in its own exception. */
+    @ParameterizedTest
+    @EnumSource
+    void requestWithUndecodableObjectIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(interceptor, CREATE_REVIEW);
     }
 }

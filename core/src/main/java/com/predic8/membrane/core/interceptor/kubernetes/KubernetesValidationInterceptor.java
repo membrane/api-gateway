@@ -42,6 +42,7 @@ import java.util.concurrent.ConcurrentMap;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 /**
  * @description Kubernetes Integration is still experimental.
@@ -195,10 +196,12 @@ public class KubernetesValidationInterceptor extends AbstractInterceptor {
             setExchangeResponse(exc, mapper, review);
 
             return RETURN;
-        } catch (MessageException e) {
-            // FlowController answers a body that could not be read; this is not a validation error.
-            throw e;
         } catch (Exception e) {
+            // FlowController answers a body that could not be read; this is not a validation error.
+            // Jackson wraps the failure if it occurs within a property.
+            final var bodyFailure = throwableOfType(e, MessageException.class);
+            if (bodyFailure != null)
+                throw bodyFailure;
             log.error("", e);
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .component(getDisplayName())

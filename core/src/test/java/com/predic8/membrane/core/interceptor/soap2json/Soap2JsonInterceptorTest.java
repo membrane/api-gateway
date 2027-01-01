@@ -16,6 +16,9 @@ package com.predic8.membrane.core.interceptor.soap2json;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.AbstractBody;
+import com.predic8.membrane.core.http.Body;
+import com.predic8.membrane.core.http.ChunkedBody;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.router.DummyTestRouter;
@@ -26,11 +29,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.io.ByteArrayInputStream;
+
 import static com.predic8.membrane.core.http.Header.CONTENT_ENCODING;
+import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
+import static com.predic8.membrane.core.http.Header.CONTENT_TYPE;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
+import static com.predic8.membrane.core.http.MimeType.TEXT_EVENT_STREAM;
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML_UTF8;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.junit.jupiter.api.Assertions.*;
 
 class Soap2JsonInterceptorTest {
@@ -308,5 +317,55 @@ class Soap2JsonInterceptorTest {
     @EnumSource
     void aResponseWithABrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
         brokenOff.assertResponseIsRejected(interceptor, GET_ARTICLE_RESPONSE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyResponseWithoutContentTypeIsPassedOn(EmptyGzipBody empty) throws Exception {
+        final var exc = responseExchange(TEXT_XML_UTF8, "");
+        empty.applyTo(exc.getResponse()).getHeader().removeFields(CONTENT_TYPE);
+
+        assertEquals(CONTINUE, interceptor.handleResponse(exc));
+        assertEquals(200, exc.getResponse().getStatusCode());
+    }
+
+    /** It may be an event stream that never ends. */
+    @Test
+    void aResponseThatIsNotXmlAndEndsWithTheConnectionIsRejectedWithoutReadingIt() throws Exception {
+        final var in = new ByteArrayInputStream(new byte[100_000]);
+
+        assertIsRejectedAsNotXml(new Body(in));
+        assertEquals(99_999, in.available(), "one byte tells that the body is not empty");
+    }
+
+    @Test
+    void aChunkedResponseThatIsNotXmlIsRejectedWithoutReadingIt() throws Exception {
+        final var in = new ByteArrayInputStream("5\r\nfirst\r\n6\r\nsecond\r\n0\r\n\r\n".getBytes(US_ASCII));
+
+        assertIsRejectedAsNotXml(new ChunkedBody(in));
+        assertTrue(in.available() > 0);
+    }
+
+    /** Draining the body keeps the connection to the backend usable. */
+    @Test
+    void aResponseOfDeclaredLengthThatIsNotXmlIsDrainedWithoutKeepingIt() throws Exception {
+        final var in = new ByteArrayInputStream(new byte[100_000]);
+        final var body = new Body(in, 100_000);
+
+        assertIsRejectedAsNotXml(body);
+        assertEquals(0, in.available());
+        assertTrue(body.isRead());
+        assertEquals(0, body.getLength());
+    }
+
+    private void assertIsRejectedAsNotXml(AbstractBody body) throws Exception {
+        final var exc = responseExchange(TEXT_EVENT_STREAM, "");
+        exc.getResponse().setBody(body);
+        exc.getResponse().getHeader().removeFields(CONTENT_LENGTH);
+
+        assertEquals(ABORT, interceptor.handleResponse(exc));
+        assertEquals(500, exc.getResponse().getStatusCode());
+        final var problem = exc.getResponse().getBodyAsStringDecoded();
+        assertTrue(problem.contains("is not a SOAP message"), problem);
     }
 }

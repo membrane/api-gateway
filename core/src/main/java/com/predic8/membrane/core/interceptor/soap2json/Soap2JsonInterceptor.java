@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
+import static com.predic8.membrane.core.http.BodyLengthCheck.WITHIN;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
@@ -178,7 +179,13 @@ public class Soap2JsonInterceptor extends AbstractInterceptor {
      * not. An empty request is only passed on if it declares its length; otherwise it is rejected as invalid XML.
      */
     private static boolean isEmpty(Message msg, Flow flow) {
-        return flow == RESPONSE ? msg.isEmptyOnceRead() : msg.isBodyEmpty();
+        if (flow == REQUEST || msg.isBodyEmpty())
+            return msg.isBodyEmpty();
+        if (msg.isXML())
+            return msg.isEmptyOnceRead();
+        // Not converted, so it is not loaded: it may be an event stream that never ends. Reading stops at the
+        // first content, which closes the connection. A body of declared length is drained when the response is replaced.
+        return msg.getBody().getDeclaredLength() == -1 && msg.getBody().readUpTo(0) == WITHIN;
     }
 
     /** A service answering with a fault failed — see {@link SoapFaultProblemDetails#of}. */
