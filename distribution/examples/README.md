@@ -27,10 +27,10 @@ Samples of scripting with JSONPath, XPath and the expression language you can fi
 * [NTLM](../tutorials/security/80-NTLM-Backend-Authentication.yaml)
 * [Rate limiting](../tutorials/rate-limiting)
 
-### [Message Validation](validation#message-validation)
+### Message Validation
 
-* HTML-form validation
-* JSON-Schema validation
+* [HTML-form validation](../tutorials/security/55-Form-Validation.yaml)
+* [JSON-Schema validation](../tutorials/json/60-JSON-Schema-Validation.yaml)
 
 ## [Orchestration](../tutorials/orchestration)
 

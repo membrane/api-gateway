@@ -15,7 +15,13 @@ package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.annot.Constants;
 import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
+import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.predic8.membrane.core.http.MimeType.TEXT_XML;
 import static com.predic8.membrane.core.http.Request.post;
@@ -87,6 +93,54 @@ public class MessageAnalyserTest {
 		final var exc = post("/test").contentType(TEXT_XML).body(body).buildExchange();
 
 		assertEquals(CONTINUE, analyser.handleRequest(exc));
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+		contentType.assertRequestIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+		contentType.assertResponseIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+		undecodable.assertRequestIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+		undecodable.assertResponseIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void emptyGzipRequestIsPassedOn(EmptyGzipBody empty) throws Exception {
+		empty.assertRequestIsPassedOn(analyser);
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void emptyGzipResponseIsPassedOn(EmptyGzipBody empty) throws Exception {
+		empty.assertResponseIsPassedOn(analyser);
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+		brokenOff.assertRequestIsRejected(analyser, "<foo/>");
+	}
+
+	@ParameterizedTest
+	@EnumSource
+	void responseWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+		brokenOff.assertResponseIsRejected(analyser, "<foo/>");
 	}
 
 	private Exchange getResponse(String path) {

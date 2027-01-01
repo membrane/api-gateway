@@ -37,12 +37,14 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketException;
@@ -175,6 +177,30 @@ class RetryHandlerTest {
         assertEquals(503, listener.statusCodes.get("http://node1.example.com/"));
     }
 
+    /**
+     * Whoever interrupted the call does not want another attempt. The response that would be retried is its outcome,
+     * also with a single node, where the delay between the attempts would throw an InterruptedException.
+     */
+    @ParameterizedTest
+    @CsvSource({"408, 1", "503, 1", "408, 2", "503, 2"})
+    void interruptedCallWithRetryableStatusIsNotRetried(int statusCode, int nodes) throws Exception {
+        rh.setFailOverOn5XX(true);
+        final var mock = new RetryableExchangeCallMock(statusCode);
+        final var exc = get("/foo").buildExchange();
+        exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/").subList(0, nodes));
+        final var listener = registerHttpClientStatusEventBus(exc);
+        Thread.currentThread().interrupt();
+        try {
+            rh.executeWithRetries(exc, mock);
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted(); // clear the flag for the next test
+        }
+        assertEquals(1, mock.attempts);
+        assertEquals(statusCode, exc.getResponse().getStatusCode());
+        assertEquals(Map.of("http://node1.example.com/", statusCode), listener.statusCodes);
+    }
+
     @Nested
     class ExceptionIsThrown {
 
@@ -200,6 +226,46 @@ class RetryHandlerTest {
             RetryableExchangeCallMock mock = new RetryableExchangeCallMock(new SocketException());
             assertThrows(SocketException.class, () -> rh.executeWithRetries(get("/foo").buildExchange(), mock));
             assertEquals(3, mock.attempts);
+        }
+
+        @Test
+        void interruptedCallIsNotRetried() {
+            final var mock = new RetryableExchangeCallMock(new SocketException("Closed by interrupt"));
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(SocketException.class, () -> rh.executeWithRetries(get("/foo").buildExchange(), mock));
+            } finally {
+                Thread.interrupted(); // clear the flag for the next test
+            }
+            assertEquals(1, mock.attempts);
+        }
+
+        /**
+         * Waiting for an HTTP/2 response ends with an InterruptedException, which clears the interrupt flag.
+         */
+        @Test
+        void callInterruptedWhileWaitingForResponseIsNotRetried() {
+            final var mock = new RetryableExchangeCallMock(new InterruptedException());
+            assertThrows(InterruptedException.class, () -> rh.executeWithRetries(get("/foo").buildExchange(), mock));
+            assertEquals(1, mock.attempts);
+        }
+
+        /**
+         * Waiting for the HTTP/2 flow-control window ends with an InterruptedIOException and keeps the flag. With
+         * several nodes there is no delay between the attempts that would fail because of the flag.
+         */
+        @Test
+        void callInterruptedWhileSendingIsNotRetriedOnAnotherNode() throws Exception {
+            final var mock = new RetryableExchangeCallMock(new InterruptedIOException("Interrupted"));
+            final var exc = get("/foo").buildExchange();
+            exc.setDestinations(List.of("http://node1.example.com/", "http://node2.example.com/"));
+            Thread.currentThread().interrupt();
+            try {
+                assertThrows(InterruptedIOException.class, () -> rh.executeWithRetries(exc, mock));
+            } finally {
+                Thread.interrupted(); // clear the flag for the next test
+            }
+            assertEquals(1, mock.attempts);
         }
 
         @Test

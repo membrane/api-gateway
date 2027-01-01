@@ -15,11 +15,14 @@
 package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.core.http.DecodingException;
+import com.predic8.membrane.core.http.InvalidContentTypeException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -115,6 +118,61 @@ class SOAPUtilTest {
         final var response = SOAPUtil.createSOAPFaultResponse(Server, "failed", Map.of(), SOAP12);
         assertEquals(500, response.getStatusCode());
         assertEquals("Internal Server Error", response.getStatusMessage());
+    }
+
+    /**
+     * Without a valid Content-Type it is unknown whether the body has to be reassembled from XOP first,
+     * so it tells nothing about SOAP either.
+     */
+    @ParameterizedTest
+    @EnumSource
+    void isSOAPRejectsInvalidContentType(InvalidContentType contentType) throws Exception {
+        final var message = contentType.applyTo(soapFault());
+        assertThrows(InvalidContentTypeException.class, () -> SOAPUtil.isSOAP(new XOPReconstitutor(), message));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void analyseSOAPMessageRejectsInvalidContentType(InvalidContentType contentType) throws Exception {
+        final var message = contentType.applyTo(soapFault());
+        assertThrows(InvalidContentTypeException.class, () -> SOAPUtil.analyseSOAPMessage(new XOPReconstitutor(), message));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void validateSOAPEnvelopeRejectsInvalidContentType(InvalidContentType contentType) throws Exception {
+        final var message = contentType.applyTo(soapFault());
+        assertThrows(InvalidContentTypeException.class, () -> SOAPUtil.validateSOAPEnvelope(new XOPReconstitutor(), message));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void extractFaultDetailElementsRejectsInvalidContentType(InvalidContentType contentType) throws Exception {
+        final var message = contentType.applyTo(soapFault());
+        assertThrows(InvalidContentTypeException.class,
+                () -> SOAPUtil.extractFaultDetailElements(new XOPReconstitutor(), message, SOAP11));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void extractFaultDetailElementsRejectsUndecodableBody(UndecodableBody undecodable) throws Exception {
+        final var message = undecodable.applyTo(soapFault(), "<soapenv:Envelope/>");
+        assertThrows(ReadingBodyException.class,
+                () -> SOAPUtil.extractFaultDetailElements(new XOPReconstitutor(), message, SOAP11));
+    }
+
+    private static Message soapFault() throws Exception {
+        return post("/").body("""
+                <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+                  <s:Body>
+                    <s:Fault>
+                      <faultcode>s:Server</faultcode>
+                      <faultstring>failed</faultstring>
+                      <detail><reason xmlns="http://example.com/"/></detail>
+                    </s:Fault>
+                  </s:Body>
+                </s:Envelope>
+                """).buildExchange().getRequest();
     }
 
     /** Announced as gzip, but the compressed data stops two bytes into the stream. */

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.*;
 
 import java.nio.file.*;
+import java.util.*;
 
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.*;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
@@ -121,6 +122,31 @@ class RuleManagerTest {
         final var replacement = proxy(2000, "order-api");
         ruleManager.replaceRule(orders, replacement);
         assertSame(replacement, ruleManager.getRuleByIdOrName("order-api", Proxy.class));
+    }
+
+    @Test
+    void removedProxyIsNotReplaced() {
+        final var orders = proxy(2000, "order-api");
+        ruleManager.addProxy(orders, SPRING);
+        ruleManager.removeRule(orders);
+        final var replacement = proxy(2000, "order-api");
+
+        assertFalse(ruleManager.replaceRule(orders, replacement));
+
+        assertTrue(ruleManager.getRules().isEmpty());
+        assertFalse(replacement.isActive(), "Must not be initialized");
+    }
+
+    @Test
+    void alreadyReplacedProxyIsNotReplacedAgain() {
+        final var orders = proxy(2000, "order-api");
+        ruleManager.addProxy(orders, SPRING);
+        final var first = proxy(2000, "order-api");
+        assertTrue(ruleManager.replaceRule(orders, first));
+
+        assertFalse(ruleManager.replaceRule(orders, proxy(2000, "order-api")));
+
+        assertEquals(List.of(first), ruleManager.getRules());
     }
 
     private static ServiceProxy proxy(int port, String id) {
