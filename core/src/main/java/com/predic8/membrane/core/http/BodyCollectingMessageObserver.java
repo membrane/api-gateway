@@ -53,11 +53,29 @@ public abstract class BodyCollectingMessageObserver implements MessageObserver {
 
     @Override
     public void bodyChunk(Chunk chunk) {
-        if (limit != -1 && storedSize >= limit) {
-            if (strategy == Strategy.ERROR)
-                throw new RuntimeException("Body is too large for buffering.");
-            truncated = true;
+        if (chunk == null) {
             return;
+        }
+        if (limit != -1) {
+            long remaining = limit - storedSize;
+            int chunkLength = chunk.getLength();
+            if (remaining <= 0 || (strategy == Strategy.ERROR && chunkLength > remaining)) {
+                if (strategy == Strategy.ERROR)
+                    throw new RuntimeException("Body is too large for buffering.");
+                truncated = true;
+                return;
+            }
+            if (chunkLength > remaining) {
+                int keep = (int) Math.min(remaining, Integer.MAX_VALUE);
+                if (chunk.content() != null) {
+                    byte[] truncatedContent = new byte[keep];
+                    System.arraycopy(chunk.content(), 0, truncatedContent, 0, keep);
+                    chunks.add(new Chunk(truncatedContent));
+                    storedSize += keep;
+                }
+                truncated = true;
+                return;
+            }
         }
         chunks.add(chunk);
         storedSize += chunk.getLength();

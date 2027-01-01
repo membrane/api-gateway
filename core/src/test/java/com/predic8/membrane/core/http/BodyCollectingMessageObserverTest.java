@@ -126,6 +126,43 @@ class BodyCollectingMessageObserverTest {
         assertEquals(CONTENT, new String(collected.getContent(), UTF_8));
     }
 
+    @Test
+    void errorStrategyThrowsWhenSingleChunkExceedsLimit() {
+        final var observer = new BodyCollectingMessageObserver(ERROR, 5) {
+            @Override
+            public void bodyRequested(AbstractBody body) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody body) {
+            }
+        };
+
+        assertThrows(RuntimeException.class, () -> observer.bodyChunk(new Chunk("0123456789".getBytes(UTF_8))));
+    }
+
+    @Test
+    void truncateStrategyCapsCollectedBodyAtLimitAcrossChunkBoundary() {
+        final var discarded = body();
+        discarded.discard();
+        final var observer = new BodyCollectingMessageObserver(TRUNCATE, 5) {
+            @Override
+            public void bodyRequested(AbstractBody body) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody body) {
+            }
+        };
+
+        observer.bodyChunk(new Chunk("ab".getBytes(UTF_8)));
+        observer.bodyChunk(new Chunk("cdefgh".getBytes(UTF_8)));
+        observer.bodyChunk(new Chunk("ijk".getBytes(UTF_8)));
+
+        assertTrue(observer.isTruncated());
+        assertEquals("abcde", new String(observer.getBody(discarded).getContent(), UTF_8));
+    }
+
     private static Body body() {
         return new Body(new ByteArrayInputStream(CONTENT.getBytes(UTF_8)), CONTENT.length());
     }
