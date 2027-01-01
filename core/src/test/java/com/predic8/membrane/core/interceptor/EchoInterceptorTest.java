@@ -16,7 +16,12 @@ package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.http.*;
+import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
@@ -29,6 +34,7 @@ public class EchoInterceptorTest {
     @BeforeAll
     static void setup() {
         ei = new EchoInterceptor();
+        ei.init(new DummyTestRouter());
     }
 
     @Test
@@ -62,4 +68,19 @@ public class EchoInterceptorTest {
         assertEquals("bar", exc.getResponse().getHeader().getFirstValue("X-Foo"));
     }
 
+    @ParameterizedTest
+    @EnumSource
+    void emptyBodyIsAnsweredWith204(EmptyGzipBody empty) throws Exception {
+        final var exc = Request.post("/foo").buildExchange();
+        empty.applyTo(exc.getRequest());
+
+        assertEquals(RETURN, ei.handleRequest(exc));
+        assertEquals(204, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(ei, "Content");
+    }
 }

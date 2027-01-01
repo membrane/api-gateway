@@ -167,7 +167,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      * @param interceptors
      * @return Outcome
      */
-    private static @NotNull Outcome callInterceptors(Exchange exchange, List<Interceptor> interceptors) {
+    private @NotNull Outcome callInterceptors(Exchange exchange, List<Interceptor> interceptors) {
 
         var backInterceptors = getBackInterceptors(exchange);
 
@@ -185,9 +185,15 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                     return o;
                 }
                 backInterceptors.add(interceptor);
-            } catch (Throwable t) {
-                log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), t.getMessage());
-                recordAbortionReason(exchange, t);
+            } catch (Exception e) {
+                log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), e.getMessage());
+                getFlowController().setErrorResponse(exchange, interceptor.getDisplayName(), Flow.REQUEST, e);
+                recordAbortionReason(exchange, e);
+                return ABORT;
+            } catch (Error e) {
+                // Abort instead of letting it escape, so that the abort handlers release their resources.
+                log.warn("Error from interceptor {}. Aborting.", interceptor.getDisplayName(), e);
+                recordAbortionReason(exchange, e);
                 return ABORT;
             }
         }
@@ -258,10 +264,15 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         return interceptors;
     }
 
+    /**
+     * Takes path and query over as they are. The rule was matched on the encoded path, so it must not be decoded here.
+     */
     private static void updateRequestPath(Exchange exchange) throws URISyntaxException {
-        String path = new URI(exchange.getDestinations().getFirst()).getPath();
+        final var destination = new URI(exchange.getDestinations().getFirst());
+        final var path = destination.getRawPath();
         if (path != null && !path.isEmpty()) {
-            exchange.getRequest().setUri(path);
+            final var query = destination.getRawQuery();
+            exchange.getRequest().setUri(query == null ? path : path + "?" + query);
         }
     }
 

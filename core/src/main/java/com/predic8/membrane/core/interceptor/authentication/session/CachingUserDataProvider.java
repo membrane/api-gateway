@@ -65,6 +65,11 @@ public class CachingUserDataProvider implements UserDataProvider {
         }
     }
 
+    @Override
+    public Set<String> getAttributeNames() {
+        return userDataProvider.getAttributeNames();
+    }
+
     public UserDataProvider getUserDataProvider() {
         return userDataProvider;
     }

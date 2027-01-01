@@ -19,11 +19,14 @@ import com.predic8.membrane.core.router.Router;
 import com.predic8.membrane.core.util.ConfigurationException;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.AbstractMap.SimpleEntry;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.interceptor.apikey.ApiKeyUtils.readFile;
@@ -31,7 +34,6 @@ import static com.predic8.membrane.core.util.BeanDefinitionBasePathUtil.resolveB
 import static java.util.Arrays.stream;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
-import static java.util.stream.Collectors.toMap;
 import static java.util.stream.Collectors.toSet;
 
 /**
@@ -61,6 +63,8 @@ import static java.util.stream.Collectors.toSet;
 @MCElement(name = "apiKeyFileStore")
 public class ApiKeyFileStore implements ApiKeyStore {
 
+    private static final Pattern INVISIBLE_AT_START_OR_END = Pattern.compile("^[\\p{Z}\\p{Cc}\\p{Cf}]+|[\\p{Z}\\p{Cc}\\p{Cf}]+$");
+
     private String location;
     private Map<String, Optional<Set<String>>> scopes;
 
@@ -68,25 +72,29 @@ public class ApiKeyFileStore implements ApiKeyStore {
     public void init(Router router) {
         try {
             scopes = readKeyData(readFile(location, router.getResolverMap(), resolveBaseLocation(this, router)));
+        } catch (ConfigurationException | UncheckedIOException e) {
+            throw new ConfigurationException("Failed to read API key file %s: %s".formatted(location, e.getMessage()));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
     }
 
     public static Map<String, Optional<Set<String>>> readKeyData(Stream<String> lines) throws IOException {
-        Map<String, Optional<Set<String>>> collect;
-        try {
-            collect = lines
-                    .map(ApiKeyFileStore::extractKeyBeforeHash)
-                    .filter(line -> !line.isEmpty())
-                    .map(ApiKeyFileStore::parseLine)
-                    .collect(toMap(
-                            SimpleEntry::getKey,
-                            SimpleEntry::getValue));
-        } catch (Exception e) {
-            throw new ConfigurationException("Failed to read API key file: " + e);
+        final var keys = new HashMap<String, Optional<Set<String>>>();
+        var lineNumber = 0;
+        for (final var line : (Iterable<String>) lines::iterator) {
+            lineNumber++;
+            final var content = stripInvisible(extractKeyBeforeHash(line));
+            if (content.isEmpty())
+                continue;
+            final var entry = parseLine(content);
+            // The messages must not contain the line, because it may contain a key
+            if (entry.getKey().isEmpty())
+                throw new ConfigurationException("Line %d has no key before the colon.".formatted(lineNumber));
+            if (keys.putIfAbsent(entry.getKey(), entry.getValue()) != null)
+                throw new ConfigurationException("Line %d contains a key that is already defined above.".formatted(lineNumber));
         }
-        return collect;
+        return keys;
     }
 
     static String extractKeyBeforeHash(String line) {
@@ -99,7 +107,14 @@ public class ApiKeyFileStore implements ApiKeyStore {
     }
 
     private static List<String> getParts(String line) {
-        return stream(line.split(":", 2)).map(String::trim).toList();
+        return stream(line.split(":", 2)).map(ApiKeyFileStore::stripInvisible).toList();
+    }
+
+    /**
+     * Unlike {@link String#trim()} and {@link String#strip()} also removes a byte order mark, no-break and zero-width spaces.
+     */
+    private static String stripInvisible(String s) {
+        return INVISIBLE_AT_START_OR_END.matcher(s).replaceAll("");
     }
 
     private static Optional<Set<String>> getValue(List<String> parts) {

@@ -22,10 +22,15 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.DefaultRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
 import com.predic8.membrane.core.util.ConfigurationException;
+import com.predic8.membrane.core.util.EmptyGzipBody;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +41,7 @@ import java.net.URISyntaxException;
 import java.nio.charset.Charset;
 import java.util.List;
 
+import static com.predic8.membrane.core.http.Header.CONTENT_ENCODING;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static java.util.Locale.ROOT;
@@ -43,6 +49,7 @@ import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_16;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.params.provider.EnumSource.Mode.EXCLUDE;
 
 
 @SuppressWarnings({"UnnecessaryUnicodeEscape", "SpellCheckingInspection"})
@@ -359,5 +366,84 @@ public class Xml2JsonInterceptorTest {
         assertEquals(Outcome.ABORT, interceptor.handleRequest(exc));
         final var body = exc.getResponse().getBodyAsStringDecoded();
         assertTrue(body.contains("The XML request could not be converted to JSON."), body);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyGzipMessageIsPassedOnWithAnXmlSchema(EmptyGzipBody empty) throws Exception {
+        final var interceptor = withSchema("classpath:/xml-schema/library.xsd");
+
+        empty.assertRequestIsPassedOn(interceptor);
+        empty.assertResponseIsPassedOn(interceptor);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyMessageIsPassedOnWithAnXmlSchema(EmptyGzipBody empty) throws Exception {
+        final var interceptor = withSchema("classpath:/xml-schema/library.xsd");
+        final var exc = emptyExchange(empty);
+        exc.getRequest().getHeader().removeFields(CONTENT_ENCODING);
+        exc.getResponse().getHeader().removeFields(CONTENT_ENCODING);
+
+        assertEquals(Outcome.CONTINUE, interceptor.handleRequest(exc));
+        assertEquals(Outcome.CONTINUE, interceptor.handleResponse(exc));
+        assertEquals("", exc.getRequest().getBodyAsStringDecoded());
+        assertEquals("", exc.getResponse().getBodyAsStringDecoded());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyGzipMessageBecomesAnEmptyObjectWithoutAnXmlSchema(EmptyGzipBody empty) throws Exception {
+        assertBecomesAnEmptyObject(emptyExchange(empty));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void anEmptyMessageBecomesAnEmptyObjectWithoutAnXmlSchema(EmptyGzipBody empty) throws Exception {
+        final var exc = emptyExchange(empty);
+        exc.getRequest().getHeader().removeFields(CONTENT_ENCODING);
+        exc.getResponse().getHeader().removeFields(CONTENT_ENCODING);
+
+        assertBecomesAnEmptyObject(exc);
+    }
+
+    private static Exchange emptyExchange(EmptyGzipBody empty) throws Exception {
+        final var exc = Request.post("/").buildExchange();
+        empty.applyTo(exc.getRequest());
+        exc.setResponse(empty.applyTo(Response.ok().build()));
+        return exc;
+    }
+
+    private static void assertBecomesAnEmptyObject(Exchange exc) {
+        assertEquals(Outcome.CONTINUE, interceptor.handleRequest(exc));
+        assertEquals(Outcome.CONTINUE, interceptor.handleResponse(exc));
+        for (final var msg : List.of(exc.getRequest(), exc.getResponse())) {
+            assertEquals("{}", msg.getBodyAsStringDecoded());
+            assertEquals(APPLICATION_JSON_UTF8, msg.getHeader().getContentType());
+            assertFalse(msg.getHeader().contains(CONTENT_ENCODING));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void aMessageWithABrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        final var withSchema = withSchema("classpath:/xml-schema/library.xsd");
+
+        brokenOff.assertRequestIsRejected(withSchema, LIBRARY);
+        brokenOff.assertResponseIsRejected(withSchema, LIBRARY);
+        brokenOff.assertRequestIsRejected(interceptor, LIBRARY);
+        brokenOff.assertResponseIsRejected(interceptor, LIBRARY);
+    }
+
+    /** An XOP package has no XML Content-Type, so it is not converted. */
+    @ParameterizedTest
+    @EnumSource(mode = EXCLUDE, names = "TRUNCATED_GZIP_XOP")
+    void aMessageWithAnUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        final var withSchema = withSchema("classpath:/xml-schema/library.xsd");
+
+        undecodable.assertRequestIsRejected(withSchema, LIBRARY);
+        undecodable.assertResponseIsRejected(withSchema, LIBRARY);
+        undecodable.assertRequestIsRejected(interceptor, LIBRARY);
+        undecodable.assertResponseIsRejected(interceptor, LIBRARY);
     }
 }

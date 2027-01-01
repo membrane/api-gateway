@@ -158,6 +158,9 @@ public class Xml2JsonInterceptor extends AbstractInterceptor {
             msg.setBodyContent(xml2json(getBodyAsString(msg)));
             msg.getHeader().setContentType(APPLICATION_JSON_UTF8);
             return CONTINUE;
+        } catch (MessageException e) {
+            // FlowController answers a body that could not be read; this is not a conversion error.
+            throw e;
         } catch (UnsupportedEncodingException e) {
             handleException(exc, flow, e, "Unsupported encoding: " + e.getMessage());
         } catch (Exception e) {
@@ -167,7 +170,7 @@ public class Xml2JsonInterceptor extends AbstractInterceptor {
     }
 
     private Outcome convertWithSchema(Exchange exc, Flow flow, Message msg, XmlSchemaMapping mapping) {
-        if (msg.isBodyEmpty()) {
+        if (msg.isEmptyOnceRead()) {
             return CONTINUE;
         }
         final byte[] json;
@@ -230,6 +233,9 @@ public class Xml2JsonInterceptor extends AbstractInterceptor {
     }
 
     private static String getBodyAsString(Message msg) throws IOException {
+        // An empty body cannot be decoded, but it may be labelled with a Content-Encoding
+        if (msg.isEmptyOnceRead()) return "";
+
         // Conversion is expensive but needed to get encoding from XML
         // because org.json.XML ignores the encoding specified in the XML prolog
         byte[] body = getContent(msg);

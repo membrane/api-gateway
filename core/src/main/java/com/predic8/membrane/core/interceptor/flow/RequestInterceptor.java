@@ -58,7 +58,7 @@ public class RequestInterceptor extends AbstractFlowWithChildrenInterceptor {
                 // Get out on RETURN and ABORT
                 if (o != CONTINUE)
                     return o;
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 createProblemDetails(REQUEST, i, exc, e);
                 return ABORT;
             }

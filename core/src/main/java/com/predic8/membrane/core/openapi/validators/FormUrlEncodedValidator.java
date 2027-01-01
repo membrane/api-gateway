@@ -38,6 +38,7 @@ import java.util.regex.Pattern;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.compilePatternPropertyRegex;
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.isObjectOrArray;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.BODY;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.shorten;
 import static java.lang.Boolean.FALSE;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -148,6 +149,8 @@ public class FormUrlEncodedValidator {
                     .forEach(entry -> patterns.put(compilePatternPropertyRegex(entry.getKey()), entry.getValue()));
 
         for (var entry : form.entrySet()) {
+            if (errors.isTruncated())
+                break;
             var name = entry.getKey();
             var values = entry.getValue();
             // A declared property and all matching patterns apply together.
@@ -164,7 +167,7 @@ public class FormUrlEncodedValidator {
             if (fieldSchemas.isEmpty()) {
                 var additional = SchemaUtil.getAdditionalProperties(schema);
                 if (FALSE.equals(additional))
-                    errors.add(ctx, "The application/x-www-form-urlencoded body contains an unexpected property '%s'.".formatted(name));
+                    errors.add(ctx, "The application/x-www-form-urlencoded body contains an unexpected property '%s'.".formatted(shorten(name)));
                 if (!(additional instanceof Schema<?> additionalSchema))
                     continue;
                 fieldSchemas.add(additionalSchema);

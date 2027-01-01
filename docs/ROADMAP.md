@@ -166,7 +166,7 @@
 - Rename `Message.isBodyEmpty()` to `isKnownToBeEmpty()`
   - Story: `isBodyEmpty()` never reads the body. For an unread body that is chunked or ends with the connection it returns `false`, even if the body turns out to be empty, so `false` can also mean "not known yet". Code that reads the body anyway has to use `isEmptyOnceRead()`, but the name does not say so. `transform`, `validator` and `analyser` used the wrong one and failed on an empty body labelled as gzip (PR #4071).
   - Reading the body in `isBodyEmpty()` is not an option: `log` would hang on event streams, `emptyBody()` would load a body into memory only to drop it, and `openapi` and the body protection plugins inspect the body as a stream.
-  - Check each caller for which of the two it needs. `soap2json`, `json2soap`, `xml2json` with a schema, `kubernetesValidation` and `echo` read the body after the check.
+  - Check each caller for which of the two it needs. `json2Soap`, and `soap2Json` for requests, read the body after the check, see #4072.
   - **Breaking** for code outside Membrane and for scripts that call `isBodyEmpty()` or use `bodyEmpty`.
 - Remove `maxDays` from `fileExchangeStore`
   - Story: `maxDays` is documented to delete exchange folders older than the given number of days, but it has never worked when set in a configuration:
@@ -311,6 +311,30 @@
   - Story: 7.8 can validate SOAP header blocks (#3582) but leaves it off by default, so an update does not start rejecting messages whose headers passed before. With `bound`, the header blocks the WSDL binds with `soap:header` and `soap:headerfault` are validated against the WSDL's schemas.
   - **Breaking**: a message with an invalid bound header block is rejected. Name `headers: none` in the release notes as the way to keep the old behavior.
   - Change the default of the `headers` field and `@default` of `setHeaders` in `ValidatorInterceptor`, and of the `WSDLValidator` constructors without a `HeaderValidation` parameter.
+- OpenAPI: map the matched base path to the base path of the backend server
+  - Story: the `servers` of an OpenAPI are alternatives for the same API, so with `/public` and `https://backend.example/v1`, `/public/pets` and `https://backend.example/v1/pets` are the same operation. An `api` without a `target` accepts requests under the base path of every server, but `OpenAPIInterceptor.setDestinationsFromOpenAPI` takes only scheme, host and port from the server URL and appends the request URI unchanged. Today, `/public/pets` is forwarded to `https://backend.example/public/pets`. Forwarding is only right if the matched base path is also that of the backend.
+  - Affected:
+    - relative and absolute servers with different paths, as above
+    - several absolute servers with different paths: with `https://a.example/v1` and `https://b.example/v2`, a request to `/v1/pets` can go to `https://b.example/v1/pets`
+    - `rewrite.basePath`: with `/boutique` for `http://localhost:3000/store`, the backend gets `/boutique/products`
+  - The validator knows only one base path, that of the first server or `rewrite.basePath` (`@TODO` in `OpenAPIValidator.init`). With validation, requests under the base path of any other server usually get a 404.
+  - Idea: `handleRequest` already determines the matched base path. Replace it with the path of each absolute server when building the destinations, and match the paths of the OpenAPI relative to the matched base path in the validator.
+  - Security: base paths are matched in routing form (`toRoutingPath`), but the raw URI is forwarded. Cutting the prefix off the raw URI by length is wrong for `//public/pets`, `/public;x=1/pets` or encoded characters. The path that is validated and the path the backend gets must select the same operation. Keep the query string and the encoding of the remaining path.
+  - To decide: whether `rewrite.basePath` maps back to the path of the server URL as well, or keeps forwarding the rewritten path.
+  - Tests: different base paths for relative + absolute and for several absolute servers, in both orders, with and without validation; overlapping base paths; `rewrite.basePath`; the URI forms above.
+  - **Breaking**: backends that expect the incoming base path get the one from the server URL. For `rewrite.basePath`, today's behavior is documented in `tutorials/openapi/40-Explicit-Rewrite.apis.yaml`, which has to change with it.
+  - Related: "Resolve the backend URL (destination) late", #4099 (server URL without a leading slash).
+- OpenAPI: do not take the SNI of backend connections from the OpenAPI
+  - Story: for an `api` without a `target`, `OpenAPIInterceptor` sets the host of the OpenAPI servers as SNI for the TLS handshake (`SNI_SERVER_NAME`) if all `https` servers have the same host and the `target` has no `serverName`. If the flow then chooses another backend, e.g. with `destination` or `balancer`, that name stays: with the server `https://a.example` and a `destination` to `https://c.example`, the handshake with `c.example` asks for `a.example`. The backend may answer with the wrong certificate or refuse the connection.
+  - With `https` servers on different hosts, each connection already sends its own host (#4101). A single host is kept as SNI on purpose until 8.0, see **Breaking**.
+  - Remove `OpenAPIInterceptor.setServerNameForSNI`. Without the property, `StaticSSLContext.applySNI` takes the host of the connection, and sends no SNI for IP addresses.
+  - **Breaking**: a flow that calls the backend by IP address, e.g. `destination` to `https://10.0.0.5`, fails with 500 if the certificate is only valid for the host in the OpenAPI. The same applies to an internal host name that is not in the certificate. Such an `api` has to name the host, which already works in 7.x:
+    ```yaml
+    target:
+      ssl:
+        serverName: api.example.com
+    ```
+  - Test the destination with another host name, with an IP address, and with `serverName`.
 - To discuss: make the regex engine a swappable component, with RE2/J or a comparable linear-time engine as the default
   - Story: configured regular expressions run on `java.util.regex`, which backtracks. Overlapping quantifiers can take quadratic or worse time on crafted requests (ReDoS). Today the operator has to avoid such patterns, see https://www.membrane-api.io/security/membrane-redos-protection.html.
   - A linear-time engine such as RE2/J (`com.google.re2j`, 114 KB, no dependencies) rules this out whatever the pattern.

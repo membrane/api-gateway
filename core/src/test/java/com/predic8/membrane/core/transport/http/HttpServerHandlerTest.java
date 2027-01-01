@@ -17,6 +17,8 @@ package com.predic8.membrane.core.transport.http;
 import com.predic8.membrane.core.config.security.KeyStore;
 import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.AbstractMessageObserver;
+import com.predic8.membrane.core.http.Chunk;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
@@ -951,6 +953,65 @@ class HttpServerHandlerTest {
                 assertTrue(response.startsWith("HTTP/1.1 431 "), response);
                 assertTrue(response.contains("header-fields-too-large"), response);
             }
+        }
+    }
+
+    /**
+     * After an Error while the request body is read, the position in the stream is unknown. The client gets the
+     * error response without waiting for the socket timeout, and the connection is closed.
+     */
+    @Nested
+    class ErrorWhileReadingRequestBody {
+
+        private final Router gateway = new TestRouter();
+
+        @AfterEach
+        void stopGateway() {
+            gateway.stop();
+        }
+
+        @Test
+        void clientGetsErrorResponseAndConnectionIsClosed() throws Exception {
+            final var port = freePort();
+            final var api = new ServiceProxy(new ServiceProxyKey(port), null, 0);
+            api.getFlow().add(new AbstractInterceptor() {
+                @Override
+                public Outcome handleRequest(Exchange exc) {
+                    final var body = exc.getRequest().getBody();
+                    body.addObserver(failingOnFirstChunk());
+                    body.read();
+                    return RETURN;
+                }
+            });
+            gateway.add(api);
+            gateway.start();
+
+            final var body = new byte[100_000]; // more than is read at once
+            try (final var client = new Socket("localhost", port)) {
+                client.setSoTimeout(5000);
+                final var out = client.getOutputStream();
+                out.write("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n".formatted(body.length).getBytes(US_ASCII));
+                out.write(body);
+                out.flush();
+
+                final var response = new String(client.getInputStream().readAllBytes(), US_ASCII);
+                assertTrue(response.startsWith("HTTP/1.1 500 "), response);
+                assertTrue(response.contains("Connection: close"), response);
+            }
+        }
+
+        private static AbstractMessageObserver failingOnFirstChunk() {
+            return new AbstractMessageObserver() {
+                private boolean failed;
+
+                @Override
+                public void bodyChunk(Chunk chunk) {
+                    if (failed)
+                        return;
+                    failed = true;
+                    throw new Error("boom");
+                }
+            };
         }
     }
 

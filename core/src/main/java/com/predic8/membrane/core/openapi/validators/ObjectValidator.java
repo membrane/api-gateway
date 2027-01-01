@@ -29,6 +29,7 @@ import java.util.*;
 
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.*;
 import static com.predic8.membrane.core.openapi.util.Utils.joinByComma;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.shorten;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.error;
 import static java.lang.String.format;
@@ -161,14 +162,10 @@ public class ObjectValidator implements JsonSchemaValidator {
         if (additionalProperties.isEmpty())
             return null;
 
-        ValidationErrors errors = new ValidationErrors();
-
         var additional = SchemaUtil.getAdditionalProperties(schema);
 
         if (additional instanceof Schema<?> s) {
-            additionalProperties.forEach((propName, value) ->
-                    errors.add(new SchemaValidator(api, s).validate(ctx.addJSONpointerSegment(propName), value)));
-            return errors;
+            return validateAgainst(ctx, s, additionalProperties);
         }
         if (additional instanceof Boolean b) {
             if (b) {
@@ -177,7 +174,7 @@ public class ObjectValidator implements JsonSchemaValidator {
             return notAllowed(ctx, additionalProperties.keySet(), "additional");
         }
         // Unknown type – be safe and return an error
-        return errors.add(ctx,
+        return error(ctx,
                 format("Unsupported additionalProperties: %s", joinByComma(additionalProperties.keySet())));
     }
 
@@ -203,9 +200,16 @@ public class ObjectValidator implements JsonSchemaValidator {
 
         if (Boolean.FALSE.equals(unevaluatedSchema.getBooleanSchemaValue()))
             return notAllowed(ctx, unevaluated.keySet(), "unevaluated");
+        return validateAgainst(ctx, unevaluatedSchema, unevaluated);
+    }
+
+    private ValidationErrors validateAgainst(ValidationContext ctx, Schema<?> propertySchema, Map<String, JsonNode> properties) {
         final var errors = new ValidationErrors();
-        unevaluated.forEach((propName, value) ->
-                errors.add(new SchemaValidator(api, unevaluatedSchema).validate(ctx.addJSONpointerSegment(propName), value)));
+        for (final var property : properties.entrySet()) {
+            if (errors.isTruncated())
+                break;
+            errors.add(new SchemaValidator(api, propertySchema).validate(ctx.addJSONpointerSegment(property.getKey()), property.getValue()));
+        }
         return errors;
     }
 
@@ -312,8 +316,12 @@ public class ObjectValidator implements JsonSchemaValidator {
      */
     private static ValidationErrors notAllowed(ValidationContext ctx, Set<String> propertyNames, String kind) {
         final var errors = new ValidationErrors();
-        propertyNames.forEach(name -> errors.add(ctx.addJSONpointerSegment(name),
-                "The property %s is not allowed. The object does not allow %s properties.".formatted(name, kind)));
+        for (final var name : propertyNames) {
+            if (errors.isTruncated())
+                break;
+            errors.add(ctx.addJSONpointerSegment(name),
+                    "The property %s is not allowed. The object does not allow %s properties.".formatted(shorten(name), kind));
+        }
         return errors;
     }
 
@@ -391,7 +399,7 @@ public class ObjectValidator implements JsonSchemaValidator {
             errors.add(new ValidationError(ctx.addJSONpointerSegment(missingProperties.getFirst()), format("Required property %s is missing.", missingProperties.getFirst())));
         } else if (missingProperties.size() > 1) {
             String missing = String.join(",", missingProperties);
-            errors.add(new ValidationError(ctx, format("Required properties %s are missing in object %s.", missing, ctx.getJSONpointer())));
+            errors.add(new ValidationError(ctx, format("Required properties %s are missing in object %s.", missing, shorten(ctx.getJSONpointer()))));
         }
         return errors;
     }
@@ -420,7 +428,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         getPatternPropertiesFromSchema().forEach((regex, propSchema) -> {
             final var pattern = compilePatternPropertyRegex(regex);
 
-            for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
+            for (Iterator<String> it = node.fieldNames(); it.hasNext() && !errors.isTruncated(); ) {
                 String fieldName = it.next();
                 if (pattern.matcher(fieldName).find()) {
                     JsonNode childNode = node.get(fieldName);

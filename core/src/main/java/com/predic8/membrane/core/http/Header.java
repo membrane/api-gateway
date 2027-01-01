@@ -32,6 +32,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.InvalidParameterException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -780,13 +781,21 @@ public class Header {
      * Cookies are separated by ";" and by ",", as the parser of {@link #getFirstCookie} does, and characters that
      * cannot start a name are skipped, e.g. in <i>theme=dark, SESSIONID=abc</i>. Every field is filtered, also one in
      * which that parser does not find the cookie (it misses one after a cookie with an empty value): another field may
-     * hold the cookie the gateway reads. If the parser still finds the cookie after the removal, the whole field is
-     * removed, so that no spelling it accepts reaches the backend.
+     * hold the cookie the gateway reads. If the parser, or a recipient that separates cookies by ";" also inside quotes,
+     * still finds the cookie after the removal, the whole field is removed, so that no spelling they accept reaches the
+     * backend.
      */
     public void removeCookie(String cookieName) {
+        removeCookies(Set.of(cookieName));
+    }
+
+    /**
+     * Like {@link #removeCookie}, but removes the cookies with any of the names and reads each field only once.
+     */
+    public void removeCookies(Set<String> cookieNames) {
         for (final var field : getValues(new HeaderName(COOKIE))) {
-            final var value = withoutCookie(field.getValue(), cookieName);
-            if (value.isEmpty() || holdsCookie(value, cookieName))
+            final var value = withoutCookies(field.getValue(), cookieNames);
+            if (value.isEmpty() || holdsCookie(value, cookieNames) || holdsCookieIgnoringQuotes(value, cookieNames))
                 remove(field);
             else if (!value.equals(field.getValue()))
                 field.setValue(value);
@@ -794,11 +803,11 @@ public class Header {
     }
 
     /**
-     * Cuts the pairs with the given name out of the value of a <i>Cookie</i> field.
+     * Cuts the pairs with one of the given names out of the value of a <i>Cookie</i> field.
      *
      * @return the rest, or an empty string if it holds no cookie
      */
-    private static String withoutCookie(String cookieFieldValue, String cookieName) {
+    private static String withoutCookies(String cookieFieldValue, Set<String> cookieNames) {
         final var rest = new StringBuilder();
         var holdsPair = false;
         var removed = false;
@@ -808,7 +817,7 @@ public class Header {
         for (final var pair : splitCookiePairs(cookieFieldValue)) {
             if (pair.separatorBefore() == ';')
                 separator = ';';
-            if (cookieName.equals(getCookiePairName(pair.text()))) {
+            if (cookieNames.contains(getCookiePairName(pair.text()))) {
                 removed = true;
                 continue;
             }
@@ -824,10 +833,19 @@ public class Header {
         return removed ? rest.toString().trim() : cookieFieldValue;
     }
 
-    private static boolean holdsCookie(String cookieFieldValue, String cookieName) {
+    private static boolean holdsCookie(String cookieFieldValue, Set<String> cookieNames) {
         final var header = new Header();
         header.add(COOKIE, cookieFieldValue);
-        return header.getFirstCookie(cookieName) != null;
+        final var cookies = new Cookies(new MimeHeaders(header));
+        for (int i = 0; i < cookies.getCookieCount(); i++) {
+            if (cookieNames.contains(cookies.getCookie(i).getName().toString()))
+                return true;
+        }
+        return false;
+    }
+
+    private static boolean holdsCookieIgnoringQuotes(String cookieFieldValue, Set<String> cookieNames) {
+        return Arrays.stream(cookieFieldValue.split(";")).map(Header::getCookiePairName).anyMatch(cookieNames::contains);
     }
 
     /**

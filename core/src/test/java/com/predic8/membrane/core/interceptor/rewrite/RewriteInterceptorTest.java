@@ -18,10 +18,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.interceptor.DispatchingInterceptor;
+import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.rewrite.RewriteInterceptor.Mapping;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.transport.http.HostColonPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -348,6 +350,7 @@ public class RewriteInterceptorTest {
 		assertEquals("https://trusted.example?q=1", redirectLocation(new Mapping("^/old(.*)", "https://trusted.example$1", "redirect-temporary"), "/old?q=1"));
 		assertEquals("https://trusted.example", redirectLocation(new Mapping("^/old(.*)", "https://trusted.example$1", "redirect-temporary"), "/old"));
 		assertEquals("/x/new", redirectLocation(new Mapping("/old", "/new", "redirect-temporary"), "/x/old"));
+		assertEquals("https://new.example.com/x", redirectLocation(new Mapping("^/old/(.*)", "https://new\\.example\\.com/$1", null), "/old/x"));
 	}
 
 	@Test
@@ -370,7 +373,10 @@ public class RewriteInterceptorTest {
 	void literalPrefix() {
 		assertEquals("https://a.example/", RewriteInterceptor.literalPrefix("https://a.example/$1"));
 		assertEquals("https://a.example", RewriteInterceptor.literalPrefix("https://a.example${name}/x"));
-		assertEquals("https://a.example", RewriteInterceptor.literalPrefix("https://a.example\\$1"));
+		// '\' makes the next character a literal one
+		assertEquals("https://a.example/", RewriteInterceptor.literalPrefix("https://a\\.example/$1"));
+		assertEquals("https://a.example$1", RewriteInterceptor.literalPrefix("https://a.example\\$1"));
+		assertEquals("https://a.example\\", RewriteInterceptor.literalPrefix("https://a.example\\\\$1"));
 		assertEquals("", RewriteInterceptor.literalPrefix("$1"));
 		assertEquals("/new", RewriteInterceptor.literalPrefix("/new"));
 	}
@@ -444,6 +450,80 @@ public class RewriteInterceptorTest {
 		assertEquals(CONTINUE, di.handleRequest(exc));
 		assertEquals(CONTINUE, rewriter(new Mapping("^/internal/(.*)", "/v2/$1", "redirect-temporary")).handleRequest(exc));
 		assertNull(exc.getResponse());
+	}
+
+	@Test
+	void rewriteAddsMissingLeadingSlash() throws Exception {
+		// mapping, uri, destination, requestUri (rewritten)
+		assertRewritten(new Mapping("^/shop/(.*)", "$1", null), "/shop/x?q=1", "http://www.predic8.de:80/x?q=1", "/x?q=1");
+		assertRewritten(new Mapping("^/shop/(.*)", "$1", null), "/shop/80/x", "http://www.predic8.de:80/80/x", "/80/x");
+		assertRewritten(new Mapping("^/shop/(.*)", "$1", null), "/shop/http:x", "http://www.predic8.de:80/http:x", "/http:x");
+		assertRewritten(new Mapping("^/shop(.*)", "$1", null), "/shop?q=1", "http://www.predic8.de:80/?q=1", "/?q=1");
+		assertRewritten(new Mapping("^/shop(.*)", "$1", null), "/shop", "http://www.predic8.de:80/", "/");
+	}
+
+	/**
+	 * A path can start with '//', it does not name a host then.
+	 */
+	@Test
+	void rewriteKeepsDoubleSlashInPath() throws Exception {
+		// mapping, uri, destination, requestUri (rewritten)
+		assertRewritten(new Mapping("^/shop/(.*)", "/$1", null), "/shop//a.example/x", "http://www.predic8.de:80//a.example/x", "//a.example/x");
+		assertRewritten(new Mapping("^/shop/(.*)", "/$1", null), "/shop/http://a.example/x", "http://www.predic8.de:80/http://a.example/x", "/http://a.example/x");
+	}
+
+	@Test
+	void rewriteToConfiguredHost() throws Exception {
+		assertRewritten(new Mapping("^/shop/(.*)", "https://b.example:8443/$1", "rewrite"), "/shop/x", "https://b.example:8443/x", "/x");
+		assertRewritten(new Mapping("^/shop(.*)", "https://b.example$1", "rewrite"), "/shop/x", "https://b.example/x", "/x");
+		assertRewritten(new Mapping("^/shop(.*)", "internal://b$1", "rewrite"), "/shop/x", "internal://b/x", "/x");
+		assertRewritten(new Mapping("^/shop/(.*)", "https://b\\.example/$1", "rewrite"), "/shop/x", "https://b.example/x", "/x");
+	}
+
+	/**
+	 * The query can follow the host directly, it is not a part of the host then.
+	 */
+	@Test
+	void rewriteToConfiguredHostWithQueryOnly() throws Exception {
+		assertRewritten(new Mapping("^/shop(.*)", "http://b.example$1", "rewrite"), "/shop?x:99/", "http://b.example?x:99/", "/?x:99/");
+		assertEquals(new HostColonPort(false, "b.example", 80), HostColonPort.parse(exc.getDestinations().getFirst()));
+	}
+
+	/**
+	 * Only the configuration names the host of the destination, a captured group must not change it.
+	 */
+	@Test
+	void rewriteMustNotChangeHost() throws Exception {
+		assertRewriteRejected(new Mapping("^/shop/(.*)", "$1", null), "/shop/http://a.example/x");
+		assertRewriteRejected(new Mapping("^/shop/(.*)", "$1", null), "/shop/internal://a/x");
+		assertRewriteRejected(new Mapping("^/shop(.*)", "$1", null), "/shophttp://a.example/x");
+		assertRewriteRejected(new Mapping("^/shop(.*)", "https://b.example$1", "rewrite"), "/shop.a.example/x");
+		assertRewriteRejected(new Mapping("^/shop(.*)", "https://b\\.example$1", "rewrite"), "/shop.a.example/x");
+		assertRewriteRejected(new Mapping("^/shop(.*)", "https://b.example$1", "rewrite"), "/shop:8443/x");
+		assertRewriteRejected(new Mapping("^/shop(.*)", "https://b.example$1", "rewrite"), "/shop@a.example/x");
+		assertRewriteRejected(new Mapping("^/shop/(.*?)/(.*)", "https://$1.example/$2", "rewrite"), "/shop/a/x");
+	}
+
+	private void assertRewritten(Mapping mapping, String uri, String destination, String requestUri) throws Exception {
+		assertEquals(CONTINUE, rewrite(mapping, uri), uri);
+		assertEquals(List.of(destination), exc.getDestinations());
+		assertEquals(requestUri, exc.getRequest().getUri());
+	}
+
+	private void assertRewriteRejected(Mapping mapping, String uri) throws Exception {
+		assertEquals(RETURN, rewrite(mapping, uri), uri);
+		assertEquals(400, exc.getResponse().getStatusCode(), uri);
+		assertEquals("https://membrane-api.io/problems/user/path", om.readTree(exc.getResponse().getBodyAsStream()).get("type").asText());
+	}
+
+	private Outcome rewrite(Mapping mapping, String uri) throws URISyntaxException {
+		exc = new Exchange(null);
+		exc.setRequest(get("/").build());
+		exc.getRequest().setUri(uri); // raw like on the wire
+		exc.setProxy(sp);
+
+		assertEquals(CONTINUE, di.handleRequest(exc));
+		return rewriter(mapping).handleRequest(exc);
 	}
 
 	private static RewriteInterceptor rewriter(Mapping... mappings) {

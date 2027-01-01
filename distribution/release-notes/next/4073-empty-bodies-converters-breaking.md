@@ -1,0 +1,7 @@
+---
+type: breaking
+area: Plugins
+---
+- `soap2Json` for responses, `xml2Json` with `xmlSchema` and `kubernetesValidation` pass on every empty body, as they already did with `Content-Length: 0`. Before, they rejected an empty body that was chunked or ended with the connection. So a service that answered a one-way operation with `200` and an empty chunked body was reported as a `500`. To require a body, check for it in the flow. [#4073](https://github.com/membrane/api-gateway/issues/4073)
+- `echo` answers every empty request with `204`. Before, it answered one that was chunked with `200`. [#4073](https://github.com/membrane/api-gateway/issues/4073)
+- `soap2Json` for responses, `xml2Json`, `kubernetesValidation` and `echo` answer a message whose chunked body breaks off like other plugins: `400` with the problem type `https://membrane-api.io/problems/user` for a request, and `502` with the type `https://membrane-api.io/problems/gateway` for a backend response. Before, they reported a conversion or internal error, for a backend response with `500`, or converted a body that broke off behind the document as if it were complete. `xml2Json` without `xmlSchema` and `kubernetesValidation` also answer a body that cannot be decoded with its `Content-Encoding` in this way, for a request with the type `https://membrane-api.io/problems/user/body-decoding`. Clients, dashboards and alerts that match on the status or the type have to be updated. [#4073](https://github.com/membrane/api-gateway/issues/4073)
