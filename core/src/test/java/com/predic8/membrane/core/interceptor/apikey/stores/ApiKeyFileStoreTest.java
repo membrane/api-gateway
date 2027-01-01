@@ -14,8 +14,11 @@
 package com.predic8.membrane.core.interceptor.apikey.stores;
 
 import com.predic8.membrane.core.router.*;
+import com.predic8.membrane.core.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.*;
 
+import java.nio.file.*;
 import java.util.AbstractMap.*;
 import java.util.*;
 import java.util.stream.*;
@@ -57,6 +60,63 @@ public class ApiKeyFileStoreTest {
     @Test
     public void readKeyData() throws Exception {
         assertEquals(EXPECTED_API_KEYS, ApiKeyFileStore.readKeyData(LINES));
+    }
+
+    @Test
+    void whitespaceOnlyLineIsIgnored() throws Exception {
+        assertEquals(Map.of("L62NA", Optional.empty()), ApiKeyFileStore.readKeyData(Stream.of("L62NA", "  \t ")));
+    }
+
+    @Test
+    void indentedCommentIsIgnored() throws Exception {
+        assertEquals(Map.of("L62NA", Optional.empty()), ApiKeyFileStore.readKeyData(Stream.of("   # indented comment", "L62NA")));
+    }
+
+    @Test
+    void severalBlankLinesAreIgnored() throws Exception {
+        assertEquals(Map.of("L62NA", Optional.empty()), ApiKeyFileStore.readKeyData(Stream.of(" ", "\t# comment", "L62NA", "  ")));
+    }
+
+    @Test
+    void byteOrderMarkAndUnicodeSpacesAreIgnored() throws Exception {
+        assertEquals(Map.of("L62NA", Optional.empty(), "G62NB", Optional.of(Set.of("demo"))), ApiKeyFileStore.readKeyData(Stream.of(
+                "\uFEFF# comment after a byte order mark",
+                "\u00A0",
+                "\u2007\t# indented comment",
+                "\u200B",
+                "\u00A0L62NA\u00A0",
+                "G62NB\u00A0:\u00A0demo")));
+    }
+
+    @Test
+    void byteOrderMarkBeforeFirstKeyIsIgnored() throws Exception {
+        assertEquals(Map.of("L62NA", Optional.empty()), ApiKeyFileStore.readKeyData(Stream.of("\uFEFFL62NA")));
+    }
+
+    @Test
+    void scopesWithoutKeyAreRejected() {
+        assertThrows(ConfigurationException.class, () -> ApiKeyFileStore.readKeyData(Stream.of(":admin")));
+        assertThrows(ConfigurationException.class, () -> ApiKeyFileStore.readKeyData(Stream.of("  : admin # comment")));
+        assertThrows(ConfigurationException.class, () -> ApiKeyFileStore.readKeyData(Stream.of(":")));
+        assertThrows(ConfigurationException.class, () -> ApiKeyFileStore.readKeyData(Stream.of("\uFEFF:admin")));
+    }
+
+    @Test
+    void errorForLineWithoutKeyNamesFileAndLine(@TempDir Path directory) throws Exception {
+        final var file = Files.writeString(directory.resolve("keys.txt"), "# comment\n\n:admin\nL62NA\n");
+        store.setLocation(file.toString());
+        final var message = assertThrows(ConfigurationException.class, () -> store.init(new DummyTestRouter())).getMessage();
+        assertTrue(message.contains(file.toString()), message);
+        assertTrue(message.contains("Line 3 "), message);
+        assertFalse(message.contains("admin"), message);
+    }
+
+    @Test
+    void errorForDuplicateKeyNamesFileAndLineButNotTheKey() {
+        final var message = assertThrows(ConfigurationException.class, () -> loadFromFile(store, "apikeys/duplicate-api-keys.txt")).getMessage();
+        assertTrue(message.contains("duplicate-api-keys.txt"), message);
+        assertTrue(message.contains("Line 3 "), message);
+        assertFalse(message.contains("L62NA"), message);
     }
 
     @Test

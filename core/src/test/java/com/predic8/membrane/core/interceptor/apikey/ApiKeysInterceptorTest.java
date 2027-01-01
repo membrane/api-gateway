@@ -16,8 +16,11 @@ package com.predic8.membrane.core.interceptor.apikey;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.interceptor.apikey.extractors.ApiKeyExpressionExtractor;
+import com.predic8.membrane.core.interceptor.apikey.extractors.ApiKeyExtractor;
 import com.predic8.membrane.core.interceptor.apikey.extractors.ApiKeyHeaderExtractor;
 import com.predic8.membrane.core.interceptor.apikey.extractors.ApiKeyQueryParamExtractor;
+import com.predic8.membrane.core.interceptor.apikey.stores.inConfig.Key;
+import com.predic8.membrane.core.interceptor.apikey.stores.inConfig.SimpleKeyStore;
 import com.predic8.membrane.core.interceptor.apikey.stores.ApiKeyFileStore;
 import com.predic8.membrane.core.interceptor.apikey.stores.UnauthorizedApiKeyException;
 import com.predic8.membrane.core.router.DefaultRouter;
@@ -137,6 +140,63 @@ public class ApiKeysInterceptorTest {
         assertNull(exc.getProperty(SCOPES));
         assertEquals(401, exc.getResponse().getStatusCode());
         assertEquals(APPLICATION_PROBLEM_JSON, exc.getResponse().getHeader().getContentType());
+    }
+
+    @Test
+    void blankHeaderIsTreatedAsMissingKey() throws Exception {
+        assertMissingKey(get("/").header(keyHeader, "").buildExchange(), ahe);
+        assertMissingKey(get("/").header(keyHeader, "  ").buildExchange(), ahe);
+    }
+
+    @Test
+    void blankQueryParameterIsTreatedAsMissingKey() throws Exception {
+        assertMissingKey(get("/?api-key=").buildExchange(), aqe);
+    }
+
+    @Test
+    void blankExpressionResultIsTreatedAsMissingKey() throws Exception {
+        assertMissingKey(post("/").body("""
+            {"api-key": ""}""").buildExchange(), aee);
+    }
+
+    @Test
+    void blankKeyDoesNotHideKeyOfNextExtractor() throws Exception {
+        final var aki = new ApiKeysInterceptor();
+        aki.setExtractors(of(ahe, aqe));
+        aki.setStores(of(store));
+        aki.init(new DummyTestRouter());
+        final var exc = get("/?api-key=" + apiKey).header(keyHeader, "").buildExchange();
+        assertEquals(CONTINUE, aki.handleRequest(exc));
+        assertEquals(Set.of("accounting", "management"), getScopes(exc));
+    }
+
+    @Test
+    void blankKeyGetsNoScopesWhenKeyIsOptional() throws Exception {
+        final var aki = interceptorWithBlankKeyInStore(ahe);
+        aki.setRequired(false);
+        final var exc = get("/").header(keyHeader, "").buildExchange();
+        assertEquals(CONTINUE, aki.handleRequest(exc));
+        assertNull(exc.getProperty(SECURITY_SCHEMES));
+    }
+
+    private static void assertMissingKey(Exchange exc, ApiKeyExtractor extractor) {
+        assertEquals(RETURN, interceptorWithBlankKeyInStore(extractor).handleRequest(exc));
+        assertEquals(401, exc.getResponse().getStatusCode());
+        assertNull(exc.getProperty(SECURITY_SCHEMES));
+    }
+
+    private static ApiKeysInterceptor interceptorWithBlankKeyInStore(ApiKeyExtractor extractor) {
+        final var key = new Key();
+        key.setValue("");
+        key.setScopes(of("admin"));
+        final var blankKeyStore = new SimpleKeyStore();
+        blankKeyStore.setKeys(of(key));
+
+        final var aki = new ApiKeysInterceptor();
+        aki.setExtractors(of(extractor));
+        aki.setStores(of(blankKeyStore));
+        aki.init(new DummyTestRouter());
+        return aki;
     }
 
     @Test

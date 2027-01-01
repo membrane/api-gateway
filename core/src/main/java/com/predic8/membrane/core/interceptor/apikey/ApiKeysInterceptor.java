@@ -192,6 +192,7 @@ public class ApiKeysInterceptor extends AbstractInterceptor {
                 .flatMap(ext -> ofNullable(
                         ext.extract(exc).orElse(null)
                 ))
+                .filter(k -> k.key() != null && !k.key().isBlank())
                 .findFirst();
     }
 
@@ -226,7 +227,8 @@ public class ApiKeysInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * @description Where keys are read from. The first extractor that finds a key wins. If omitted,
+     * @description Where keys are read from. The first extractor that finds a key wins. Blank
+     * values are treated as if no key was sent. If omitted,
      * a single <code>header</code> extractor reading <code>X-Api-Key</code> is used.
      * @default header X-Api-Key
      */
