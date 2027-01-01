@@ -61,18 +61,8 @@ public class DispatchingInterceptor extends AbstractInterceptor {
             exc.getDestinations().clear();
             try {
                 exc.getDestinations().add(getForwardingDestination(exc));
-            } catch (IllegalArgumentException e) {
-                createInvalidCharacterProblemDetails(exc)
-                        .detail(e.getMessage())
-                        .buildAndSetResponse(exc);
-                return ABORT;
-            } catch (URISyntaxException e) {
-                var pd = createInvalidCharacterProblemDetails(exc)
-                        .detail(getMessageForURISyntaxException(exc, e))
-                        .internal("destination", e.getInput());
-                if (e.getIndex() >= 0)
-                    pd.internal("index", e.getIndex());
-                pd.buildAndSetResponse(exc);
+            } catch (IllegalArgumentException | URISyntaxException e) {
+                setInvalidPathResponse(exc, e, router);
                 return ABORT;
             } catch (Exception e) {
                 internal(router.getConfiguration().isProduction(), getDisplayName())
@@ -88,14 +78,30 @@ public class DispatchingInterceptor extends AbstractInterceptor {
         return CONTINUE;
     }
 
-    private ProblemDetails createInvalidCharacterProblemDetails(Exchange exc) {
-        return user(getRouter().getConfiguration().isProduction(), "invalid-path")
+    /**
+     * Answers a request whose URI can't be parsed by {@link #getTargetAddress}.
+     */
+    static void setInvalidPathResponse(Exchange exc, Exception e, Router router) {
+        final var pd = createInvalidCharacterProblemDetails(exc, router);
+        if (e instanceof URISyntaxException use) {
+            pd.detail(getMessageForURISyntaxException(use)).internal("destination", use.getInput());
+            if (use.getIndex() >= 0)
+                pd.internal("index", use.getIndex());
+        } else {
+            pd.detail(e.getMessage());
+        }
+        pd.buildAndSetResponse(exc);
+    }
+
+    private static ProblemDetails createInvalidCharacterProblemDetails(Exchange exc, Router router) {
+        return user(router.getConfiguration().isProduction(), "invalid-path")
             .title("Request path contains an invalid character.")
              .internal("path", exc.getRequest().getUri());
     }
 
-    private static @NotNull String getMessageForURISyntaxException(Exchange exc, URISyntaxException e) {
-        var uri = exc.getOriginalRelativeURI();
+    private static @NotNull String getMessageForURISyntaxException(URISyntaxException e) {
+        // The index refers to the input. The original URI of the client may be another one, if a flow changed it.
+        final var uri = e.getInput();
         if (e.getIndex() >= 0 && e.getIndex() < uri.length()) {
             return "The request path contains an invalid character '%s' at pos %d".formatted(uri.charAt(e.getIndex()), e.getIndex());
         }

@@ -134,8 +134,17 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                 setDestination(exchange, getTargetWithoutRequestPath(service));
             return outcome;
         }
-        if (useTarget)
-            setDestination(exchange, getTargetAddress(exchange, service));
+        if (useTarget) {
+            try {
+                setDestination(exchange, getTargetAddress(exchange, service));
+            } catch (IllegalArgumentException | URISyntaxException e) {
+                // The flow may have set an invalid request URI, e.g. from a value of the client
+                log.debug("Invalid request URI for the target of {}.", service.getName(), e);
+                recordAbortionReason(exchange, e);
+                DispatchingInterceptor.setInvalidPathResponse(exchange, e, router);
+                return ABORT;
+            }
+        }
         if (isTargetInternal(exchange)) {
             if (hasOwnTargetSettings(service)) {
                 setOrRemoveProperty(exchange, SSL_CONTEXT, callerSslContext);

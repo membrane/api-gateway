@@ -32,13 +32,17 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.flow.invocation.FlowTestInterceptors.RETURN;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * An internal API builds the address of its backend like an API with a port does.
  */
 class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterceptorTest {
+
+    private final CaptureAbortionReasonInterceptor captureAbortionReason = new CaptureAbortionReasonInterceptor();
 
     private int port;
 
@@ -57,6 +61,9 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         route("internal-path", url("internal://url/fixed"));
         route("rewriter", url(backend), rewriter());
         route("return", url(backend), setUri("/not a uri"), RETURN);
+        route("invalid-host", new Target("localhost", ports[1]), captureAbortionReason, setUri("/orders/a b"));
+        route("invalid-url", url(backend), captureAbortionReason, setUri("/orders/a b"));
+        route("invalid-internal", url("internal://url"), captureAbortionReason, setUri("/orders/a b"));
         route("redirect-url", url(backend), redirect(backend + "/moved"));
         route("redirect-host", new Target("localhost", ports[1]), redirect(backend + "/moved"));
 
@@ -119,6 +126,22 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
     void addressIsNotNeededIfTheFlowReturns() {
         assertEquals(200, call("/return/foo"));
         assertNull(captureRoutingTestInterceptor.uri);
+    }
+
+    /**
+     * Same answer as from an API with a port, see DispatchingInterceptor
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/invalid-host/foo", "/invalid-url/foo", "/invalid-internal/foo"})
+    void invalidRequestUriSetInTheFlowIsRejected(String path) {
+        given()
+            .get("http://localhost:" + port + path)
+        .then()
+            .statusCode(400)
+            .body("title", equalTo("Request path contains an invalid character."))
+            .body("path", equalTo("/orders/a b"));
+        assertNull(captureRoutingTestInterceptor.uri);
+        assertInstanceOf(IllegalArgumentException.class, captureAbortionReason.reason);
     }
 
     /**
