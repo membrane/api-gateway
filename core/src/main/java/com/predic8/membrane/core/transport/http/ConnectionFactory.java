@@ -133,7 +133,13 @@ public class ConnectionFactory {
         return con;
     }
 
+    /**
+     * The flow can choose another backend than the target the SSL_CONTEXT was configured for, so the scheme of the
+     * destination decides whether TLS is used. The destination of a CONNECT request has no scheme.
+     */
     private SSLProvider getOutboundSSLProvider(Exchange exc, HostColonPort hcp) {
+        if (!hcp.useSSL() && !exc.getRequest().isCONNECTRequest())
+            return null;
         SSLProvider sslPropObj = exc.getProperty(SSL_CONTEXT, SSLProvider.class);
         if (sslPropObj != null)
             return sslPropObj;

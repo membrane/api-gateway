@@ -22,7 +22,11 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
+import com.predic8.membrane.core.interceptor.balancer.Cluster;
+import com.predic8.membrane.core.interceptor.balancer.LoadBalancingInterceptor;
+import com.predic8.membrane.core.interceptor.balancer.Node;
 import com.predic8.membrane.core.interceptor.flow.DestinationInterceptor;
+import com.predic8.membrane.core.interceptor.lang.SetHeaderInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.schedule.Schedule;
@@ -31,6 +35,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 
@@ -38,6 +43,7 @@ import static com.predic8.membrane.core.exchange.Exchange.SNI_SERVER_NAME;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePorts;
+import static com.predic8.membrane.core.util.text.SerializationUtil.Serialization.TEXT;
 import static io.restassured.RestAssured.given;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,7 +80,6 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
 
         route("host", null, target("localhost", tlsPort, clientSsl(null)));
         route("url", null, target("https://localhost:" + tlsPort, clientSsl(null)));
-        route("url-http", null, target("http://localhost:" + tlsPort, clientSsl(null)));
 
         // The settings of an internal API are not used for the backend of the next one
         route("chain", null, target("internal://plain-backend", clientSsl("first")));
@@ -82,15 +87,27 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
 
         // The flow chooses another backend than the target
         route("flow-https", null, target("localhost", plainPort, clientSsl(null)), destination("https://localhost:" + tlsPort));
+        route("flow-http", null, target("localhost", tlsPort, clientSsl(null)), destination("http://localhost:" + plainPort));
         route("flow-internal", null, target("localhost", tlsPort, clientSsl(null)), destination("internal://plain-backend"));
+
+        // The same in an API with a port
+        regular("regular-flow-http", target("https://localhost:" + tlsPort, clientSsl(null)), destination("http://localhost:" + plainPort));
+        regular("regular-flow-https", target("https://localhost:" + plainPort, clientSsl(null)), destination("https://localhost:" + tlsPort));
+        regular("regular-flow-internal", target("https://localhost:" + tlsPort, clientSsl(null)), destination("internal://plain-backend"));
+        regular("regular-flow-balancer", target("localhost", plainPort, clientSsl(null)), balancer(tlsPort));
+        final var template = target("${header.backend}", clientSsl(null));
+        template.setEscaping(TEXT);
+        regular("regular-template", template, setHeader("backend", "http://localhost:" + plainPort));
 
         // Without own settings, the ones of the calling API are used
         route("caller", clientSsl(null), target("localhost", tlsPort, null));
         route("caller-chain", clientSsl(null), target("internal://tls-backend", clientSsl("first")));
-        internal("tls-backend", target("http://localhost:" + tlsPort, null));
+        internal("tls-backend", target("https://localhost:" + tlsPort, null));
+        route("caller-http", clientSsl(null), target("http://localhost:" + plainPort, null));
 
         // The settings of a regular API are used for the backend of the next one
-        routeOverRegularApi("regular", null, clientSsl(null), target("http://localhost:" + tlsPort, null));
+        routeOverRegularApi("regular", null, clientSsl(null), target("http://localhost:" + plainPort, null));
+        routeOverRegularApi("regular-host", null, clientSsl(null), target("localhost", tlsPort, null));
         routeOverRegularApi("regular-https", null, clientSsl(null), target("https://localhost:" + tlsPort, null));
 
         // The answer is the server name that is used for the backend
@@ -139,6 +156,17 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         internal(name + "-last", target, flow);
     }
 
+    /**
+     * Answers /name/... with an API that has a port
+     */
+    private void regular(String name, Target target, Interceptor... flow) throws Exception {
+        api(api -> {
+            api.setKey(new ServiceProxyKey("*", "*", "/" + name + "/.*", port));
+            api.add(flow);
+            api.setTarget(target);
+        });
+    }
+
     private void caller(String name, SSLParser ssl) throws Exception {
         api(api -> {
             api.setKey(new ServiceProxyKey("*", "*", "/" + name + "/.*", port));
@@ -172,14 +200,21 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
     @CsvSource({
             "host,          tls",
             "url,           tls",
-            "url-http,      tls",
             "chain,         plain",
             "flow-https,    tls",
+            "flow-http,     plain",
             "flow-internal, plain",
             "caller,        tls",
+            "caller-http,   plain",
             "caller-chain,  tls",
-            "regular,       tls",
-            "regular-https, tls"
+            "regular,       plain",
+            "regular-host,  tls",
+            "regular-https, tls",
+            "regular-flow-http,     plain",
+            "regular-flow-https,    tls",
+            "regular-flow-internal, plain",
+            "regular-flow-balancer, tls",
+            "regular-template,      plain"
     })
     void backendIsCalled(String name, String expected) {
         assertEquals(expected, get(name));
@@ -249,6 +284,21 @@ class TargetSslInternalRoutingTest extends AbstractInternalServiceRoutingInterce
         final var destination = new DestinationInterceptor();
         destination.setUrl(url);
         return destination;
+    }
+
+    private static Interceptor balancer(int port) {
+        final var cluster = new Cluster(Cluster.DEFAULT_NAME);
+        cluster.getNodes().add(new Node("localhost", port));
+        final var balancer = new LoadBalancingInterceptor();
+        balancer.setClusters(List.of(cluster));
+        return balancer;
+    }
+
+    private static Interceptor setHeader(String name, String value) {
+        final var setHeader = new SetHeaderInterceptor();
+        setHeader.setFieldName(name);
+        setHeader.setValue(value);
+        return setHeader;
     }
 
     private static Interceptor serverName() {

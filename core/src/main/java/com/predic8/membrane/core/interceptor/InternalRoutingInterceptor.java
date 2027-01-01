@@ -275,7 +275,9 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             return service.getTargetURL();
         }
         if (service.getTarget().getHost() != null) {
-            return service.getTargetScheme() + "://" + service.getTarget().getHost() + ":" + service.getTarget().getPort() + exchange.getRequest().getUri();
+            // Without own ssl, the one of the calling API is used
+            final var scheme = exchange.getProperty(SSL_CONTEXT) != null ? "https" : "http";
+            return "%s://%s:%d%s".formatted(scheme, service.getTarget().getHost(), service.getTarget().getPort(), exchange.getRequest().getUri());
         }
         return "/";
     }
