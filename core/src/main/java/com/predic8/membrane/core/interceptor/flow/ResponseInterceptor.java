@@ -51,7 +51,7 @@ public class ResponseInterceptor extends AbstractFlowWithChildrenInterceptor {
                         recordAbort(exc, interceptor, RESPONSE);
                         return ABORT;
                     }
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     createProblemDetails(RESPONSE, interceptor, exc, e);
                     return ABORT;
                 }
