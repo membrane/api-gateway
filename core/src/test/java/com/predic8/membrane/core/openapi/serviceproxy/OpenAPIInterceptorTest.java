@@ -626,6 +626,24 @@ class OpenAPIInterceptorTest {
     }
 
     @Test
+    void manyValidationErrorsAreTruncated() throws Exception {
+        specCustomers.validateRequests = YES;
+        final var interceptor = new OpenAPIInterceptor(createProxy(router, specCustomers));
+        interceptor.init(router);
+        final var customer = new HashMap<String, Object>();
+        for (int i = 0; i < 1000; i++)
+            customer.put("unknown" + i, i);
+        final var exc = post("/customers").contentType(APPLICATION_JSON).body(convert2JSON(customer)).buildExchange();
+
+        assertEquals(RETURN, interceptor.handleRequest(exc));
+
+        assertEquals(400, exc.getResponse().getStatusCode());
+        final var validation = getMapFromResponse(exc).get("validation");
+        assertEquals(10, ((Map<?, ?>) validation.get("errors")).size());
+        assertEquals(true, validation.get("errorsTruncated"));
+    }
+
+    @Test
     void requestValidationErrorIsLoggedWithEscapedLineBreaks() throws Exception {
         specCustomers.validateRequests = YES;
         final var interceptor = new OpenAPIInterceptor(createProxy(router, specCustomers));

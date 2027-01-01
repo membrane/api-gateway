@@ -16,6 +16,12 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.SpecVersion;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import org.junit.jupiter.api.Test;
 
@@ -119,6 +125,26 @@ class RefSiblingsOAS31Test extends AbstractValidatorTest {
     void repeatedAssertionIsReportedOnce() {
         assertEquals(List.of("Required property city is missing."),
                 messages(validate("duplicateRequiredRef", Map.of("street", "Koblenzer Str. 65"))));
+    }
+
+    /**
+     * The JSON pointers of both properties look the same in the report, because long pointers are shortened there.
+     */
+    @Test
+    void errorsAtDifferentLongPointersAreBothReported() {
+        final var commonStart = "n".repeat(1000);
+        final var base = new ObjectSchema();
+        base.addPatternProperty("A$", new IntegerSchema());
+        final var schema = new Schema<>().$ref("#/components/schemas/Base").additionalProperties(new IntegerSchema());
+        schema.setSpecVersion(SpecVersion.V31);
+
+        final var errors = new SchemaValidator(new OpenAPI().components(new Components().addSchemas("Base", base)), schema)
+                .validate(new ValidationContext().entityType(BODY),
+                        JsonNodeFactory.instance.objectNode().put(commonStart + "A", "x").put(commonStart + "B", "x"));
+
+        // Base and the keywords next to the $ref both reject A, which is reported once
+        assertEquals(List.of("/" + commonStart + "A", "/" + commonStart + "B"),
+                errors.stream().map(e -> e.getContext().getJSONpointer()).toList());
     }
 
     /**

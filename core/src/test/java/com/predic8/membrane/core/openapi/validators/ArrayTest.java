@@ -16,18 +16,27 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.StreamReadConstraints;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.openapi.model.*;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import jakarta.mail.internet.ParseException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
 
 import java.util.*;
+import java.util.stream.LongStream;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.openapi.util.JsonTestUtil.*;
 import static java.lang.Boolean.*;
+import static java.time.Duration.ofSeconds;
 import static java.util.Collections.*;
+import static java.util.stream.Collectors.joining;
 import static org.junit.jupiter.api.Assertions.*;
 
 
@@ -111,6 +120,16 @@ public class ArrayTest extends AbstractValidatorTest {
         assertEquals("REQUEST/BODY#/min-max", e.getContext().getLocationForRequest());
     }
 
+    @Test
+    void itemsAreNotValidatedIfThereAreTooMany() {
+        final var schema = new ArraySchema().items(new IntegerSchema()).maxItems(2);
+
+        final var errors = new ArrayValidator(new OpenAPI(), schema)
+                .validate(new ValidationContext(), new ObjectMapper().valueToTree(List.of("a", "b", "c")));
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().getMessage().contains("maxItems"));
+    }
 
     @Test
     public void uniqueItemsInvalid() {
@@ -134,6 +153,45 @@ public class ArrayTest extends AbstractValidatorTest {
 
         ValidationErrors errors = validator.validate(Request.post().path("/array").body(mapToJson(m)));
         assertEquals(0, errors.size());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "[{\"a\":1,\"b\":2},{\"b\":2,\"a\":1}]|1",
+            "[[{\"a\":1,\"b\":2}],[{\"b\":2,\"a\":1}]]|1",
+            "[{\"a\":1},{\"a\":2}]|0",
+            "[[1,2],[2,1]]|0",
+            "[1,\"1\",true,\"true\",null,\"null\"]|0",
+            "[1e400,\"Infinity\"]|0",
+            "[-1e400,\"-Infinity\"]|0"})
+    void uniqueItemsComparesValues(String items, int expectedErrors) throws ParseException {
+        final var errors = validateUniqueItems(items);
+        assertEquals(expectedErrors, errors.size(), errors.toString());
+    }
+
+    /**
+     * The hash of a long is the xor of its halves, so all these numbers have the hash 0.
+     */
+    @Test
+    void uniqueItemsIsFastForItemsWithTheSameHash() {
+        final var items = LongStream.rangeClosed(1, 100_000).mapToObj(i -> Long.toString(i << 32 | i)).collect(joining(",", "[", "]"));
+
+        assertTimeoutPreemptively(ofSeconds(5), () -> assertEquals(0, validateUniqueItems(items).size()));
+    }
+
+    @Test
+    void uniqueItemsAcceptsItemsNestedDeeperThanTheDefaultLimitOfJackson() throws Exception {
+        final var mapper = new ObjectMapper(JsonFactory.builder()
+                .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(2000).build()).build());
+        final var items = mapper.readTree("[%s1%s,2]".formatted("[".repeat(1500), "]".repeat(1500)));
+        final var schema = new ArraySchema();
+        schema.setUniqueItems(true);
+
+        assertEquals(0, new ArrayValidator(new OpenAPI(), schema).validate(new ValidationContext(), items).size());
+    }
+
+    private ValidationErrors validateUniqueItems(String items) throws ParseException {
+        return validator.validate(Request.post().path("/array").mediaType(APPLICATION_JSON).body("{\"uniqueItems\":%s}".formatted(items)));
     }
 
     @Test

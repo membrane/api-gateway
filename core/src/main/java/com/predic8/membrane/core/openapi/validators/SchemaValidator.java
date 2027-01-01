@@ -159,20 +159,24 @@ public class SchemaValidator implements JsonSchemaValidator {
     private static @Nullable ValidationErrors notReportedYet(ValidationErrors reported, @Nullable ValidationErrors errors) {
         if (errors == null)
             return null;
-        var result = new ValidationErrors();
-        errors.getErrors().stream()
-                .filter(error -> reported.getErrors().stream().noneMatch(r -> isSame(r, error)))
-                .forEach(result::add);
-        return result;
+        return errors.filter(error -> reported.getErrors().stream().noneMatch(r -> isSame(r, error)));
     }
 
+    /**
+     * Compares the JSON pointers too, because a long pointer is shortened in the location.
+     */
     private static boolean isSame(ValidationError a, ValidationError b) {
         return Objects.equals(a.getMessage(), b.getMessage())
-               && Objects.equals(location(a), location(b));
+               && Objects.equals(location(a), location(b))
+               && Objects.equals(jsonPointer(a), jsonPointer(b));
     }
 
     private static @Nullable String location(ValidationError error) {
         return error.getContext() != null ? error.getContext().getLocationForRequest() : null;
+    }
+
+    private static @Nullable String jsonPointer(ValidationError error) {
+        return error.getContext() != null ? error.getContext().getJSONpointer() : null;
     }
 
     /**
