@@ -215,6 +215,13 @@ public class Target implements XMLSupport {
     }
 
     /**
+     * @return true if a port is configured, false if {@link #getPort()} is a default
+     */
+    public boolean hasPort() {
+        return port != -1;
+    }
+
+    /**
      * @description Port number of the target. Ignored when <code>url</code> is set.
      * @default 80, or 443 when the target uses TLS
      * @example 8080

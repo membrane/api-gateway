@@ -199,7 +199,7 @@ jobs:
           grep -q "up and running" run.log || { echo "::error::Membrane did not start"; exit 1; }
           [ "$rc" -eq 124 ] || { echo "::error::Membrane exited with status $rc before the test ended"; exit 1; }
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           # The publish job signs only packages built here, never reused ones.
           name: rpm-el${{ matrix.el }}-${{ steps.promote.outputs.promoted == 'true' && 'reused' || 'built' }}
@@ -232,7 +232,7 @@ jobs:
           curl -fsSL https://cli.github.com/packages/rpm/gh-cli.repo -o /etc/yum.repos.d/gh-cli.repo
           dnf -y -q install git createrepo_c rpm-sign gnupg2 gh
 
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         if: env.ACTION == 'publish'
         with:
           pattern: rpm-el*
