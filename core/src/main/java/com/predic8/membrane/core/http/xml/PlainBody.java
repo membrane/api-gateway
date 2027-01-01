@@ -35,12 +35,23 @@ public class PlainBody extends AbstractXmlElement {
 		out.writeAttribute("type", "plain");
 
 		try {
-			out.writeCData(new String(body.getContent(), charset));
+			writeCData(out, new String(body.getContent(), charset));
 		} catch (Exception e) {
 			out.writeStartElement("error");
 			out.writeCharacters(e.getMessage());
 			out.writeEndElement();
 		}
+	}
+
+	/** Splits the text at "]]>", which would end the CDATA section. The JDK's writer does not do that. */
+	private static void writeCData(XMLStreamWriter out, String text) throws XMLStreamException {
+		int start = 0;
+		int end;
+		while ((end = text.indexOf("]]>", start)) != -1) {
+			out.writeCData(text.substring(start, end + 2));
+			start = end + 2;
+		}
+		out.writeCData(text.substring(start));
 	}
 
 }
