@@ -118,10 +118,7 @@ public class MemcachedSessionManager extends SessionManager {
 
     @Override
     public List<String> getInvalidCookies(Exchange exc, String validCookie) {
-        return getCookieHeaderFields(exc).stream()
-                .map(HeaderField::getValue)
-                .flatMap(s -> Arrays.stream(s.split(";")))
-                .map(String::trim)
+        return getCookies(exc)
                 .map(this::getKeyOfCookie)
                 .filter(value -> isInvalidCookie(value, validCookie))
                 .toList();

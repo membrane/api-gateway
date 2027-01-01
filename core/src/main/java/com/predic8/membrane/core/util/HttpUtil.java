@@ -45,6 +45,22 @@ public class HttpUtil {
 	}
 
 	/**
+	 * Whether the character is an RFC 9110 &sect;5.6.2 tchar, the character a token such as a field
+	 * name or a method is made of.
+	 */
+	public static boolean isTchar(int c) {
+		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+			   || "!#$%&'*+-.^_`|~".indexOf(c) >= 0;
+	}
+
+	/**
+	 * Whether the string is an RFC 9110 &sect;5.6.2 token: one or more {@link #isTchar(int) tchars}.
+	 */
+	public static boolean isToken(String s) {
+		return !s.isEmpty() && s.chars().allMatch(HttpUtil::isTchar);
+	}
+
+	/**
 	 * Take out the last entry added by Membrane.
 	 */
 	public static List<String> getForwardedForList(Exchange exc) {

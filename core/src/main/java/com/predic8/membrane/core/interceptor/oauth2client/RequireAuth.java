@@ -59,16 +59,19 @@ public class RequireAuth extends AbstractInterceptor {
 
     @Override
     public Outcome handleRequest(Exchange exc) {
-        if (!isBearer(exc.getRequest().getHeader())) {
+        if (isBearer(exc.getRequest().getHeader())) {
+            oauth2.removeCookiesFromRequest(exc);
+        } else {
             if (errorStatus != null)
                 exc.setProperty(ERROR_STATUS, errorStatus);
             exc.setProperty(EXPECTED_AUDIENCE, expectedAud);
             exc.setProperty(WANTED_SCOPE, scope);
             var outcome = oauth2.handleRequest(exc);
             if (outcome != Outcome.CONTINUE) {
-                if (!required)
-                    return Outcome.CONTINUE;
-                return outcome;
+                if (required)
+                    return outcome;
+                oauth2.removeCookiesFromRequest(exc);
+                return Outcome.CONTINUE;
             }
         }
 
