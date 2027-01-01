@@ -17,10 +17,14 @@ import com.fasterxml.jackson.core.*;
 import com.predic8.membrane.core.config.*;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.util.json.JsonReadLimits;
+import org.w3c.dom.*;
 
+import javax.xml.parsers.*;
 import javax.xml.stream.*;
 import java.io.*;
 import java.util.*;
+
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 class JSONBody extends AbstractXmlElement {
 
@@ -35,6 +39,7 @@ class JSONBody extends AbstractXmlElement {
 		out.writeAttribute("type", "json");
 		try (final var body = msg.getBodyAsStreamDecoded();
 			 final var jp = JsonReadLimits.jsonFactory().createParser(body)) {
+			final var names = newDocument();
 			final List<String> stack = new ArrayList<>();
 			String name = "root";
 			OUTER:
@@ -55,7 +60,7 @@ class JSONBody extends AbstractXmlElement {
 							break OUTER;
 						break;
 					case FIELD_NAME:
-						name = jp.getCurrentName();
+						name = elementName(names, jp.getCurrentName());
 						break;
 					case START_ARRAY:
 						if (name != null) {
@@ -105,5 +110,28 @@ class JSONBody extends AbstractXmlElement {
 			throw new RuntimeException(e);
 		}
     }
+
+	/**
+	 * The writer does not check the name, so the document would not be well-formed or have another structure.
+	 * createElement accepts the same names as the JDK's parser, but also names with a colon.
+	 */
+	private static String elementName(Document names, String fieldName) throws XMLStreamException {
+		try {
+			if (fieldName.indexOf(':') == -1)
+				return names.createElement(fieldName).getTagName();
+		} catch (DOMException ignored) {
+			// not an XML name
+		}
+		throw new XMLStreamException("JSON field name \"%s\" cannot be used as the name of an XML element."
+				.formatted(escapeControlCharsForLog(fieldName)));
+	}
+
+	private static Document newDocument() throws XMLStreamException {
+		try {
+			return DocumentBuilderFactory.newDefaultInstance().newDocumentBuilder().newDocument();
+		} catch (ParserConfigurationException e) {
+			throw new XMLStreamException(e);
+		}
+	}
 
 }

@@ -20,10 +20,14 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
+import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -75,6 +79,54 @@ class ChunkedBodyStickyErrorTest {
         assertThrows(IOException.class, in::read); // InputStream contract is preserved
         assertTrue(body.hasFailed());
         assertFalse(body.isRead());
+    }
+
+    /**
+     * The Error comes after the size of the chunk was read, so the decoder cannot continue from there.
+     */
+    @Test
+    void errorInsideAChunkIsNotReadOn() {
+        final var error = new Error("boom");
+        final var in = failOnceAfter("5\r\n", "hello\r\n0\r\n\r\n", error);
+        final var body = new ChunkedBody(in);
+
+        assertSame(error, assertThrows(Error.class, body::read));
+        body.discard();
+
+        assertTrue(body.hasFailed());
+        assertSame(error, getRootCause(body.getObservedException())); // not a follow-up error from reading on
+    }
+
+    private static InputStream failOnceAfter(final String start, final String rest, final Error error) {
+        return new SequenceInputStream(Collections.enumeration(List.of(
+                new ByteArrayInputStream(start.getBytes()),
+                new InputStream() {
+                    private boolean failed;
+
+                    @Override
+                    public int read() {
+                        if (failed)
+                            return -1;
+                        failed = true;
+                        throw error;
+                    }
+                },
+                new ByteArrayInputStream(rest.getBytes()))));
+    }
+
+    @Test
+    void errorInTheLazyStreamIsRecorded() throws IOException {
+        final var error = new Error("boom");
+        final var dead = new ThrowingInputStream("7\r\npartial\r\n".getBytes(), error);
+        final var body = new ChunkedBody(dead);
+        final var in = body.getContentAsStream();
+        in.readNBytes(7);
+
+        assertSame(error, assertThrows(Error.class, in::read));
+
+        assertTrue(body.hasFailed());
+        assertThrows(ReadingBodyException.class, body::read);
+        assertEquals(0, dead.getReadCallsAfterFailure());
     }
 
     @Test

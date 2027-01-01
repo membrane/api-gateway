@@ -178,6 +178,8 @@ public class MultipartFormDataValidator {
         var patterns = compilePatternProperties(schema);
 
         for (var entry : parts.entrySet()) {
+            if (err.isTruncated())
+                break;
             var name = entry.getKey();
             int errorsBeforeField = err.size();
 
@@ -203,16 +205,20 @@ public class MultipartFormDataValidator {
                 err.add(partCtx, "Multipart property '%s' has incompatible array and non-array schemas.".formatted(name));
                 continue;
             }
-            if (array)
+            var occurrences = entry.getValue();
+            if (array) {
                 for (var candidate : resolvedSchemas)
-                    err.add(validateArrayCardinality(partCtx, candidate, entry.getValue().size()));
+                    err.add(validateArrayCardinality(partCtx, candidate, occurrences.size()));
+                // Like in ArrayValidator, the items of an array that is too long are not validated
+                if (resolvedSchemas.stream().anyMatch(s -> exceedsMaxItems(s, occurrences.size())))
+                    continue;
+            }
 
             // A field name may occur multiple times (array items / multi-file fields), so validate every occurrence.
-            var occurrences = entry.getValue();
             // One array per schema: an XML conversion keeps only the content its schema declares.
             final var reconstructed = schemas.stream().map(s -> JsonNodeFactory.instance.arrayNode()).toList();
             boolean canReconstruct = array && repeatedItems;
-            for (int i = 0; i < occurrences.size(); i++) {
+            for (int i = 0; i < occurrences.size() && !err.isTruncated(); i++) {
                 var part = occurrences.get(i);
 
                 // If the part carries an explicit Content-Type it must conform to the declared
@@ -384,9 +390,14 @@ public class MultipartFormDataValidator {
         var err = new ValidationErrors();
         if (arraySchema.getMinItems() != null && count < arraySchema.getMinItems())
             err.add(ctx, "Array has %d items. This is less than minItems of %d.".formatted(count, arraySchema.getMinItems()));
-        if (arraySchema.getMaxItems() != null && count > arraySchema.getMaxItems())
+        if (exceedsMaxItems(arraySchema, count))
             err.add(ctx, "Array has %d items. This is more than maxItems of %d.".formatted(count, arraySchema.getMaxItems()));
         return err;
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static boolean exceedsMaxItems(Schema arraySchema, int count) {
+        return arraySchema.getMaxItems() != null && count > arraySchema.getMaxItems();
     }
 
     private ValidationErrors validateEncodingContentType(ValidationContext ctx, String name, FormPart part, Map<String, Encoding> encodings) {

@@ -56,6 +56,27 @@ public class URLParamUtilTest {
     }
 
     @Test
+    void queryAndFormParamsAreMerged() throws Exception {
+        final var exc = new Request.Builder().post("/dummy?a=1&b=2").body("a=3&c=4").header(CONTENT_TYPE, APPLICATION_X_WWW_FORM_URLENCODED).buildExchange();
+        assertEquals(Map.of("a", List.of("1", "3"), "b", List.of("2"), "c", List.of("4")), getQueryAndFormParams(new URIFactory(), exc));
+    }
+
+    @Test
+    void queryAndFormParamsReadABodyWithoutContentTypeIfItIsAForm() throws Exception {
+        final var form = new Request.Builder().post("/dummy?a=1").body("a=3").buildExchange();
+        assertEquals(Map.of("a", List.of("1", "3")), getQueryAndFormParams(new URIFactory(), form));
+
+        final var other = new Request.Builder().post("/dummy?a=1").body("a=3&b=50% off").buildExchange();
+        assertEquals(Map.of("a", List.of("1")), getQueryAndFormParams(new URIFactory(), other));
+    }
+
+    @Test
+    void queryAndFormParamsIgnoreOtherBodies() throws Exception {
+        final var exc = new Request.Builder().post("/dummy?a=1").body("a=3").header(CONTENT_TYPE, TEXT_PLAIN).buildExchange();
+        assertEquals(Map.of("a", List.of("1")), getQueryAndFormParams(new URIFactory(), exc));
+    }
+
+    @Test
     void testGetParams() throws Exception {
         Map<String, String> params = getParams(new URIFactory(), excNormal, ERROR);
         assertEquals(3, params.size());

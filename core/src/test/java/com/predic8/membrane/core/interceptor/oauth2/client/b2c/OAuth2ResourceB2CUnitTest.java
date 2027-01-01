@@ -37,6 +37,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static com.predic8.membrane.core.interceptor.oauth2client.CookieOriginialExchangeStore.ORIGINAL_REQUEST_PREFIX;
 import static com.predic8.membrane.core.http.Header.SET_COOKIE;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.oauth2.client.b2c.MockAuthorizationServer.SERVER_PORT;
@@ -414,6 +415,53 @@ public abstract class OAuth2ResourceB2CUnitTest extends OAuth2ResourceB2CTestSet
         assertEquals("OK", exc.getResponse().getStatusMessage());
         res = om.readValue(exc.getResponse().getBodyAsStringDecoded(), Map.class);
         assertTrue(((String)res.get("accessToken")).startsWith("eyJ"));
+    }
+
+    @Test
+    void sessionCookieIsNotForwarded() throws Exception {
+        // the request that was sent before the login and is continued after it
+        assertNoSessionCookie(getForwardedCookies(browser.apply(withAppCookie("/init"))));
+
+        for (final var path : List.of("/init", "/api/", "/api-no-auth-needed/", "/api-no-redirect/"))
+            assertEquals("theme=dark", getForwardedCookies(browser.applyWithoutRedirect(withAppCookie(path))), path);
+
+        assertEquals(1, browser.getCookieCount(), "the browser has to keep exactly the cookie of the current session");
+        assertTrue(browser.apply(get(tc.getClientAddress() + "/is-logged-in")).getResponse().getBodyAsStringDecoded().contains("true"));
+    }
+
+    @Test
+    void sessionCookieIsNotForwardedBeforeLogin() throws Exception {
+        assertEquals(302, browser.applyWithoutRedirect(get(tc.getClientAddress() + "/init")).getResponse().getStatusCode());
+        assertFalse(browser.getCookiesText().isEmpty());
+
+        final var forwarded = getForwardedCookies(browser.applyWithoutRedirect(withAppCookie("/api-no-auth-needed/")));
+
+        assertNoSessionCookie(forwarded);
+        assertTrue(forwarded.contains("theme=dark"));
+    }
+
+    @Test
+    void sessionCookieIsNotForwardedWithBearerToken() throws Exception {
+        final var accessToken = getAccessToken(browser.apply(get(tc.getClientAddress() + "/api/")));
+
+        assertEquals("theme=dark", getForwardedCookies(browser.applyWithoutRedirect(
+                withAppCookie("/api/").header("Authorization", "Bearer " + accessToken))));
+    }
+
+    /**
+     * The value of every session cookie is "true". The cookies with the original requests are URL encoded.
+     */
+    private static void assertNoSessionCookie(String cookies) {
+        assertFalse(cookies != null && (cookies.contains("=true") || cookies.contains("%3Dtrue") || cookies.contains(ORIGINAL_REQUEST_PREFIX)), cookies);
+    }
+
+    private Request.Builder withAppCookie(String path) throws URISyntaxException {
+        return get(tc.getClientAddress() + path).header("Cookie", "theme=dark");
+    }
+
+    private String getForwardedCookies(Exchange exc) throws Exception {
+        assertEquals(200, exc.getResponse().getStatusCode());
+        return (String) om.readValue(exc.getResponse().getBodyAsStringDecoded(), Map.class).get("cookie");
     }
 
     @Test

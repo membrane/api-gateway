@@ -25,6 +25,7 @@ import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.*;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.shorten;
 import static com.predic8.membrane.core.util.json.JsonUtil.escapeJsonPointerSegment;
 import static java.util.stream.Collectors.toUnmodifiableSet;
 
@@ -188,7 +189,7 @@ public class ValidationContext {
             sb.append(validatedEntityType.name());
             if (!jsonPointer.isEmpty()) {
                 sb.append("#");
-                sb.append(getJSONpointer());
+                sb.append(shorten(getJSONpointer()));
             }
         }
 

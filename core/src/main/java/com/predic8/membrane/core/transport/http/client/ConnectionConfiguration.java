@@ -94,6 +94,15 @@ public class ConnectionConfiguration {
 		this.soTimeout = soTimeout;
 	}
 
+	ConnectionConfiguration withSoTimeout(int soTimeout) {
+		final var copy = new ConnectionConfiguration();
+		copy.keepAliveTimeout = keepAliveTimeout;
+		copy.connectTimeout = connectTimeout;
+		copy.soTimeout = soTimeout;
+		copy.localAddr = localAddr;
+		return copy;
+	}
+
 	public String getLocalAddr() {
 		return localAddr;
 	}

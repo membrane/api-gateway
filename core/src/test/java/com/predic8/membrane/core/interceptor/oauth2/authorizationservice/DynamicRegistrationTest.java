@@ -21,7 +21,9 @@ import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.transport.http.*;
+import com.predic8.membrane.core.transport.http.client.*;
 import org.junit.jupiter.api.*;
+import org.mockito.*;
 
 import java.util.*;
 import java.util.concurrent.atomic.*;
@@ -36,6 +38,7 @@ import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class DynamicRegistrationTest {
 
@@ -108,6 +111,44 @@ class DynamicRegistrationTest {
 
 		assertEquals("abc", client.getClientId());
 		assertEquals("secret", client.getClientSecret());
+	}
+
+	/**
+	 * Logins wait for the registration, so it must not wait forever for an authorization server that does not answer.
+	 */
+	@Test
+	void hasAReadTimeoutByDefault() {
+		assertEquals(30_000, getUsedClientConfiguration(null).getConnection().getSoTimeout());
+
+		final var config = new HttpClientConfiguration();
+		config.setAdjustHostHeader(false);
+		final var used = getUsedClientConfiguration(config);
+		assertEquals(30_000, used.getConnection().getSoTimeout());
+		assertFalse(used.isAdjustHostHeader());
+		assertEquals(0, config.getConnection().getSoTimeout(), "other elements can use the same configuration");
+	}
+
+	@Test
+	void configuredReadTimeoutIsKept() {
+		final var config = new HttpClientConfiguration();
+		config.getConnection().setSoTimeout(1234);
+
+		assertSame(config, getUsedClientConfiguration(config));
+	}
+
+	private static HttpClientConfiguration getUsedClientConfiguration(HttpClientConfiguration config) {
+		final var factory = mock(HttpClientFactory.class);
+		final var router = mock(Router.class);
+		when(router.getHttpClientFactory()).thenReturn(factory);
+		when(router.getConfiguration()).thenReturn(new Configuration());
+		final var registration = new DynamicRegistration();
+		registration.setHttpClientConfiguration(config);
+
+		registration.init(router);
+
+		final var used = ArgumentCaptor.forClass(HttpClientConfiguration.class);
+		verify(factory).createClient(used.capture());
+		return used.getValue();
 	}
 
 	@Test

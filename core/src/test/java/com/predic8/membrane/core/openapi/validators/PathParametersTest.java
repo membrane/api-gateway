@@ -190,9 +190,17 @@ protected String getOpenAPIFileName() {
     }
 
     @Test
-    void referencedArrayOfStringsInvalid() {
+    void referencedArrayOfStringsInvalidItem() {
+        final var errors = validator.validate(delete().path("/v1/referenced-arrays/a,abcd"));
+        assertEquals(1, errors.size(), errors.toString());
+        assertEquals("/1", errors.getFirst().getContext().getJSONpointer());
+    }
+
+    @Test
+    void referencedArrayOfStringsTooManyItems() {
         final var errors = validator.validate(delete().path("/v1/referenced-arrays/a,b,abcd"));
-        assertEquals(2, errors.size(), errors.toString());
+        assertEquals(1, errors.size(), errors.toString());
+        assertTrue(errors.getFirst().getMessage().contains("maxItems"), errors.toString());
     }
 
     @ParameterizedTest

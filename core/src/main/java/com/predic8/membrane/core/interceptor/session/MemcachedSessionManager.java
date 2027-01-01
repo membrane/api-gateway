@@ -18,7 +18,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
-import com.predic8.membrane.core.http.HeaderField;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.util.MemcachedConnector;
 import net.rubyeye.xmemcached.GetsResponse;
@@ -199,10 +198,7 @@ public class MemcachedSessionManager extends SessionManager {
 
     @Override
     public List<String> getInvalidCookies(Exchange exc, String validCookie) {
-        return getCookieHeaderFields(exc).stream()
-                .map(HeaderField::getValue)
-                .flatMap(s -> Arrays.stream(s.split(";")))
-                .map(String::trim)
+        return getCookies(exc)
                 .map(this::getKeyOfCookie)
                 .filter(value -> isInvalidCookie(value, validCookie))
                 .toList();

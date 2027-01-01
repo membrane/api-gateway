@@ -15,6 +15,7 @@
 package com.predic8.membrane.core.util;
 
 import com.predic8.membrane.core.exchange.*;
+import com.predic8.membrane.core.http.Request;
 import org.slf4j.*;
 
 import java.io.*;
@@ -55,6 +56,48 @@ public class URLParamUtil {
             return emptyMap();
 
         return parseQueryString(getParametersString(uriFactory, exc, uri), duplicateKeyOrInvalidFormStrategy);
+    }
+
+    /**
+     * Returns the parameters of the query string and of the form body. {@link #getParams(URIFactory, Exchange)} reads
+     * the form body only if the URI has no query. A caller that checks the parameters before they reach the backend
+     * needs both, as the backend may read either. A body without a Content-Type is read as a form as well, as some
+     * backends do, unless it does not parse as one.
+     *
+     * @return all values of each parameter, those of the query first
+     * @throws IllegalArgumentException if the query string or the form contains invalid percent-encoding
+     */
+    public static Map<String, List<String>> getQueryAndFormParams(URIFactory uriFactory, Exchange exc) throws URISyntaxException {
+        final var params = parseQueryString(getUri(uriFactory, exc.getRequest().getUri()).getRawQuery());
+        getFormParams(exc.getRequest())
+                .forEach((name, values) -> params.computeIfAbsent(name, k -> new ArrayList<>()).addAll(values));
+        return params;
+    }
+
+    /**
+     * Returns the parameters of the form body only, see {@link #getQueryAndFormParams(URIFactory, Exchange)}.
+     *
+     * @return all values of each parameter, empty if the body is not an urlencoded form
+     * @throws IllegalArgumentException if the form contains invalid percent-encoding
+     */
+    public static Map<String, List<String>> getFormParams(Request request) {
+        if (request.isBodyEmpty())
+            return emptyMap();
+
+        final var contentType = request.getHeader().getContentType();
+        // hasNoFormParams() misses a form whose Content-Type has a parameter that does not parse
+        if (hasMediaType(APPLICATION_X_WWW_FORM_URLENCODED, contentType))
+            return parseQueryString(request.getBodyAsStringDecoded());
+        if (contentType != null)
+            return emptyMap();
+
+        final var body = request.getBodyAsStringDecoded();
+        try {
+            return parseQueryString(body);
+        } catch (IllegalArgumentException e) {
+            log.debug("Body without Content-Type is not a form: {}", e.getMessage());
+            return emptyMap();
+        }
     }
 
     /**

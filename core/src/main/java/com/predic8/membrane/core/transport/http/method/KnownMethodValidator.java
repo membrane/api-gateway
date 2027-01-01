@@ -40,7 +40,7 @@ public class KnownMethodValidator extends AbstractMethodValidator {
     /**
      * The set of methods named by the {@code METHOD_*} constants in {@link Request}.
      */
-    private static final Set<String> KNOWN_METHODS = ImmutableSet.of(
+    public static final Set<String> KNOWN_METHODS = ImmutableSet.of(
             METHOD_GET, METHOD_QUERY, METHOD_POST, METHOD_PUT, METHOD_PATCH,
             METHOD_DELETE, METHOD_HEAD, METHOD_OPTIONS, METHOD_CONNECT,
             METHOD_TRACE);

@@ -17,14 +17,25 @@
 package com.predic8.membrane.core.openapi.validators;
 
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static com.predic8.membrane.core.openapi.util.Utils.setFieldIfNotNull;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.Direction.REQUEST;
 
+/**
+ * Keeps the first {@link #MAX_ERRORS} errors. Further errors are dropped, see {@link #isTruncated()}.
+ */
 public class ValidationErrors {
 
+    /**
+     * Limits the work and the size of the report for a message with many violations.
+     */
+    static final int MAX_ERRORS = 10;
+
     private final List<ValidationError> errors = new ArrayList<>();
+
+    private boolean truncated;
 
     public enum Direction { REQUEST, RESPONSE }
 
@@ -45,29 +56,51 @@ public class ValidationErrors {
     }
 
     public ValidationErrors add(ValidationError error) {
-        if (error != null)
+        if (error == null)
+            return this;
+        if (errors.size() < MAX_ERRORS)
             errors.add(error);
+        else
+            truncated = true;
         return this;
     }
 
     public void add(List<ValidationError> errors) {
-        this.errors.addAll(errors);
+        errors.forEach(this::add);
     }
 
     public ValidationErrors add(ValidationErrors ve) {
-        if (ve != null)
-            this.errors.addAll(ve.errors);
+        if (ve == null)
+            return this;
+        add(ve.errors);
+        truncated |= ve.truncated;
         return this;
     }
 
     public ValidationErrors add(ValidationContext ctx, String message) {
-        errors.add(new ValidationError(ctx, message));
-        return this;
+        return add(new ValidationError(ctx, message));
     }
 
     public ValidationErrors add(ValidationContext ctx, MaskableMessage message) {
-        errors.add(new ValidationError(ctx, message));
-        return this;
+        return add(new ValidationError(ctx, message));
+    }
+
+    /**
+     * @return whether there were more errors than are kept. Validators can stop then, because further errors would be
+     * dropped.
+     */
+    public boolean isTruncated() {
+        return truncated;
+    }
+
+    /**
+     * @return the errors that match the predicate, truncated if these errors are
+     */
+    ValidationErrors filter(Predicate<ValidationError> predicate) {
+        final var result = new ValidationErrors();
+        result.add(errors.stream().filter(predicate).toList());
+        result.truncated = truncated;
+        return result;
     }
 
     public int size() {
@@ -115,6 +148,8 @@ public class ValidationErrors {
         setFieldIfNotNull(root, "parameter", ctx.getParameter());
         setFieldIfNotNull(root, "schemaType", ctx.getSchemaType());
         root.put("errors", m);
+        if (truncated)
+            root.put("errorsTruncated", true);
         return root;
     }
 
@@ -150,6 +185,6 @@ public class ValidationErrors {
     public String toString(boolean maskValues) {
         StringJoiner joiner = new StringJoiner(", ", "[", "]");
         errors.forEach(ve -> joiner.add(ve.toString(maskValues)));
-        return "ValidationErrors{errors=" + joiner + '}';
+        return "ValidationErrors{errors=" + joiner + (truncated ? ", truncated" : "") + '}';
     }
 }
