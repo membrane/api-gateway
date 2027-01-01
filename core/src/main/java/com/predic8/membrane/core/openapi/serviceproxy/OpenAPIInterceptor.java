@@ -414,11 +414,26 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
             return;
 
         exc.getDestinations().clear();
+        final var httpsHosts = new HashSet<String>();
         absoluteServers.forEach(server -> {
             URL url = getServerUrlFromOpenAPI( server);
-            exc.setProperty(SNI_SERVER_NAME, url.getHost());
+            if ("https".equals(url.getProtocol()))
+                httpsHosts.add(url.getHost().toLowerCase(Locale.ROOT));
             exc.getDestinations().add(getUrlWithoutPath(url) + exc.getRequest().getUri());
         });
+        setServerNameForSNI(exc, httpsHosts);
+    }
+
+    /**
+     * With https servers on different hosts, each connection has to send its own host, which is the default without the
+     * property. A single host is kept as SNI even if the flow chooses another destination: a backend that is called by
+     * its IP address or internal name may have a certificate for the host in the OpenAPI only. The host of a http server
+     * says nothing about a certificate.
+     */
+    private static void setServerNameForSNI(Exchange exc, Set<String> httpsHosts) {
+        if (httpsHosts.size() != 1 || exc.getProperty(SNI_SERVER_NAME) != null) // already set: serverName of the target
+            return;
+        exc.setProperty(SNI_SERVER_NAME, httpsHosts.iterator().next());
     }
 
     private static URL getServerUrlFromOpenAPI( Server server) {
