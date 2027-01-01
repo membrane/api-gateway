@@ -28,6 +28,7 @@ import com.predic8.membrane.core.transport.http.*;
 import com.predic8.membrane.core.transport.http.client.*;
 import com.predic8.membrane.core.transport.ssl.*;
 import com.predic8.membrane.core.util.BeanDefinitionBasePathUtil;
+import com.predic8.membrane.core.util.ConfigurationException;
 import jakarta.mail.internet.*;
 import org.jose4j.jwt.*;
 import org.jose4j.lang.*;
@@ -37,6 +38,7 @@ import javax.annotation.*;
 import javax.annotation.concurrent.*;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.predic8.membrane.annot.Constants.*;
 import static com.predic8.membrane.core.http.Header.*;
@@ -45,6 +47,8 @@ import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.http.Response.*;
 import static com.predic8.membrane.core.interceptor.oauth2.OAuth2TokenBody.*;
 import static com.predic8.membrane.core.interceptor.oauth2client.rf.JsonUtils.isJson;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
+import static java.util.Locale.ROOT;
 import static org.apache.commons.codec.binary.Base64.*;
 
 public abstract class AuthorizationService {
@@ -84,6 +88,7 @@ public abstract class AuthorizationService {
     private SSLParser sslParser;
     private SSLContext sslContext;
     private boolean useJWTForClientAuth;
+    private final AtomicBoolean warnedAboutMissingTls = new AtomicBoolean();
     private final LogHelper logHelper = new LogHelper();
     private ClientAuthorization clientAuthorization = ClientAuthorization.CLIENT_SECRET_BASIC;
 
@@ -222,11 +227,58 @@ public abstract class AuthorizationService {
 
     public Response doRequest(Exchange e) throws Exception {
         logHelper.handleRequest(e);
-        if (sslContext != null)
+        if (sslContext != null) {
+            checkTlsIsUsed(e);
             e.setProperty(Exchange.SSL_CONTEXT, sslContext);
+        }
         getHttpClient().call(e);
         logHelper.handleResponse(e);
         return e.getResponse();
+    }
+
+    /**
+     * The endpoints can come from the discovery document, so they are checked when they are called.
+     */
+    private void checkTlsIsUsed(Exchange exc) {
+        if (!isUseJWTForClientAuth()) {
+            try {
+                rejectCallWithoutTls(exc);
+            } catch (ConfigurationException e) {
+                log.error(e.getMessage()); // Some callers, e.g. idTokenIsValid(), drop the exception
+                throw e;
+            }
+            return;
+        }
+        // The key in ssl also signs the JWT, so ssl does not have to mean that the endpoint uses TLS
+        findDestinationWithoutTls(exc).ifPresent(url -> {
+            if (warnedAboutMissingTls.compareAndSet(false, true))
+                log.warn("The authorization service has ssl settings, but its endpoint {} is called without TLS, because it starts with http://.",
+                        withoutQuery(url));
+        });
+    }
+
+    /**
+     * An http:// URL is called without TLS, also if ssl is configured. Credentials must not be sent that way unnoticed.
+     */
+    static void rejectCallWithoutTls(Exchange exc) {
+        findDestinationWithoutTls(exc).ifPresent(url -> {
+            throw new ConfigurationException("""
+                    The authorization service or its registration has ssl settings, but the endpoint %s starts with http://.
+
+                    An http:// URL is called without TLS. Use https:// for the endpoint, or remove ssl. The endpoint can come from the discovery document of the authorization server.
+                    """.formatted(withoutQuery(url)));
+        });
+    }
+
+    private static Optional<String> findDestinationWithoutTls(Exchange exc) {
+        return exc.getDestinations().stream().filter(url -> url.toLowerCase(ROOT).startsWith("http://")).findFirst();
+    }
+
+    /**
+     * For messages: the query can contain secrets.
+     */
+    private static String withoutQuery(String url) {
+        return escapeControlCharsForLog(url.split("\\?", 2)[0]);
     }
 
     public SSLParser getSslParser() {

@@ -14,9 +14,11 @@
 
 package com.predic8.membrane.core.interceptor.oauth2.authorizationservice;
 
+import com.predic8.membrane.core.config.security.*;
 import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.interceptor.*;
 import com.predic8.membrane.core.proxies.*;
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.router.*;
 import com.predic8.membrane.core.transport.http.*;
 import org.junit.jupiter.api.*;
@@ -171,5 +173,39 @@ class DynamicRegistrationTest {
 		});
 
 		assertThrows(RuntimeException.class, () -> retrieve(registration));
+	}
+
+	/**
+	 * An http:// URL is called without TLS, so the client secret would be sent in clear text.
+	 */
+	@Test
+	void anHttpEndpointIsRejectedIfSslIsConfigured() {
+		final var registration = new DynamicRegistration();
+		registration.setSslParser(new SSLParser());
+		registration.init(router);
+
+		assertThrows(ConfigurationException.class, () -> retrieve(registration));
+		assertThrows(ConfigurationException.class, () -> registration.registerWithCallbackAt(List.of("http://localhost/callback"), backendUrl));
+		assertTrue(backendConnections.isEmpty());
+	}
+
+	/**
+	 * The flow can change the destination, so it is checked after the flow.
+	 */
+	@Test
+	void anHttpDestinationSetByTheFlowIsRejectedIfSslIsConfigured() {
+		final var registration = new DynamicRegistration();
+		registration.setSslParser(new SSLParser());
+		registration.setFlow(List.of(new AbstractInterceptor() {
+			@Override
+			public Outcome handleRequest(Exchange exc) {
+				exc.setDestinations(List.of(backendUrl));
+				return CONTINUE;
+			}
+		}));
+		registration.init(router);
+
+		assertThrows(ConfigurationException.class, () -> retrieve(registration, "https://localhost:1/"));
+		assertTrue(backendConnections.isEmpty());
 	}
 }
