@@ -32,6 +32,7 @@ import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.TestRouter;
+import com.predic8.membrane.core.transport.ssl.StaticSSLContext;
 import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.wsdl.parser.Definitions;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,7 @@ import java.util.stream.Stream;
 
 import static com.predic8.membrane.annot.Constants.SOAP11_NS;
 import static com.predic8.membrane.annot.Constants.SOAP12_NS;
+import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
 import static com.predic8.membrane.core.http.Header.CONTENT_LENGTH;
 import static com.predic8.membrane.core.http.Header.SOAP_ACTION;
 import static com.predic8.membrane.core.http.MimeType.*;
@@ -932,6 +934,21 @@ class Wsdl2OpenapiInterceptorTest {
         assertEquals(List.of(expected), getCityDestinations("classpath:/ws/cities.wsdl", new Target(host, port)));
     }
 
+    /**
+     * An API called with internal:// uses the ssl of its caller, if its own target has none.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "-1,   https://backend:443/services/cities",
+            "80,   https://backend:80/services/cities",
+            "8443, https://backend:8443/services/cities"
+    })
+    void theDefaultPortIsTheOneOfTlsIfTheCallerUsesTls(int port, String expected) throws Exception {
+        final var exc = new Exchange(null);
+        exc.setProperty(SSL_CONTEXT, new StaticSSLContext(clientSsl(), new ResolverMap(), null));
+        assertEquals(List.of(expected), getCityDestinations("classpath:/ws/cities.wsdl", new Target("backend", port), exc));
+    }
+
     @Test
     void urlOfTheTargetWinsOverItsHost() throws Exception {
         final var target = new Target("ignored", 8080);
@@ -1286,12 +1303,15 @@ class Wsdl2OpenapiInterceptorTest {
 
     /** Runs a getCity request through handleRequest and returns where it is sent to. */
     private static List<String> getCityDestinations(String wsdl, Target target) throws Exception {
+        return getCityDestinations(wsdl, target, new Exchange(null));
+    }
+
+    private static List<String> getCityDestinations(String wsdl, Target target, Exchange exc) throws Exception {
         final var interceptor = wsdl2openapi(wsdl);
         final var proxy = apiProxyWith(interceptor);
         proxy.setTarget(target);
         interceptor.init(new DummyTestRouter(), proxy);
 
-        final var exc = new Exchange(null);
         exc.setRequest(new Request.Builder().post("/get-city").body("{\"name\":\"Bonn\"}").build());
         assertEquals(Outcome.CONTINUE, interceptor.handleRequest(exc));
         return exc.getDestinations();

@@ -92,7 +92,7 @@ import static org.w3c.dom.DOMException.INVALID_CHARACTER_ERR;
  * </p>
  * <p>
  * The service is called at the address in the WSDL, unless the <i>target</i> of the API names another
- * backend. If the target has a host and port, only the path is taken from the address in the WSDL.
+ * backend. If the target has a host, only the path is taken from the address in the WSDL.
  * </p>
  * <p>
  * The generated OpenAPI document's title is the enclosing <i>api</i>'s <code>name</code>.
@@ -714,9 +714,11 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         if (wsdlServicePath == null) {
             return wsdlServiceAddress;
         }
-        // Not the scheme of the api: one called by another api can use the ssl of its caller
-        final var scheme = exc.getProperty(SSL_CONTEXT) != null ? "https" : "http";
-        return new URL(scheme, apiProxy.getTargetHost(), apiProxy.getTargetPort(), wsdlServicePath).toString();
+        // Not the scheme and default port of the target: an api called by another api can use the ssl of its caller
+        final var useTls = exc.getProperty(SSL_CONTEXT) != null;
+        final var defaultPort = useTls ? 443 : 80;
+        return new URL(useTls ? "https" : "http", apiProxy.getTargetHost(),
+                apiProxy.getTarget().hasPort() ? apiProxy.getTargetPort() : defaultPort, wsdlServicePath).toString();
     }
 
     private boolean hasTargetUrl() {
