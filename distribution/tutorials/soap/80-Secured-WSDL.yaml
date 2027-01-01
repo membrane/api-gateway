@@ -48,4 +48,5 @@ soapProxy:
 # that adds the credentials. Point the soapProxy to it with:
 #   wsdl: internal://<name of the internal API>/city-service?wsdl
 # The internal API then also receives the SOAP requests, at the path of that
-# URL (here /city-service). The soap:address in the WSDL is not used.
+# URL (here /city-service). The host and port of the soap:address in the WSDL
+# are not used. Its path is still the path of the soapProxy, unless you set one.

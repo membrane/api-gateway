@@ -135,6 +135,37 @@ public class SoapAndInternalProxyTest {
         assertEquals(List.of(), internalApiPostUris);
     }
 
+    /**
+     * As with every target URL without a path, the request path is appended.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "internal://soapbackend?wsdl,            , /cities",
+            "internal://soapbackend/?wsdl,           , /cities",
+            "internal://soapbackend/?wsdl, /my-cities, /my-cities"
+    })
+    void internalWsdlWithoutPathUsesPathOfSoapAddress(String wsdl, String configuredPath, String requestPath) throws Exception {
+        final var backendPostUris = new ArrayList<String>();
+        startBackend(backendPostUris);
+        router.add(createForwardingInternalProxyWithHttpsSoapAddress());
+        final var soapProxy = createSoapProxy(configuredPath);
+        soapProxy.setWsdl(wsdl);
+        router.add(soapProxy);
+        router.start();
+
+        // @formatter:off
+        given()
+            .body(getBody())
+            .contentType("text/xml")
+            .post("http://localhost:3047" + requestPath)
+        .then()
+            .statusCode(200)
+            .body("Envelope.Body.getCityResponse.country", equalTo("Germany"));
+        // @formatter:on
+
+        assertEquals(List.of("/cities"), backendPostUris);
+    }
+
     private void runCheck() throws Exception {
 
         // @formatter:off
