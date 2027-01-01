@@ -53,8 +53,8 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
  * endpoint to point to the gateway, and serves the rewritten WSDL at <code>?wsdl</code>. A built-in
  * service explorer is available at the same address. When a <code>path</code> is configured, request paths
  * are automatically rewritten between the gateway path and the backend path.
- * A <code>target</code> with a <code>url</code>, or a <code>host</code> and <code>port</code>, replaces the
- * backend from the WSDL. The path is still taken from the WSDL, unless the <code>url</code> contains one.
+ * A <code>target</code> with a <code>url</code> or a <code>host</code> replaces the backend from the WSDL.
+ * The path is still taken from the WSDL, unless the <code>url</code> contains one.
  * See tutorials/soap/20-SOAPProxy.yaml.
  * @explanation If the WSDL is unavailable at startup, the proxy becomes inactive. Reinitialization can be
  * triggered via the admin console or automatically by the router, which periodically retries.
