@@ -49,7 +49,7 @@ import static java.util.stream.Stream.ofNullable;
  *   extractors:                   # 0..*, default: header X-Api-Key
  *     - header: &lt;name&gt; | query: &lt;name&gt;
  *     ...
- *   stores:                       # 1..*
+ *   stores:                       # 0..*, default: all stores in components
  *     - ...
  * </pre>
  * <p>See <a href="https://github.com/membrane/api-gateway/blob/master/distribution/tutorials/api-keys/10-API-Key-Simple.yaml">tutorials/api-keys/10-API-Key-Simple.yaml</a>.</p>
@@ -106,14 +106,9 @@ public class ApiKeysInterceptor extends AbstractInterceptor {
     public void init() {
         super.init();
 
-        // Todo: Move logic into the registry
-        // The beanFactory is only there when the Membrane configuration was read from XML
-        if (router.getBeanFactory() != null) {
-            stores.addAll(router.getBeanFactory().getBeansOfType(ApiKeyStore.class).values());
-        }
-        // For YAML configuration
-        if (router.getRegistry() != null) {
-            this.stores.addAll(router.getRegistry().getBeans(ApiKeyStore.class));
+        // Shared stores are only a fallback: merging them would accept keys that the configured stores don't know
+        if (stores.isEmpty()) {
+            addSharedStores();
         }
 
         stores.forEach(s -> s.init(router));
@@ -124,6 +119,18 @@ public class ApiKeysInterceptor extends AbstractInterceptor {
         }
 
         extractors.forEach(e -> e.init(router));
+    }
+
+    // Todo: Move logic into the registry
+    private void addSharedStores() {
+        // The beanFactory is only there when the Membrane configuration was read from XML
+        if (router.getBeanFactory() != null) {
+            stores.addAll(router.getBeanFactory().getBeansOfType(ApiKeyStore.class).values());
+        }
+        // For YAML configuration
+        if (router.getRegistry() != null) {
+            stores.addAll(router.getRegistry().getBeans(ApiKeyStore.class));
+        }
     }
 
     @Override
@@ -206,7 +213,8 @@ public class ApiKeysInterceptor extends AbstractInterceptor {
 
     /**
      * @description Key stores that resolve a key to its scopes and authorize it. Scopes from all
-     * configured stores are merged. A key unknown to every store is rejected as invalid.
+     * configured stores are merged. A key unknown to every store is rejected as invalid. If omitted,
+     * all stores defined under <code>components</code> are used.
      */
     @MCChildElement(allowForeign = true)
     public void setStores(List<ApiKeyStore> stores) {

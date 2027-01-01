@@ -20,12 +20,17 @@ import com.predic8.membrane.core.interceptor.apikey.extractors.ApiKeyHeaderExtra
 import com.predic8.membrane.core.interceptor.apikey.extractors.ApiKeyQueryParamExtractor;
 import com.predic8.membrane.core.interceptor.apikey.stores.ApiKeyFileStore;
 import com.predic8.membrane.core.interceptor.apikey.stores.UnauthorizedApiKeyException;
+import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.security.SecurityScheme;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.support.GenericApplicationContext;
 
 import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -37,11 +42,15 @@ import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.apikey.ApiKeysInterceptor.SCOPES;
+import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static java.util.List.of;
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class ApiKeysInterceptorTest {
+    @TempDir
+    Path directory;
+
     static final String keyHeader = "X-Api-Key";
     static final String apiKey = "73D29";
     static ApiKeyFileStore store;
@@ -202,7 +211,91 @@ public class ApiKeysInterceptorTest {
         assertThrows(RuntimeException.class, () -> dupeStore.init(new DummyTestRouter()));
     }
 
+    @Test
+    void configuredStoreIsNotMergedWithOtherComponents() throws Exception {
+        final var aki = initFromYaml("""
+                    - apiKey:
+                        stores:
+                          - $ref: '#/components/mergeKeys'
+                """);
+        assertEquals(1, aki.getStores().size());
+        assertEquals(Set.of("account", "internal"), aki.getScopes("5XF27"));
+        assertThrows(UnauthorizedApiKeyException.class, () -> aki.getScopes(apiKey));
+    }
+
+    @Test
+    void inlineStoreIsNotMergedWithComponents() throws Exception {
+        final var aki = initFromYaml("""
+                    - apiKey:
+                        stores:
+                          - simple:
+                              - secret:
+                                  value: inline
+                """);
+        assertEquals(Set.of(), aki.getScopes("inline"));
+        assertThrows(UnauthorizedApiKeyException.class, () -> aki.getScopes(apiKey));
+    }
+
+    @Test
+    void componentsAreUsedWithoutConfiguredStores() throws Exception {
+        final var aki = initFromYaml("""
+                    - apiKey: {}
+                """);
+        assertEquals(2, aki.getStores().size());
+        assertEquals(Set.of("accounting", "management"), aki.getScopes(apiKey));
+    }
+
+    @Test
+    void configuredStoreIsNotMergedWithSpringBeans() throws Exception {
+        final var aki = new ApiKeysInterceptor();
+        aki.setStores(of(mergeStore));
+        aki.init(routerWithSpringBeans());
+        assertEquals(Set.of("account", "internal"), aki.getScopes("5XF27"));
+        assertThrows(UnauthorizedApiKeyException.class, () -> aki.getScopes(apiKey));
+    }
+
+    @Test
+    void springBeansAreUsedWithoutConfiguredStores() throws Exception {
+        final var aki = new ApiKeysInterceptor();
+        aki.init(routerWithSpringBeans());
+        assertEquals(Set.of("accounting", "management"), aki.getScopes(apiKey));
+    }
+
+    private static DefaultRouter routerWithSpringBeans() {
+        final var context = new GenericApplicationContext();
+        context.registerBean("keys", ApiKeyFileStore.class, () -> store);
+        context.registerBean("mergeKeys", ApiKeyFileStore.class, () -> mergeStore);
+        context.refresh();
+        final var router = new DefaultRouter();
+        router.setApplicationContext(context);
+        return router;
+    }
+
+    private ApiKeysInterceptor initFromYaml(String flow) throws Exception {
+        final var file = directory.resolve("apis.yaml");
+        Files.writeString(file, """
+                components:
+                  keys:
+                    apiKeyFileStore:
+                      location: %s
+                  mergeKeys:
+                    apiKeyFileStore:
+                      location: %s
+                ---
+                api:
+                  port: 2000
+                  flow:
+                %s
+                """.formatted(getKeyfilePath("apikeys/keys.txt"), getKeyfilePath("apikeys/merge-keys.txt"), flow));
+        final var router = new DefaultRouter();
+        loadIntoRouter(router, file.toString());
+        final var aki = assertInstanceOf(ApiKeysInterceptor.class,
+                router.getRuleManager().getRules().getFirst().getFlow().getFirst());
+        aki.init(router);
+        return aki;
+    }
+
     private static String getKeyfilePath(String name) {
-        return requireNonNull(ApiKeysInterceptorTest.class.getClassLoader().getResource(name)).getPath();
+        return requireNonNull(ApiKeysInterceptorTest.class.getClassLoader().getResource(name)).toString();
     }
 }
