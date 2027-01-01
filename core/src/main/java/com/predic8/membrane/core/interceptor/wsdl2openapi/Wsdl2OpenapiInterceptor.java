@@ -749,7 +749,8 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * With ssl, the service must not be called without TLS only because the address in the WSDL starts with http://.
+     * The ssl of the target and the http:// address in the WSDL contradict each other. Reject that instead of guessing
+     * whether to use TLS.
      */
     private void checkSslMatchesWsdlServiceAddress() {
         if (apiProxy.getTargetSSL() == null || hasTargetUrl() || apiProxy.getTargetHost() != null)

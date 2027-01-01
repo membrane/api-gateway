@@ -6,4 +6,4 @@ area: WSDL and SOAP
 - `wsdl2openapi`: if the address in the WSDL starts with `https://` and the `target` has a `host`, but no `ssl`, the service is called without TLS now. Add `ssl` to the `target` to keep TLS. A warning is logged at startup.
 - `wsdl2openapi`: a `target` with a `port`, but without `url` and `host`, is a configuration error. Before, the `port` was ignored. Set the `host`, or remove the `port`.
 - `wsdl2openapi`: a `target` with an empty `host`, but without `url`, is a configuration error. Before, the `host` was ignored.
-- `wsdl2openapi`: a `target` with `ssl`, but without `url` and `host`, is a configuration error if the address in the WSDL starts with `http://`. Set the `url` of the `target` to the `https://` address of the service, or remove `ssl`.
+- `wsdl2openapi`: a `target` with `ssl`, but without `url` and `host`, is a configuration error if the address in the WSDL starts with `http://`. Before, the service was called with TLS. Set the `url` of the `target` to the `https://` address of the service to keep TLS, or remove `ssl` to call it without TLS.
