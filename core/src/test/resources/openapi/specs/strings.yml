@@ -29,6 +29,9 @@ components:
         email:
           type: string
           format: email
+        idn-email:
+          type: string
+          format: idn-email
         uri:
           type: string
           format: uri

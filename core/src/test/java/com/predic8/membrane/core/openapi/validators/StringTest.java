@@ -92,6 +92,26 @@ protected String getOpenAPIFileName() {
     }
 
     @Test
+    void idnEmailValid() {
+        assertEquals(0, validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("idn-email", "jürgen@müller.example")))).size());
+    }
+
+    @Test
+    void idnEmailInvalid() {
+        final var errors = validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("idn-email", "jürgen"))));
+        assertEquals(1, errors.size());
+        assertEquals("/idn-email", errors.get(0).getContext().getJSONpointer());
+        assertTrue(errors.get(0).getMessage().contains("E-Mail"));
+    }
+
+    @Test
+    void emailWithDisplayName() {
+        final var errors = validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("email", "Joe <joe@example.com>"))));
+        assertEquals(1, errors.size());
+        assertEquals("/email", errors.get(0).getContext().getJSONpointer());
+    }
+
+    @Test
     void dateValid() {
         ValidationErrors errors = validator.validate(Request.post().path("/strings").body(new JsonBody(getStrings("date","2022-11-19"))));
         assertEquals(0,errors.size());
