@@ -23,6 +23,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -119,6 +120,57 @@ class BodyStickyErrorTest {
         assertTrue(request.getBody().hasFailed());
         assertTrue(request.isKeepAlive());
         assertNull(request.getHeader().getFirstValue(Header.CONNECTION));
+    }
+
+    /**
+     * An Error leaves the stream at an unknown position as well.
+     */
+    @Test
+    void errorWhileReadingFailsTheBody() {
+        assertErrorFailsBody(AbstractBody::read);
+    }
+
+    @Test
+    void errorWhileDiscardingFailsTheBody() {
+        assertErrorFailsBody(AbstractBody::discard);
+    }
+
+    private static void assertErrorFailsBody(final Consumer<AbstractBody> access) {
+        final var error = new Error("boom");
+        final var stream = new ThrowingInputStream("partial".getBytes(), error);
+        final var body = new Body(stream, 100);
+        final var observer = new RecordingObserver();
+        body.addObserver(observer);
+
+        assertSame(error, assertThrows(Error.class, () -> access.accept(body)));
+
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        assertSame(error, ExceptionUtil.getRootCause(body.getObservedException()));
+        assertEquals(1, observer.errors.size());
+        assertEquals(0, observer.completions);
+        assertDoesNotThrow(body::discard);
+        assertEquals(0, stream.getReadCallsAfterFailure());
+    }
+
+    /**
+     * The body was consumed completely before the observers are told, so the connection is still in step.
+     */
+    @Test
+    void errorOfAnObserverOnCompletionLeavesTheBodyRead() {
+        final var error = new Error("boom");
+        final var complete = new Body(new ByteArrayInputStream("complete".getBytes()), 8);
+        complete.addObserver(new AbstractMessageObserver() {
+            @Override
+            public void bodyComplete(AbstractBody body) {
+                throw error;
+            }
+        });
+
+        assertSame(error, assertThrows(Error.class, complete::discard));
+
+        assertTrue(complete.isRead());
+        assertFalse(complete.hasFailed());
     }
 
     @Test

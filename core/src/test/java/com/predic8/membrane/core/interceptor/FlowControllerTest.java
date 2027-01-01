@@ -14,8 +14,10 @@
 package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.http.ThrowingInputStream;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
@@ -126,6 +128,30 @@ class FlowControllerTest {
         assertEquals(ABORT, controller().invokeResponseHandlers(exchange, chain));
 
         assertEquals(List.of("c:response", "b:abort", "a:abort"), calls);
+        assertEquals(500, exchange.getResponse().getStatusCode());
+        assertSame(failure, reasonSeenByAbortHandler);
+    }
+
+    /**
+     * Setting the error response discards the previous body, which must not be read again.
+     */
+    @Test
+    void errorWhileReadingResponseBodyAbortsLikeAnException() {
+        final var failure = new Error("boom");
+        final var response = Response.ok().build();
+        response.setBody(new Body(new ThrowingInputStream("partial".getBytes(), failure), 100));
+        exchange.setResponse(response);
+        final List<Interceptor> chain = List.of(probe("a"), new AbstractInterceptor() {
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                exc.getResponse().getBody().read();
+                return CONTINUE;
+            }
+        });
+
+        assertEquals(ABORT, controller().invokeResponseHandlers(exchange, chain));
+
+        assertEquals(List.of("a:abort"), calls);
         assertEquals(500, exchange.getResponse().getStatusCode());
         assertSame(failure, reasonSeenByAbortHandler);
     }
