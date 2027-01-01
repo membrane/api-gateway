@@ -190,7 +190,7 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
         if (endSessionEndpoint == null || session.getOAuth2Answer(null) == null) {
             return afterLogoutUrl;
         }
-        String redirectUri = replaceUrlPath(publicUrlManager.getPublicURLAndReregister(exc), logoutUrl + "/back");
+        String redirectUri = replaceUrlPath(publicUrlManager.getPublicURL(exc), logoutUrl + "/back");
         String uri = endSessionEndpoint + "?post_logout_redirect_uri=" + encode(redirectUri, UTF_8);
 
         OAuth2AnswerParameters ap = session.getOAuth2AnswerParameters();
@@ -260,10 +260,12 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
             return RETURN;
         }
 
+        publicUrlManager.registerClientIfNeeded();
+
         PKCEVerifier verifier = new PKCEVerifier();
         StateManager stateManager = new StateManager(verifier, flowContext);
         Response redirectResponse = Response
-                .redirect(auth.getLoginURL(publicUrlManager.getPublicURLAndReregister(exc) + callbackPath)
+                .redirect(auth.getLoginURL(publicUrlManager.getPublicURL(exc) + callbackPath)
                         + stateManager.buildStateParameter(exc)
                         + verifier.getUrlParams()
                         + copyLoginParameters(exc, getLoginParametersToPassAlong(exc)), 302)

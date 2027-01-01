@@ -51,7 +51,7 @@ Use `$property.foo` instead of `$foo`. Fields are not accessible just by name.
 
 Rename `<oauth2Resource>` to `<oauth2Resource2>`.
 
-Remove the `publicURL` attribute from it: It will be automatically computed from the incoming `Host` header.
+Remove the `publicURL` attribute from it: It will be automatically computed from the incoming `Host` header. If the client is registered dynamically (`registration`), set it with a `<publicURL>` child element instead.
 
 ## Error Messages
 

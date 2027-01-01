@@ -34,6 +34,8 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 @MCElement(name = "registration")
 public class DynamicRegistration {
 
+    private static final int DEFAULT_READ_TIMEOUT = 30_000;
+
     private List<Interceptor> interceptors = new ArrayList<>();
     private SSLParser sslParser;
     private SSLContext sslContext;
@@ -47,7 +49,16 @@ public class DynamicRegistration {
             sslContext = new StaticSSLContext(sslParser, router.getResolverMap(), router.getBaseLocation());
         for (Interceptor i : interceptors)
             i.init(router);
-        client = router.getHttpClientFactory().createClient(httpClientConfiguration);
+        client = router.getHttpClientFactory().createClient(getClientConfigurationWithReadTimeout());
+    }
+
+    private HttpClientConfiguration getClientConfigurationWithReadTimeout() {
+        if (httpClientConfiguration == null)
+            return new HttpClientConfiguration().withReadTimeout(DEFAULT_READ_TIMEOUT);
+        if (httpClientConfiguration.getConnection().getSoTimeout() != 0)
+            return httpClientConfiguration;
+        // The configuration can be shared with other elements, so it is not changed
+        return httpClientConfiguration.withReadTimeout(DEFAULT_READ_TIMEOUT);
     }
 
     public InputStream retrieveOpenIDConfiguration(String uri) throws Exception {
@@ -121,6 +132,10 @@ public class DynamicRegistration {
         return httpClientConfiguration;
     }
 
+    /**
+     * @description HTTP client settings for the requests to the OpenID discovery and the registration endpoint.
+     * Without a <code>soTimeout</code>, the read timeout is 30 seconds.
+     */
     @MCChildElement(order = 30)
     public void setHttpClientConfiguration(HttpClientConfiguration httpClientConfiguration) {
         this.httpClientConfiguration = httpClientConfiguration;

@@ -76,6 +76,11 @@ public abstract class AuthorizationService {
     private String clientId;
     @GuardedBy("lock")
     private String clientSecret;
+    /**
+     * A registration sets the clientId, too, so the field does not tell whether it was configured.
+     */
+    @GuardedBy("lock")
+    private boolean clientIdConfigured;
     private JWSSigner JWSSigner;
     protected String scope;
     private SSLParser sslParser;
@@ -88,6 +93,15 @@ public abstract class AuthorizationService {
 
     public boolean supportsDynamicRegistration() {
         return supportsDynamicRegistration;
+    }
+
+    /**
+     * A configured client is used as it is, also with a dynamic registration.
+     */
+    public boolean needsDynamicRegistration() {
+        synchronized (lock) {
+            return supportsDynamicRegistration() && !clientIdConfigured;
+        }
     }
 
     public void init(Router router) throws Exception {
@@ -103,7 +117,7 @@ public abstract class AuthorizationService {
             sslContext = new StaticSSLContext(sslParser, router.getResolverMap(), router.getBaseLocation());
         this.router = router;
         init();
-        if (!supportsDynamicRegistration())
+        if (!needsDynamicRegistration())
             checkForClientIdAndSecret();
     }
 
@@ -166,6 +180,7 @@ public abstract class AuthorizationService {
     public void setClientId(String clientId) {
         synchronized (lock) {
             this.clientId = clientId;
+            clientIdConfigured = clientId != null;
         }
     }
 
