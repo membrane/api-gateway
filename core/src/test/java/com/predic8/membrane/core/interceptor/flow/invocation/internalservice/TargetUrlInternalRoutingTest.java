@@ -91,11 +91,28 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
             "/internal/foo,       /internal/foo",
             "/internal-slash/foo, /internal-slash/foo",
             "/internal-path/foo,  /fixed",
-            "/rewriter/foo,       /rewritten/foo"
+            "/rewriter/foo,       /rewritten/foo",
+            "/url/foo?q=1,        /url/foo?q=1",
+            "/url-path/foo?q=1,   /fixed?x=1"
     })
     void backendGetsPath(String requested, String expected) {
         assertEquals(200, call(requested));
         assertEquals(expected, captureRoutingTestInterceptor.uri);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/url/a%20b",
+            "/url/a%25b",
+            "/url/a%3Fb",
+            "/url/a%23b",
+            "/url/%C3%BC",
+            "/url/a%20b?q=%26",
+            "/internal/a%2520b"
+    })
+    void backendGetsEncodingUnchanged(String uri) {
+        assertEquals(200, call(uri));
+        assertEquals(uri, captureRoutingTestInterceptor.uri);
     }
 
     @Test
@@ -120,7 +137,7 @@ class TargetUrlInternalRoutingTest extends AbstractInternalServiceRoutingInterce
     }
 
     private int call(String path) {
-        return given().get("http://localhost:" + port + path).statusCode();
+        return given().urlEncodingEnabled(false).get("http://localhost:" + port + path).statusCode();
     }
 
     private static Target url(String url) {
