@@ -27,11 +27,19 @@ import java.nio.channels.ClosedChannelException;
 public class ThrowingInputStream extends InputStream {
 
     private final InputStream prefix;
-    private final IOException toThrow;
+    private final Throwable toThrow;
     private boolean failed;
     private int readCallsAfterFailure;
 
     public ThrowingInputStream(byte[] prefix, IOException toThrow) {
+        this(prefix, (Throwable) toThrow);
+    }
+
+    public ThrowingInputStream(byte[] prefix, Error toThrow) {
+        this(prefix, (Throwable) toThrow);
+    }
+
+    private ThrowingInputStream(byte[] prefix, Throwable toThrow) {
         this.prefix = new ByteArrayInputStream(prefix);
         this.toThrow = toThrow;
     }
@@ -79,7 +87,9 @@ public class ThrowingInputStream extends InputStream {
 
     private void fail() throws IOException {
         failed = true;
-        throw toThrow;
+        if (toThrow instanceof Error e)
+            throw e;
+        throw (IOException) toThrow;
     }
 
     /**

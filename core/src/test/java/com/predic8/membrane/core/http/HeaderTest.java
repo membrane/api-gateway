@@ -1231,6 +1231,15 @@ class HeaderTest {
             assertEquals("SESSIONID2=abc", header.getFirstValue(COOKIE));
         }
 
+        @Test
+        void removesSeveralNames() {
+            header.add(COOKIE, "a=1; SESSIONID=abc; b=2; c=3");
+            header.add(COOKIE, "a=4");
+            header.removeCookies(Set.of("SESSIONID", "a", "missing"));
+            assertEquals(1, header.getNumberOf(COOKIE));
+            assertEquals("b=2; c=3", header.getFirstValue(COOKIE));
+        }
+
         /**
          * The parser of getFirstCookie also separates cookies by ",", as a front proxy that joins several
          * Cookie lines may send them.
@@ -1248,6 +1257,18 @@ class HeaderTest {
             header.add(COOKIE, "a=\"x,y\"; SESSIONID=abc");
             header.removeCookie("SESSIONID");
             assertEquals("a=\"x,y\"", header.getFirstValue(COOKIE));
+        }
+
+        /**
+         * Recipients disagree on whether a quote hides a ";", so the whole field is removed.
+         */
+        @ParameterizedTest
+        @ValueSource(strings = {"q=\"; SESSIONID=abc", "q=\"; SESSIONID=abc; r=\"", "SESSIONID=abc; q=\"; SESSIONID=def"})
+        void removesFieldWithCookieAfterQuote(String cookie) {
+            header.add(COOKIE, cookie);
+            header.add(COOKIE, "theme=dark");
+            header.removeCookie("SESSIONID");
+            assertEquals("theme=dark", header.getValuesAsString(COOKIE));
         }
 
         /**

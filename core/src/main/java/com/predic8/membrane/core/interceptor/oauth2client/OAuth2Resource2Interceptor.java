@@ -190,6 +190,7 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
                 applyBackendAuthorization(exc, session);
                 statistics.successfulRequest();
                 appendAccessTokenToRequest(exc);
+                removeCookiesFromRequest(exc);
                 return CONTINUE;
             }
 
@@ -213,12 +214,21 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
         }
     }
 
+    /**
+     * Removes the cookies of this client from a request that goes to the backend: those of the session and those with
+     * original requests that wait for a login.
+     */
+    void removeCookiesFromRequest(Exchange exc) {
+        originalExchangeStore.removeCookiesFromRequest(exc);
+        getSessionManager().removeCookiesFromRequest(exc);
+    }
+
     private @NotNull String getLogoutRedirectUri(Exchange exc, Session session) throws Exception {
         String endSessionEndpoint = auth.getEndSessionEndpoint();
         if (endSessionEndpoint == null || session.getOAuth2Answer(null) == null) {
             return afterLogoutUrl;
         }
-        String redirectUri = replaceUrlPath(publicUrlManager.getPublicURLAndReregister(exc), logoutUrl + "/back");
+        String redirectUri = replaceUrlPath(publicUrlManager.getPublicURL(exc), logoutUrl + "/back");
         String uri = endSessionEndpoint + "?post_logout_redirect_uri=" + encode(redirectUri, UTF_8);
 
         OAuth2AnswerParameters ap = session.getOAuth2AnswerParameters();
@@ -260,6 +270,7 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
 
         session.clear();
         getSessionManager().removeSession(exc);
+        getSessionManager().forgetRemovedCookies(exc);
         exc.getProperties().remove(SESSION);
         exc.getProperties().remove(SESSION_COOKIE_ORIGINAL);
     }
@@ -289,10 +300,12 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
             return RETURN;
         }
 
+        publicUrlManager.registerClientIfNeeded();
+
         PKCEVerifier verifier = new PKCEVerifier();
         StateManager stateManager = new StateManager(verifier, flowContext);
         Response redirectResponse = Response
-                .redirect(auth.getLoginURL(publicUrlManager.getPublicURLAndReregister(exc) + callbackPath)
+                .redirect(auth.getLoginURL(publicUrlManager.getPublicURL(exc) + callbackPath)
                         + stateManager.buildStateParameter(exc)
                         + verifier.getUrlParams()
                         + copyLoginParameters(exc, getLoginParametersToPassAlong(exc)), 302)

@@ -25,6 +25,11 @@ import java.sql.*;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import static java.util.stream.Collectors.toUnmodifiableSet;
 
 @MCElement(name="customStatementJdbcUserDataProvider")
 public class CustomStatementJdbcUserDataProvider implements  UserDataProvider {
@@ -96,6 +101,11 @@ public class CustomStatementJdbcUserDataProvider implements  UserDataProvider {
         }
 
         throw new NoSuchElementException();
+    }
+
+    @Override
+    public Set<String> getAttributeNames() {
+        return Stream.of(sqlResultAttribute, userNameAttribute).filter(Objects::nonNull).collect(toUnmodifiableSet());
     }
 
     private String checkPasswordSql;

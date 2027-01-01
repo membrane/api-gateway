@@ -33,9 +33,11 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 
 import static com.predic8.membrane.core.http.MimeType.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.stream.Collectors.toSet;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class MultipartFormDataValidatorTest extends AbstractValidatorTest {
@@ -412,6 +414,49 @@ public class MultipartFormDataValidatorTest extends AbstractValidatorTest {
         assertTrue(validateParts(schema, "x-count", "1", "2").isEmpty());
         assertEquals(1, validateParts(schema, "x-count", "1", "bad").size());
         assertEquals(1, validateParts(schema, "x-count", "1", "2", "3").size());
+    }
+
+    @Test
+    void occurrencesAreNotValidatedIfThereAreTooMany() throws ParseException {
+        final var schema = new ObjectSchema().addProperty("counts", new ArraySchema().items(new IntegerSchema()).maxItems(2));
+
+        final var errors = validateParts(schema, "counts", "a", "b", "c");
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().getMessage().contains("maxItems"), errors::toString);
+    }
+
+    @Test
+    void occurrencesAreNotValidatedIfThereAreTooManyForOneOfTheSchemas() throws ParseException {
+        final var schema = new ObjectSchema().addProperty("x-counts", new ArraySchema().items(new IntegerSchema()));
+        schema.addPatternProperty("^x-", new ArraySchema().maxItems(2));
+
+        final var errors = validateParts(schema, "x-counts", "a", "b", "c");
+
+        assertEquals(1, errors.size(), errors::toString);
+        assertTrue(errors.getFirst().getMessage().contains("maxItems"), errors::toString);
+    }
+
+    @Test
+    void otherFieldsAreValidatedIfOneHasTooManyOccurrences() throws ParseException {
+        final var schema = new ObjectSchema()
+                .addProperty("counts", new ArraySchema().items(new IntegerSchema()).maxItems(1))
+                .addProperty("a", new IntegerSchema())
+                .addProperty("z", new IntegerSchema());
+        final var body = new MultipartBuilder()
+                .part("a", null, TEXT_PLAIN, null, "bad")
+                .part("counts", null, TEXT_PLAIN, null, "bad")
+                .part("counts", null, TEXT_PLAIN, null, "bad")
+                .part("z", null, TEXT_PLAIN, null, "bad")
+                .build();
+
+        final var errors = new MultipartFormDataValidator(new OpenAPI()).validate(
+                new ValidationContext().entity("REQUEST"), new MediaType().schema(schema),
+                Request.post().path("/upload").mediaType(MultipartBuilder.CONTENT_TYPE).body(body));
+
+        assertEquals(Set.of("/a", "/counts", "/z"),
+                errors.stream().map(e -> e.getContext().getJSONpointer()).collect(toSet()), errors::toString);
+        assertEquals(3, errors.size(), errors::toString);
     }
 
     @Test

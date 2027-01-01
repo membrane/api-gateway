@@ -26,15 +26,17 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
 import static com.predic8.membrane.core.interceptor.statistics.util.JDBCUtil.tableExists;
+import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -46,6 +48,7 @@ public class JDBCApiKeyStorePerformanceTest {
     private static final int USERS = 10;
     private JdbcDataSource dataSource;
     private String dbName;
+    private final List<String> keys = new ArrayList<>();
     private final Map<String, Set<String>> keyToScopesMap = new HashMap<>();
 
     private JDBCApiKeyStore jdbcApiKeyStore;
@@ -108,12 +111,8 @@ public class JDBCApiKeyStorePerformanceTest {
         return dataSource;
     }
 
-    private void validateAllApiKeys() throws SQLException, UnauthorizedApiKeyException {
-        PreparedStatement ps = connection.prepareStatement(
-                "SELECT apikey FROM " + keyTable.getName());
-        ResultSet rs = ps.executeQuery();
-        while (rs.next()) {
-            String key = rs.getString("apikey");
+    private void validateAllApiKeys() throws UnauthorizedApiKeyException {
+        for (String key : keys) {
             Set<String> scopes = jdbcApiKeyStore.getScopes(key)
                     .orElseThrow(() -> new RuntimeException("No scopes found for key: " + key));
             keyToScopesMap.put(key, scopes);
@@ -131,11 +130,13 @@ public class JDBCApiKeyStorePerformanceTest {
         PreparedStatement scopeStmt = connection.prepareStatement(String.format(
                 "INSERT INTO %s (apikey, scope) VALUES (?, ?)", scopeTable.getName()));
         for (int i = 0; i < USERS; i++) {
-            String keyValue = UUID.randomUUID().toString();
-            apiKeyStmt.setString(1, keyValue);
+            String key = UUID.randomUUID().toString();
+            keys.add(key);
+            String keyHash = sha256Hex(key);
+            apiKeyStmt.setString(1, keyHash);
             apiKeyStmt.executeUpdate();
 
-            scopeStmt.setString(1, keyValue);
+            scopeStmt.setString(1, keyHash);
             scopeStmt.setString(2, "scope" + i);
             scopeStmt.executeUpdate();
         }

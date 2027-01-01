@@ -51,8 +51,8 @@ import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
  * {@link Interceptor#handleResponse(Exchange)} on the interceptors before it.
  * <p>
  * When {@link Outcome#ABORT} is hit, or an interceptor throws, the chain is walked backwards the
- * same way, calling {@link Interceptor#handleAbort(Exchange)} instead. An exception is turned
- * into an error response first and is kept in the exchange property {@link #ABORTION_REASON}. If an
+ * same way, calling {@link Interceptor#handleAbort(Exchange)} instead. An exception or {@link Error}
+ * is turned into an error response first and is kept in the exchange property {@link #ABORTION_REASON}. If an
  * interceptor returns ABORT without a cause, the property holds a {@link FlowAbortedException}.
  * <p>
  * This applies to the response flow as well: an interceptor that returns {@link Outcome#ABORT}
@@ -99,7 +99,7 @@ public class FlowController {
                     invokeAbortHandlers(exchange, interceptors, i);
                     return ABORT;
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 return abortWithError(exchange, interceptors, i, REQUEST, e);
             }
         }
@@ -107,11 +107,11 @@ public class FlowController {
     }
 
     /**
-     * Turns an exception thrown by the interceptor at the given position into an error response,
-     * records it with {@link #recordAbortionReason} and unwinds the interceptors before it
+     * Turns an exception or {@link Error} thrown by the interceptor at the given position into an error
+     * response, records it with {@link #recordAbortionReason} and unwinds the interceptors before it
      * by calling their {@link Interceptor#handleAbort(Exchange)}.
      */
-    private Outcome abortWithError(Exchange exchange, List<Interceptor> interceptors, int pos, Flow flow, Exception e) {
+    private Outcome abortWithError(Exchange exchange, List<Interceptor> interceptors, int pos, Flow flow, Throwable e) {
         setErrorResponse(exchange, interceptors.get(pos).getDisplayName(), flow, e);
         recordAbortionReason(exchange, e);
         invokeAbortHandlers(exchange, interceptors, pos);
@@ -138,9 +138,9 @@ public class FlowController {
     }
 
     /**
-     * Sets the error response for an exception the given component threw, without unwinding.
+     * Sets the error response for an exception or {@link Error} the given component threw, without unwinding.
      */
-    public void setErrorResponse(Exchange exchange, String component, Flow flow, Exception e) {
+    public void setErrorResponse(Exchange exchange, String component, Flow flow, Throwable e) {
         // No URI in the detail: its query may carry secrets, and production logs the detail at info.
         var detail = "Aborting! Exception caused in %s during %s flow.".formatted(component, flow);
         log.debug("Request URI of the aborted exchange: {}", exchange.getRequest().getUri());
@@ -149,7 +149,7 @@ public class FlowController {
                 .buildAndSetResponse(exchange);
     }
 
-    private ProblemDetails createErrorProblem(Exchange exchange, String component, String detail, Exception e) {
+    private ProblemDetails createErrorProblem(Exchange exchange, String component, String detail, Throwable e) {
         var production = router.getConfiguration().isProduction();
         // Attribute failures to the message, since either body can be read in either flow.
         var messageFailure = throwableOfType(e, MessageException.class);
@@ -192,7 +192,7 @@ public class FlowController {
                     invokeAbortHandlers(exchange, interceptors, i);
                     return ABORT;
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 return abortWithError(exchange, interceptors, i, RESPONSE, e);
             }
         }
@@ -214,7 +214,7 @@ public class FlowController {
         for (int i = pos - 1; i >= 0; i--) {
             try {
                 interceptors.get(i).handleAbort(exchange);
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 log.error("Exception handling abort interceptor. Ignoring: Continuing to abort!", e);
             }
 

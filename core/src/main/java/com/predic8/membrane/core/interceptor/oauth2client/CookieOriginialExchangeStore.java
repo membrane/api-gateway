@@ -45,6 +45,10 @@ public class CookieOriginialExchangeStore extends OriginalExchangeStore {
      * Kept short, as the session may be a cookie itself.
      */
     private static final String DIGEST_PREFIX = "_original_digest_";
+    /**
+     * Exchange property with the cookies {@link #removeCookiesFromRequest} took out of the request, a list of strings.
+     */
+    private static final String REMOVED_COOKIES = "REMOVED_ORIGINAL_REQUEST_COOKIES";
     private static final Logger log = LoggerFactory.getLogger(CookieOriginialExchangeStore.class);
 
     final long expiresAfterSeconds = 15 * 60;
@@ -134,7 +138,33 @@ public class CookieOriginialExchangeStore extends OriginalExchangeStore {
     }
 
     protected Stream<String> getCookies(Exchange exc) {
-        return exc.getRequest().getHeader().getValues(new HeaderName(COOKIE)).stream().map(s -> s.getValue().split(";")).flatMap(Arrays::stream);
+        return Stream.concat(
+                exc.getRequest().getHeader().getValues(new HeaderName(COOKIE)).stream().map(s -> s.getValue().split(";")).flatMap(Arrays::stream),
+                getRemovedCookies(exc).stream());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> getRemovedCookies(Exchange exc) {
+        final var removed = (List<String>) exc.getProperty(REMOVED_COOKIES);
+        return removed == null ? List.of() : removed;
+    }
+
+    /**
+     * Removes the cookies with original requests, also those of other sessions. They are remembered on the exchange for
+     * a second OAuth2 client in the same flow.
+     */
+    @Override
+    public void removeCookiesFromRequest(Exchange exc) {
+        final var cookies = getCookies(exc).map(String::trim).filter(cookie -> cookie.startsWith(ORIGINAL_REQUEST_PREFIX)).distinct().toList();
+        if (cookies.isEmpty())
+            return;
+
+        exc.setProperty(REMOVED_COOKIES, cookies);
+        exc.getRequest().getHeader().removeCookies(cookies.stream().map(CookieOriginialExchangeStore::getCookieName).collect(Collectors.toSet()));
+    }
+
+    private static String getCookieName(String cookie) {
+        return cookie.split("=", 2)[0].trim();
     }
 
     @Override

@@ -26,6 +26,7 @@ import java.sql.Statement;
 
 import static io.restassured.RestAssured.given;
 import static java.io.File.separator;
+import static org.apache.commons.codec.digest.DigestUtils.sha256Hex;
 
 /**
  * Runs the JDBC API key store tutorial (40-API-Key-JDBC-Store.yaml) without an
@@ -79,9 +80,9 @@ public class ApiKeyJdbcStoreTutorialTest extends DistributionExtractingTestcase 
     private void insertKeys() throws Exception {
         try (Connection con = DriverManager.getConnection(h2JdbcUrl(), "postgres", "secret");
              Statement st = con.createStatement()) {
-            st.executeUpdate("INSERT INTO key (apikey) VALUES ('demo-key')");
-            st.executeUpdate("INSERT INTO key (apikey) VALUES ('admin-key')");
-            st.executeUpdate("INSERT INTO scope (apikey, scope) VALUES ('admin-key', 'admin')");
+            st.executeUpdate("INSERT INTO key (apikey) VALUES ('%s')".formatted(sha256Hex("demo-key")));
+            st.executeUpdate("INSERT INTO key (apikey) VALUES ('%s')".formatted(sha256Hex("admin-key")));
+            st.executeUpdate("INSERT INTO scope (apikey, scope) VALUES ('%s', 'admin')".formatted(sha256Hex("admin-key")));
         }
     }
 

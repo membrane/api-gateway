@@ -288,6 +288,11 @@ public class LDAPUserDataProvider implements UserDataProvider {
 		}
 	}
 
+	@Override
+	public Set<String> getAttributeNames() {
+		return Set.copyOf(attributeMap.values());
+	}
+
 	public String getUrl() {
 		return url;
 	}

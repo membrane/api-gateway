@@ -115,6 +115,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      */
     private @Nullable Outcome routeService(Exchange exchange) throws Exception {
         AbstractServiceProxy service = getRuleByDest(exchange);
+        final var serviceName = getAuthority(exchange.getDestinations().getFirst());
         // Read before assignRule() replaces them
         final var callerSslContext = exchange.getProperty(SSL_CONTEXT);
         final var callerServerName = exchange.getProperty(SNI_SERVER_NAME);
@@ -122,9 +123,12 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (service.getTargetSSL() != null)
             setOrRemoveProperty(exchange, SNI_SERVER_NAME, service.getTargetSSL().getServerName());
         updateRequestPath(exchange);
+        // The caller may have set an unmodifiable list, but plugins change the list in place
+        exchange.setDestinations(new ArrayList<>(exchange.getDestinations()));
+        addRequestPathToDestination(exchange, serviceName);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
-        exchange.getDestinations().clear();
-        exchange.getDestinations().add(getTargetAsUri(exchange, service));
+        if (!hasFlowChosenBackend(exchange, service, serviceName))
+            exchange.setDestinations(new ArrayList<>(List.of(getTargetAsUri(exchange, service))));
         if (outcome == ABORT || outcome == RETURN) {
             return outcome;
         }
@@ -159,7 +163,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      * @param interceptors
      * @return Outcome
      */
-    private static @NotNull Outcome callInterceptors(Exchange exchange, List<Interceptor> interceptors) {
+    private @NotNull Outcome callInterceptors(Exchange exchange, List<Interceptor> interceptors) {
 
         var backInterceptors = getBackInterceptors(exchange);
 
@@ -177,13 +181,38 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                     return o;
                 }
                 backInterceptors.add(interceptor);
-            } catch (Throwable t) {
-                log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), t.getMessage());
-                recordAbortionReason(exchange, t);
+            } catch (Exception e) {
+                log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), e.getMessage());
+                getFlowController().setErrorResponse(exchange, interceptor.getDisplayName(), Flow.REQUEST, e);
+                recordAbortionReason(exchange, e);
+                return ABORT;
+            } catch (Error e) {
+                // Abort instead of letting it escape, so that the abort handlers release their resources.
+                log.warn("Error from interceptor {}. Aborting.", interceptor.getDisplayName(), e);
+                recordAbortionReason(exchange, e);
                 return ABORT;
             }
         }
         return CONTINUE;
+    }
+
+    /**
+     * During its flow, a service sees the internal:// destination it was called with, because plugins take the request
+     * path from there. A path alone, or another path of the same service, is no backend: the target is used then.
+     */
+    private boolean hasFlowChosenBackend(Exchange exchange, AbstractServiceProxy service, String serviceName) {
+        final var destinations = exchange.getDestinations();
+        if (destinations.isEmpty() || destinations.getFirst().startsWith("/"))
+            return false;
+        return !isTargetInternal(exchange) || !isSameService(getAuthority(destinations.getFirst()), service, serviceName);
+    }
+
+    /**
+     * A service can be called by its id and by its name. The name it was called with is compared first, because after a
+     * reload of the configuration the lookup finds another object.
+     */
+    private boolean isSameService(String idOrName, AbstractServiceProxy service, String serviceName) {
+        return idOrName.equals(serviceName) || router.getRuleManager().getRuleByIdOrName(idOrName, Proxy.class) == service;
     }
 
     private boolean isTargetInternal(Exchange exc) {
@@ -227,14 +256,32 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         return interceptors;
     }
 
+    /**
+     * Takes path and query over as they are. The rule was matched on the encoded path, so it must not be decoded here.
+     */
     private static void updateRequestPath(Exchange exchange) throws URISyntaxException {
-        String path = new URI(exchange.getDestinations().getFirst()).getPath();
+        final var destination = new URI(exchange.getDestinations().getFirst());
+        final var path = destination.getRawPath();
         if (path != null && !path.isEmpty()) {
-            exchange.getRequest().setUri(path);
+            final var query = destination.getRawQuery();
+            exchange.getRequest().setUri(query == null ? path : path + "?" + query);
         }
     }
 
-    private static @Nullable String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {
+    /**
+     * The target of an internal API is used as configured, so it may have no path. Plugins such as the rewriter take
+     * the request path from the destination.
+     */
+    private static void addRequestPathToDestination(Exchange exchange, String serviceName) throws URISyntaxException {
+        final var destinations = exchange.getDestinations();
+        final var path = new URI(destinations.getFirst()).getPath();
+        final var requestUri = exchange.getRequest().getUri();
+        // Without the leading slash, the request URI would change the name of the service
+        if ((path == null || path.isEmpty()) && requestUri.startsWith("/"))
+            destinations.set(0, "internal://" + serviceName + requestUri);
+    }
+
+    private static @NotNull String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {
         if (service.getTargetURL() != null) {
             return service.getTargetURL();
         }

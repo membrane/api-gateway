@@ -47,6 +47,11 @@ public class StaticUserDataProvider extends AbstractUserDataProvider {
 
 	private List<UserConfig> users = new ArrayList<>();
 
+	/**
+	 * Computed once in init(), because there can be many users.
+	 */
+	private volatile Set<String> attributeNames;
+
 	@MCElement(name="user", component =false, id="staticUserDataProvider-user")
 	public static class UserConfig extends User {
 
@@ -99,7 +104,8 @@ public class StaticUserDataProvider extends AbstractUserDataProvider {
 
 		/**
 		 * @description Other user attributes. For example any attribute starting with "<i>header</i>" will be added
-		 *              when HTTP requests are forwarded when authorized by this user.
+		 *              when HTTP requests are forwarded when authorized by this user. Only the
+		 *              <i>login</i> plugin sets these headers, they are not taken over from the client.
 		 */
 		@MCOtherAttributes
 		public void setAttributes(Map<String, String> attributes) {
@@ -113,6 +119,7 @@ public class StaticUserDataProvider extends AbstractUserDataProvider {
 
 	@MCChildElement
 	public void setUsers(List<UserConfig> users) {
+		attributeNames = null;
 		usersByName.clear();
 		for(var user : users){
 			usersByName.put(user.getUsername(), user);
@@ -126,5 +133,12 @@ public class StaticUserDataProvider extends AbstractUserDataProvider {
             for (var user : users)
                 usersByName.put(user.getUsername(), user);
         }
+        attributeNames = super.getAttributeNames();
+    }
+
+    @Override
+    public Set<String> getAttributeNames() {
+        final var names = attributeNames;
+        return names != null ? names : super.getAttributeNames();
     }
 }

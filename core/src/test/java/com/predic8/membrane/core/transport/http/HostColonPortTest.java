@@ -178,6 +178,15 @@ public class HostColonPortTest {
         }
 
         @Test
+        void queryDirectlyAfterAuthority() throws Exception {
+            assertEquals(new HostColonPort(false, "example.com", 80), parse("http://example.com?q=1"));
+            assertEquals(new HostColonPort(true, "example.com", 443), parse("https://example.com?x:99/"));
+            assertEquals(new HostColonPort(false, "example.com", 8080), parse("http://example.com:8080?x:99/"));
+            assertEquals(new HostColonPort(false, "[::1]", 80), parse("http://[::1]?x:99/"));
+            assertThrows(MalformedURLException.class, () -> parse("http://?q=1"));
+        }
+
+        @Test
         @DisplayName("Test port boundary values")
         void portBoundaryValues() throws Exception {
             // Valid port ranges (1-65535)

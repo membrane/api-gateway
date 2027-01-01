@@ -67,8 +67,11 @@ These requests are rejected with `400` (problem type `invalid-path`) before the 
 - **A backslash in the path** (`/api\admin`), also in an absolute-form target. A backslash in the
   query is accepted, since browsers send it unencoded there. `%5C` is accepted and kept as data,
   like `%2F`.
+- **A fragment** (`/orders/5#x`), also in an absolute-form target. RFC 9112 (3.2) doesn't allow one
+  in a request target. `DispatchingInterceptor` doesn't forward it, so the backend would get another
+  path than the one that was routed. `%23` is accepted and kept as data.
 
-Forward proxies are exempt from the last two.
+Forward proxies are exempt from the last three.
 
 **Path parameters and duplicate slashes are ignored for routing but kept in the request.**
 `RuleManager` and `APIProxyKey` match the `path` of an API and OpenAPI server base paths against
@@ -163,6 +166,7 @@ to `%5C` gets the same result as before.
 - A `CONNECT` to an API gets `400`. Before, depending on the target of the API, it opened a tunnel or
   failed with `500` or `502`.
 - A client that sends a raw `\` in the path gets `400`. Before, it was forwarded as `%5C`.
+- A client that sends a raw `#` gets `400`. Before, the request was forwarded without the fragment.
 - **Not covered,** because the outcome depends on the backend:
   - case-insensitive matching (`/Admin`)
   - backends that decode `%2F`, `%5C` or `%25` before mapping, e.g. Tomcat with

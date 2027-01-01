@@ -18,12 +18,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 import com.predic8.membrane.annot.Required;
 
 import com.predic8.membrane.annot.MCChildElement;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.router.*;
+
+import static java.util.stream.Collectors.toUnmodifiableSet;
 
 /**
  * @explanation <p>
@@ -50,6 +53,13 @@ public class UnifyingUserDataProvider implements UserDataProvider {
 			} catch (NoSuchElementException e) {
 			}
 		throw new NoSuchElementException();
+	}
+
+	@Override
+	public Set<String> getAttributeNames() {
+		return userDataProviders.stream()
+				.flatMap(udp -> udp.getAttributeNames().stream())
+				.collect(toUnmodifiableSet());
 	}
 
 	public List<UserDataProvider> getUserDataProviders() {

@@ -96,6 +96,8 @@ public class LoginInterceptor extends AbstractInterceptor {
 
 	private static final Logger log = LoggerFactory.getLogger(LoginInterceptor.class.getName());
 
+	private static final String HEADER_ATTRIBUTE_PREFIX = "header";
+
 	private String location, path, message;
 	private boolean exposeUserCredentialsToSession;
 
@@ -122,6 +124,7 @@ public class LoginInterceptor extends AbstractInterceptor {
 			sessionManager = new SessionManager();
 		sessionManager.init(router);
 		userDataProvider.init(router);
+		checkAttributeNames();
 		loginDialog = new LoginDialog(userDataProvider, tokenProvider, sessionManager, accountBlocker, location, getBeanBaseLocation(), getBasePath(), path, exposeUserCredentialsToSession, message);
 
 		try {
@@ -130,6 +133,19 @@ public class LoginInterceptor extends AbstractInterceptor {
 			throw new ConfigurationException("Could not create login dialog.",e);
 		}
 		new CleanupThread(sessionManager, accountBlocker).start();
+	}
+
+	/**
+	 * Only reports problems early. The names are needed for the first request at the latest, so a database that is not
+	 * available yet does not prevent the start.
+	 */
+	private void checkAttributeNames() {
+		try {
+			userDataProvider.getAttributeNames();
+		} catch (Exception e) {
+			log.warn("login: cannot determine the attributes of the users. Requests are rejected until this succeeds. {}", e.toString());
+			log.debug("", e);
+		}
 	}
 
 	public String getBasePath() {
@@ -163,7 +179,18 @@ public class LoginInterceptor extends AbstractInterceptor {
 		if (s == null || !s.isAuthorized())
 			return loginDialog.redirectToLogin(exc);
 
-		applyBackendAuthorization(exc, s);
+		try {
+			applyBackendAuthorization(exc, s);
+		} catch (Exception e) {
+			// Without the stack trace, because this can affect every request while a database is down
+			log.error("login: cannot set the headers for the backend. {}", e.toString());
+			log.debug("", e);
+			internal(router.getConfiguration().isProduction(),getDisplayName())
+					.detail("Could not set the headers for the backend.")
+					.exception(e)
+					.buildAndSetResponse(exc);
+			return ABORT;
+		}
 		return super.handleRequest(exc);
 	}
 
@@ -173,13 +200,25 @@ public class LoginInterceptor extends AbstractInterceptor {
 		// The session cookie authenticates against the gateway; the backend must not be able to replay it.
 		h.removeCookie(sessionManager.getCookieName());
 		final var headers = s.getUserAttributes().entrySet().stream()
-				.filter(e -> e.getKey().startsWith("header"))
+				.filter(e -> isHeaderAttribute(e.getKey()))
 				.toList();
+		// Only the gateway sets these headers
+		userDataProvider.getAttributeNames().stream()
+				.filter(LoginInterceptor::isHeaderAttribute)
+				.forEach(name -> h.removeFieldsAndUnderscoreAliases(toHeaderName(name)));
 		// Remove all spellings first, so that one header does not remove another that only differs by "_" or "-"
 		for (final var e : headers)
-			h.removeFieldsAndUnderscoreAliases(e.getKey().substring(6));
+			h.removeFieldsAndUnderscoreAliases(toHeaderName(e.getKey()));
 		for (final var e : headers)
-			h.add(e.getKey().substring(6), e.getValue());
+			h.add(toHeaderName(e.getKey()), e.getValue());
+	}
+
+	private static boolean isHeaderAttribute(String attributeName) {
+		return attributeName.startsWith(HEADER_ATTRIBUTE_PREFIX);
+	}
+
+	private static String toHeaderName(String attributeName) {
+		return attributeName.substring(HEADER_ATTRIBUTE_PREFIX.length());
 	}
 
 	@Override

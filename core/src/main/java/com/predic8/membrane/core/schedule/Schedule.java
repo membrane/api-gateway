@@ -17,6 +17,7 @@ package com.predic8.membrane.core.schedule;
 import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.annot.Required;
+import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.proxies.InternalProxy;
 import com.predic8.membrane.core.router.Router;
@@ -29,6 +30,7 @@ import java.time.format.DateTimeParseException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
+import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.RuleMatchingInterceptor.assignRule;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
@@ -85,7 +87,8 @@ public class Schedule {
     }
 
     /**
-     * Runs on the scheduler thread and catches every exception, so that it is logged and later runs still happen.
+     * Runs on the scheduler thread and catches every exception and {@link Error}, so that it is logged and later runs
+     * still happen: the executor drops a task that throws, without logging it.
      */
     private void run(final Router router, final InternalProxy api) {
         if (!api.isActive()) {
@@ -93,7 +96,21 @@ public class Schedule {
             return;
         }
         try {
-            final var exc = new Request.Builder().get("/").buildExchange();
+            call(router, api, get("/").buildExchange());
+        } catch (Exception e) {
+            log.warn("Scheduled call of {} failed: {}", api.getName(), escapeControlCharsForLog(e.getMessage()));
+          } catch (Error e) {
+            log.error("Scheduled call of {} failed.", api.getName(), e);
+        }
+    }
+
+    /**
+     * Finishes the exchange in every case, as the HTTP handlers do for a request from a client. A connection that is
+     * still attached is closed: after a failure it is not released with the response body, and one that is bound to
+     * the client connection, e.g. for NTLM, has no next request here.
+     */
+    private void call(final Router router, final InternalProxy api, final Exchange exc) {
+        try {
             assignRule(exc, api);
             router.getFlowController().invokeRequestHandlers(exc, router.getTransport().getFlow());
 
@@ -118,9 +135,11 @@ public class Schedule {
             }
             log.debug("Scheduled call of {} succeeded with status {}.", api.getName(), status);
             exc.setCompleted();
-        } catch (Exception e) {
-            log.warn("Scheduled call of {} failed: {}", api.getName(), escapeControlCharsForLog(e.getMessage()));
-            log.debug("Stack trace of the failed scheduled call of {}:", api.getName(), e);
+        } catch (RuntimeException | Error e) {
+            exc.finishExchange(true, e.getMessage());
+            throw e;
+        } finally {
+            exc.closeTargetConnection();
         }
     }
 

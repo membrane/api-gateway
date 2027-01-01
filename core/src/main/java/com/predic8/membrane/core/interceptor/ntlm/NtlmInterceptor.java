@@ -52,6 +52,9 @@ import static com.predic8.membrane.core.interceptor.Outcome.*;
  * so such a request is answered with a <code>502</code> if the backend asks for NTLM, unless another plugin has read the
  * body before.
  * </p>
+ * <p>
+ * Membrane logs in for each request separately, so each request needs the credentials.
+ * </p>
  * @topic 3. Security and Validation
  * @yaml
  * <pre><code>
@@ -160,9 +163,9 @@ public class NtlmInterceptor extends AbstractInterceptor {
      * connection from the client, which its <code>Authorization</code> field binds to it, see
      * {@link Request#isBindTargetConnectionToIncoming()}.
      * <p>
-     * Only a connection that is bound to the client connection outlives reading the challenge: the backend challenged a
-     * connection that an earlier handshake authenticated. The negotiate message is sent on that connection, which
-     * would otherwise stay open without being used.
+     * Only a connection that is bound to the client connection outlives reading the challenge: a client that logs in
+     * itself used it before. The negotiate message is sent on that connection, which would otherwise stay open without
+     * being used.
      */
     private Exchange authenticate(Exchange exc, String user, String pass, String domain, String workstation) throws Exception {
         var handshake = createT1MessageRequest(exc);
@@ -174,6 +177,8 @@ public class NtlmInterceptor extends AbstractInterceptor {
             if (handshake.getTargetConnection() == null)
                 throw new IOException("Backend closed the connection during the NTLM handshake.");
             handshake = createT3MessageRequest(exc, user, pass, domain, workstation, handshake);
+            // The login belongs to this request. The next one on the client connection has its own credentials.
+            handshake.getTargetConnection().closeAfterResponse();
             httpClient.call(handshake);
             return handshake;
         } catch (Exception e) {

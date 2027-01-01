@@ -137,34 +137,21 @@ class NtlmInterceptorTest {
         }
     }
 
-    @Test
-    void nextRequestOfTheClientConnectionNeedsNoLogin() throws Exception {
-        try (final var backend = new NtlmBackend(); final var client = new Client(startGateway(backend.getPort()))) {
-            assertEquals(200, client.post("first"));
-            assertEquals(200, client.post("second"));
-
-            assertEquals(List.of(0, 1, 3, 0), backend.getMessageTypes());
-            final var bound = backend.getReceived().get(2).connection();
-            assertEquals(bound, backend.getReceived().get(3).connection());
-            assertEquals("second", backend.getReceived().get(3).body());
-        }
-    }
-
     /**
-     * A backend may challenge a connection it authenticated before, e.g. IIS with <code>authPersistSingleRequest</code>.
-     * That connection is bound to the client connection, so the new handshake runs on it: on another connection, it
-     * would stay open without being used.
+     * The backend authenticates the connection, but the next request on the client connection can have other credentials
+     * or none.
      */
     @Test
-    void reChallengeOnTheBoundConnectionIsAnsweredOnIt() throws Exception {
-        try (final var backend = new NtlmBackend(Behavior.LOGIN_PER_REQUEST); final var client = new Client(startGateway(backend.getPort()))) {
-            assertEquals(200, client.post("first"));
-            assertEquals(200, client.post("second"));
+    void eachRequestIsLoggedInWithItsOwnCredentials() throws Exception {
+        try (final var backend = new NtlmBackend(); final var client = new Client(startGateway(backend.getPort()))) {
+            assertEquals(200, client.post("alice", "first"));
+            assertTrue(backend.awaitClosed(backend.getReceived().get(2).connection(), Duration.ofSeconds(5)));
 
-            assertEquals(List.of(0, 1, 3, 0, 1, 3), backend.getMessageTypes());
-            final var bound = backend.getReceived().get(2).connection();
-            assertEquals(List.of(bound, bound, bound, bound), backend.getReceived().subList(2, 6).stream().map(Received::connection).toList());
-            assertEquals("second", backend.getReceived().getLast().body());
+            assertEquals(200, client.post("bob", "second"));
+            assertEquals(401, client.post(null, "third"));
+
+            assertEquals(List.of(0, 1, 3, 0, 1, 3, 0), backend.getMessageTypes());
+            assertEquals("second", backend.getReceived().get(5).body());
         }
     }
 
@@ -274,11 +261,13 @@ class NtlmInterceptorTest {
         }
 
         /**
+         * @param user the user to log in, or null to send no credentials
          * @return the status code
          */
-        int post(final String body) throws Exception {
-            socket.getOutputStream().write("POST / HTTP/1.1\r\nHost: localhost\r\nX-NTLM-User: alice\r\nX-NTLM-Pass: secret\r\nContent-Length: %d\r\n\r\n%s"
-                    .formatted(body.length(), body).getBytes(US_ASCII));
+        int post(final String user, final String body) throws Exception {
+            final var credentials = user == null ? "" : "X-NTLM-User: %s\r\nX-NTLM-Pass: secret\r\n".formatted(user);
+            socket.getOutputStream().write("POST / HTTP/1.1\r\nHost: localhost\r\n%sContent-Length: %d\r\n\r\n%s"
+                    .formatted(credentials, body.length(), body).getBytes(US_ASCII));
             final var response = new Response();
             response.read(in, true);
             response.getBody().read();
@@ -294,7 +283,6 @@ class NtlmInterceptorTest {
     private enum Behavior {
         /** Authenticates the connection, like IIS and Apache do by default. */
         LOGIN_PER_CONNECTION,
-        LOGIN_PER_REQUEST,
         REJECT_LOGIN,
         /** Executes a request without credentials, but offers NTLM in the response. */
         OFFER_LOGIN_ON_SUCCESS,
@@ -393,8 +381,6 @@ class NtlmInterceptorTest {
                     socket.getOutputStream().write(respond(type, authenticated, request.isHEADRequest()).getBytes(US_ASCII));
                     socket.getOutputStream().flush();
                     challenged = type == 1;
-                    if (behavior == Behavior.LOGIN_PER_REQUEST)
-                        authenticated = false;
                 }
             } catch (Exception e) {
                 // the client closed the connection

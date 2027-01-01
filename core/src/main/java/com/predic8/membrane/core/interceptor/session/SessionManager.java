@@ -66,6 +66,11 @@ public abstract class SessionManager {
     public static final String SESSION = "SESSION";
     public static final String SESSION_COOKIE_ORIGINAL = "SESSION_COOKIE_ORIGINAL";
 
+    /**
+     * Exchange property with the cookies {@link #removeCookiesFromRequest} took out of the request, a list of strings.
+     */
+    private static final String REMOVED_SESSION_COOKIES = "REMOVED_SESSION_COOKIES";
+
     protected final String usernameKeyName = "username";
     protected long expiresAfterSeconds = 15 * 60;
     protected String domain;
@@ -397,12 +402,55 @@ public abstract class SessionManager {
     }
 
 
+    /**
+     * The cookies the client sent, including those {@link #removeCookiesFromRequest} took out of the request.
+     */
     protected Stream<String> getCookies(Exchange exc) {
-        return exc.getRequest().getHeader().getValues(new HeaderName(COOKIE))
-                .stream()
-                .map(s -> s.getValue().split(";"))
-                .flatMap(Arrays::stream)
-                .map(String::trim);
+        return Stream.concat(
+                getCookieHeaderFields(exc).stream().flatMap(SessionManager::splitCookies),
+                getRemovedCookies(exc).stream());
+    }
+
+    private static Stream<String> splitCookies(HeaderField field) {
+        return Arrays.stream(field.getValue().split(";")).map(String::trim);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> getRemovedCookies(Exchange exc) {
+        final var removed = (List<String>) exc.getProperty(REMOVED_SESSION_COOKIES);
+        return removed == null ? List.of() : removed;
+    }
+
+    /**
+     * Removes the cookies of this session manager from the request, so that the backend cannot use them to act as the
+     * client. Other cookies are kept. The removed ones are remembered on the exchange: the session can still be read
+     * afterwards, and old cookies are still expired in the browser.
+     */
+    public void removeCookiesFromRequest(Exchange exc) {
+        final var cookies = getCookies(exc).toList();
+        final var names = getInvalidCookies(exc, UUID.randomUUID().toString()).stream()
+                .map(SessionManager::getCookieName)
+                .collect(Collectors.toSet());
+        if (names.isEmpty())
+            return;
+
+        exc.setProperty(REMOVED_SESSION_COOKIES, cookies.stream()
+                .filter(cookie -> names.contains(getCookieName(cookie)))
+                .distinct()
+                .toList());
+
+        exc.getRequest().getHeader().removeCookies(names);
+    }
+
+    /**
+     * To be called on logout: the exchange has no session any more, also not one to be read from a removed cookie.
+     */
+    public void forgetRemovedCookies(Exchange exc) {
+        exc.getProperties().remove(REMOVED_SESSION_COOKIES);
+    }
+
+    private static String getCookieName(String cookie) {
+        return cookie.split("=", 2)[0].trim();
     }
 
     public void removeSession(Exchange exc) {

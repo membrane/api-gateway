@@ -157,7 +157,8 @@ public class RewriteInterceptor extends AbstractInterceptor {
          * only <code>/</code>. A target URL with a longer path is always called as configured. A redirect goes to
          * the host of the request or to the scheme and host written in <code>to</code>: a request whose captured
          * groups, or the part of the path in front of a match without <code>^</code>, would change them, e.g. into
-         * <code>//example.com/</code>, is answered with 400.
+         * <code>//example.com/</code>, is answered with 400. In the same way, a rewrite keeps the backend or uses the
+         * scheme and host written in <code>to</code>. A rewritten path without a leading <code>/</code> gets one.
          * @example /shop/v2/$1
          */
         @Required
@@ -225,7 +226,7 @@ public class RewriteInterceptor extends AbstractInterceptor {
             return RETURN;
 
         if (mapping != null) {
-            var newUri = replace(requestPathQuery, mapping);
+            var newUri = rewrite(requestPathQuery, mapping);
             if (isAbsoluteUrl(newUri)) {
                 newUri = getPathQueryOrSetError(router.getConfiguration().getUriFactory(), newUri, exc);
                 if (newUri == null)
@@ -265,9 +266,15 @@ public class RewriteInterceptor extends AbstractInterceptor {
 
             log.debug("match found: {} replacing with: {}", mapping.from, mapping.to);
 
-            String newDest = replace(pathQuery, mapping);
+            String newDest = rewrite(pathQuery, mapping);
 
-            if (!isAbsoluteUrl(newDest) && schemaHostPort != null) {
+            if (isAbsoluteUrl(newDest)) {
+                // As for a redirect, only the configuration may name the host
+                if (!isConfiguredHost(newDest, mapping.to)) {
+                    setError(exc, pathQuery, "The rewritten URL would lead to another host.");
+                    return false;
+                }
+            } else if (schemaHostPort != null) {
                 // prepend schema, host and port from original uri
                 newDest = schemaHostPort + newDest;
             }
@@ -305,15 +312,21 @@ public class RewriteInterceptor extends AbstractInterceptor {
     }
 
     /**
-     * The replacement text in front of its first group reference ('$') or escape ('\').
+     * The replacement text in front of its first group reference ('$'). As in {@link String#replaceAll}, a '\' makes
+     * the next character a literal one and is dropped. For example, <code>https://api\.example.com/$1</code> gives
+     * <code>https://api.example.com/</code>.
      */
     static String literalPrefix(String replacement) {
+        final var prefix = new StringBuilder();
         for (var i = 0; i < replacement.length(); i++) {
-            final var c = replacement.charAt(i);
-            if (c == '$' || c == '\\')
-                return replacement.substring(0, i);
+            var c = replacement.charAt(i);
+            if (c == '$')
+                break;
+            if (c == '\\' && ++i < replacement.length())
+                c = replacement.charAt(i);
+            prefix.append(c);
         }
-        return replacement;
+        return prefix.toString();
     }
 
     /**
@@ -354,6 +367,15 @@ public class RewriteInterceptor extends AbstractInterceptor {
         for (Mapping m : mappings) {
             log.debug("[from: {}],[to: {}],[do: {}]", m.from, m.to, m.getDo());
         }
+    }
+
+    /**
+     * A relative result is a path, so it starts with '/', even if 'to' does not. It is appended to the authority of a
+     * destination or target.
+     */
+    private String rewrite(String uri, Mapping mapping) {
+        final var rewritten = replace(uri, mapping);
+        return isAbsoluteUrl(rewritten) || rewritten.startsWith("/") ? rewritten : "/" + rewritten;
     }
 
     private String replace(String uri, Mapping mapping) {

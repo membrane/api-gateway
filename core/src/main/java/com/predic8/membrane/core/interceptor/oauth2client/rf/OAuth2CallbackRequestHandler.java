@@ -114,7 +114,7 @@ public class OAuth2CallbackRequestHandler {
             }
 
             OAuth2TokenResponseBody tokenResponse = auth.codeTokenRequest(
-                    publicUrlManager.getPublicURLAndReregister(exc) + callbackPath, params.getCode(),
+                    publicUrlManager.getPublicURL(exc) + callbackPath, params.getCode(),
                     PKCEVerifier.getVerifier(stateFromUri, session), stateFromUri.getFlowContext());
 
             if (tokenResponse.getAccessToken() == null) {

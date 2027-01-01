@@ -114,7 +114,13 @@ public class Http2Client implements Runnable, AutoCloseable {
          */
         Response responseBeforeNoErrorReset() throws InterruptedException {
             cdl.await();
-            return failure == null && resetWithNoError ? response : null;
+            return resetWithNoError ? responseIfReceived() : null;
+        }
+
+        /** @return the response that completed the call, null if it failed. Waits for the completion. */
+        Response responseIfReceived() throws InterruptedException {
+            cdl.await();
+            return failure == null ? response : null;
         }
     }
 
@@ -258,6 +264,13 @@ public class Http2Client implements Runnable, AutoCloseable {
                         if (response != null)
                             return response;
                     }
+                    // The peer may also answer completely and then disconnect. The frame sender stops only after all
+                    // frames received were handled, so the END_STREAM of the response is known here.
+                    if (isCausedBy(e, FrameSenderStoppedException.class) && streamInfo.isMessageComplete()) {
+                        final var response = ri.responseIfReceived();
+                        if (response != null)
+                            return response;
+                    }
                 }
             }
             throw e;
@@ -266,9 +279,13 @@ public class Http2Client implements Runnable, AutoCloseable {
         }
     }
 
-    /** The body writer wraps the exception, see AbstractBody.write */
     private static boolean isCausedByClosedStream(Exception e) {
-        return e instanceof StreamClosedException || e.getCause() instanceof StreamClosedException;
+        return isCausedBy(e, StreamClosedException.class);
+    }
+
+    /** The body writer wraps the exception, see AbstractBody.write */
+    private static boolean isCausedBy(Exception e, Class<? extends IOException> type) {
+        return type.isInstance(e) || type.isInstance(e.getCause());
     }
 
     @Override

@@ -17,12 +17,17 @@ import com.predic8.membrane.core.exchange.*;
 import com.predic8.membrane.core.interceptor.authentication.session.SessionManager.*;
 import com.predic8.membrane.core.interceptor.authentication.session.StaticUserDataProvider.*;
 import com.predic8.membrane.core.router.*;
+import org.h2.jdbcx.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
 
+import javax.sql.*;
 import java.net.*;
+import java.sql.*;
+import java.time.*;
 import java.util.*;
+import java.util.concurrent.atomic.*;
 
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_X_WWW_FORM_URLENCODED;
 import static com.predic8.membrane.core.http.Request.get;
@@ -30,6 +35,7 @@ import static com.predic8.membrane.core.http.Request.post;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 class LoginInterceptorTest {
 
@@ -261,6 +267,116 @@ class LoginInterceptorTest {
         assertEquals(RETURN, interceptor.handleRequest(exc));
         assertTrue(exc.getResponse().getHeader().getLocation().endsWith("?target=" + URLEncoder.encode("/resource?a=1", UTF_8)),
                 exc.getResponse().getHeader().getLocation());
+    }
+
+    @Test
+    void identityHeaderOfAnotherUserIsRemoved() throws Exception {
+        interceptor.setUserDataProvider(johnWithRoleAndBobWithout());
+        interceptor.init(new DummyTestRouter());
+
+        assertEquals(List.of("X-Other: kept"), headersForwardedFor("bob", Map.of()));
+        assertEquals(List.of("X-Other: kept", "X-Role: admin"), headersForwardedFor("john", Map.of("headerX-Role", "admin")));
+    }
+
+    @Test
+    void identityHeaderFromAnEmptyColumnIsRemoved() throws Exception {
+        interceptor.setUserDataProvider(jdbcProvider(usersDatabase()));
+        interceptor.init(new DummyTestRouter());
+
+        assertEquals(List.of("X-Other: kept"), headersForwardedFor("bob", Map.of()));
+    }
+
+    @Test
+    void requestsAreRejectedUntilTheDatabaseIsAvailable() throws Exception {
+        final var h2 = usersDatabase();
+        final var available = new AtomicBoolean();
+        final var dataSource = mock(DataSource.class);
+        when(dataSource.getConnection()).thenAnswer(invocation -> {
+            if (!available.get())
+                throw new SQLException("database is down");
+            return h2.getConnection();
+        });
+        final var provider = jdbcProvider(dataSource);
+        provider.retryDelay = Duration.ZERO;
+        interceptor.setUserDataProvider(provider);
+        interceptor.init(new DummyTestRouter());
+
+        final var exc = requestWithRoleHeaders("bob", Map.of());
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+        assertEquals(500, exc.getResponse().getStatusCode());
+
+        available.set(true);
+        assertEquals(List.of("X-Other: kept"), headersForwardedFor("bob", Map.of()));
+    }
+
+    /**
+     * A provider written before getAttributeNames() existed keeps working.
+     */
+    @Test
+    void providerWithoutAttributeNames() throws Exception {
+        interceptor.setUserDataProvider(new UserDataProvider() {
+            @Override
+            public void init(Router router) {
+            }
+
+            @Override
+            public Map<String, String> verify(Map<String, String> postData) {
+                return Map.of();
+            }
+        });
+        interceptor.init(new DummyTestRouter());
+
+        assertEquals(List.of("X-Other: kept", "X-Role: admin"), headersForwardedFor("john", Map.of("headerX-Role", "admin")));
+    }
+
+    private static StaticUserDataProvider johnWithRoleAndBobWithout() {
+        final var john = new UserConfig("john", "password");
+        john.setAttributes(Map.of("headerX-Role", "admin"));
+        final var users = new StaticUserDataProvider();
+        users.setUsers(List.of(john, new UserConfig("bob", "bobpass")));
+        return users;
+    }
+
+    private static JdbcDataSource usersDatabase() throws SQLException {
+        final var h2 = new JdbcDataSource();
+        h2.setURL("jdbc:h2:mem:%s;DB_CLOSE_DELAY=-1".formatted(UUID.randomUUID()));
+        try (var con = h2.getConnection(); var stmt = con.createStatement()) {
+            stmt.execute("CREATE TABLE USERS (USERNAME VARCHAR(50), PASSWORD VARCHAR(50), \"headerX-Role\" VARCHAR(50))");
+        }
+        return h2;
+    }
+
+    private static JdbcUserDataProvider jdbcProvider(DataSource dataSource) {
+        final var provider = new JdbcUserDataProvider();
+        provider.setDatasource(dataSource);
+        provider.setTableName("users");
+        provider.setUserColumnName("username");
+        provider.setPasswordColumnName("password");
+        return provider;
+    }
+
+    /**
+     * @return the X headers the backend receives if the client sends a role in two spellings and an unrelated header
+     */
+    private List<String> headersForwardedFor(String user, Map<String, String> attributes) throws Exception {
+        final var exc = requestWithRoleHeaders(user, attributes);
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+        return Arrays.stream(exc.getRequest().getHeader().getAllHeaderFields())
+                .map(field -> field.getHeaderName() + ": " + field.getValue())
+                .filter(field -> field.startsWith("X"))
+                .toList();
+    }
+
+    private static Exchange requestWithRoleHeaders(String user, Map<String, String> attributes) throws Exception {
+        final var session = new Session();
+        session.preAuthorize(user, attributes);
+        session.authorize();
+        final var exc = requestWith(session);
+        final var header = exc.getRequest().getHeader();
+        header.add("X-Role", "root");
+        header.add("X_Role", "root");
+        header.add("X-Other", "kept");
+        return exc;
     }
 
     private Exchange login(String target) throws Exception {

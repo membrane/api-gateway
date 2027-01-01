@@ -61,4 +61,9 @@ class CachingUserDataProviderTest {
         assertThrows(NoSuchElementException.class,
                 () -> provider.verify(Map.of("username", "alice", "password", "wrong")));
     }
+
+    @Test
+    void attributeNamesOfTheWrappedProvider() {
+        assertEquals(Set.of("username", "password", "secret"), provider.getAttributeNames());
+    }
 }

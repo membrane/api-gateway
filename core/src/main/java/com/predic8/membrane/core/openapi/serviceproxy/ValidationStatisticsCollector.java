@@ -18,21 +18,36 @@ import com.predic8.membrane.core.openapi.validators.*;
 
 import java.util.concurrent.*;
 
+import static com.predic8.membrane.core.openapi.serviceproxy.ValidationStatsKey.OVERFLOW;
+
 public class ValidationStatisticsCollector {
 
     /**
-     * Map<Status Code, StatisticCollector>
+     * Errors that would need a further entry are counted together, see {@link ValidationStatsKey#OVERFLOW}.
      */
-    private final ConcurrentHashMap<ValidationStatsKey, Integer> stats = new ConcurrentHashMap<>();
+    static final int MAX_ENTRIES = 10_000;
 
-    public ConcurrentHashMap<ValidationStatsKey, Integer> getStats() {
+    /**
+     * Number of errors by key
+     */
+    private final ConcurrentHashMap<ValidationStatsKey, Long> stats = new ConcurrentHashMap<>();
+
+    public ConcurrentHashMap<ValidationStatsKey, Long> getStats() {
         return stats;
     }
 
     public void collect(ValidationErrors vc) {
         vc.stream().forEach(validationError -> {
             // synchronized not needed because merge impl is atomic.
-            stats.merge(new ValidationStatsKey(validationError.getContext()), 1, (prev, one) -> prev + 1);
+            stats.merge(getKey(validationError.getContext()), 1L, Long::sum);
         });
+    }
+
+    /**
+     * Check and insert are not atomic: threads running in parallel can exceed the limit by one entry each.
+     */
+    private ValidationStatsKey getKey(ValidationContext ctx) {
+        final var key = new ValidationStatsKey(ctx);
+        return stats.containsKey(key) || stats.size() < MAX_ENTRIES ? key : OVERFLOW;
     }
 }

@@ -524,6 +524,94 @@ class Http2ClientTest {
     }
 
     /**
+     * The peer may answer completely and disconnect before the end of the request is sent. That is the case for a
+     * request without a body as well, as its END_STREAM is sent after its HEADERS.
+     */
+    @Test
+    void completeResponseThenDisconnectBeforeRequestEndKeepsResponse() throws Exception {
+        final var response = disconnectBeforeRequestEnd(RESPONSE_HEADERS_200, dataFrame(1, true, "ab")).get(2, TimeUnit.SECONDS);
+        assertEquals(200, response.getStatusCode());
+        assertEquals("ab", response.getBodyAsStringDecoded());
+    }
+
+    @Test
+    void completeResponseWithoutBodyThenDisconnectBeforeRequestEndKeepsResponse() throws Exception {
+        assertEquals(200, disconnectBeforeRequestEnd(RESPONSE_HEADERS_200_END_STREAM).get(2, TimeUnit.SECONDS).getStatusCode());
+    }
+
+    /** Without END_STREAM, the rest of the response is missing. */
+    @Test
+    void incompleteResponseThenDisconnectBeforeRequestEndFailsCall() throws Exception {
+        final var call = disconnectBeforeRequestEnd(RESPONSE_HEADERS_200, DATA_1_AB);
+        assertThrows(ExecutionException.class, () -> call.get(2, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void completeResponseThenDisconnectKeepsResponseOfBlockedUpload() throws Exception {
+        final var response = blockedUpload((client, peer) -> {
+            peer.getOutputStream().write(RESPONSE_HEADERS_200_END_STREAM);
+            peer.shutdownOutput();
+        }, call -> call.get(2, TimeUnit.SECONDS));
+        assertEquals(200, response.getStatusCode());
+    }
+
+    @Test
+    void incompleteResponseThenDisconnectFailsBlockedUpload() throws Exception {
+        assertBlockedUploadFails((client, peer) -> {
+            peer.getOutputStream().write(RESPONSE_HEADERS_200);
+            peer.getOutputStream().write(DATA_1_AB);
+            peer.shutdownOutput();
+        });
+    }
+
+    /** The body of the request only ends once the client noticed that the peer sent the frames and disconnected. */
+    private static CompletableFuture<Response> disconnectBeforeRequestEnd(byte[]... responseFrames) throws Exception {
+        final var router = new DefaultRouter();
+        try (final var backend = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            backend.setSoTimeout(2000);
+            final var connection = createConnection(router, backend);
+            final var socket = connection.socket; // the connection forgets it when it is closed
+            try (final var peer = backend.accept()) {
+                peer.setSoTimeout(2000);
+                final var client = new Http2Client(connection, false);
+                final var disconnected = new CountDownLatch(1);
+                final var call = callAsync(client, post("http://localhost/").header("Host", "localhost").body(new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        try {
+                            disconnected.await();
+                        } catch (InterruptedException e) {
+                            throw new IOException(e);
+                        }
+                        return -1;
+                    }
+                }).buildExchange());
+
+                try {
+                    readUntilRequestHeaders(peer);
+                    for (final var frame : responseFrames)
+                        peer.getOutputStream().write(frame);
+                    peer.shutdownOutput();
+
+                    // The receiver closes the connection after it stopped the frame sender
+                    final var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                    while (!socket.isClosed()) {
+                        if (System.nanoTime() > deadline)
+                            fail("The client did not close the connection after the peer disconnected");
+                        Thread.sleep(10);
+                    }
+                } finally {
+                    disconnected.countDown();
+                }
+                call.handle((response, e) -> null).get(2, TimeUnit.SECONDS);
+                return call;
+            }
+        } finally {
+            router.stop();
+        }
+    }
+
+    /**
      * A closed stream must not count against the peer's MAX_CONCURRENT_STREAMS, otherwise a pooled
      * connection can no longer be reused once that many requests have been sent over it.
      */

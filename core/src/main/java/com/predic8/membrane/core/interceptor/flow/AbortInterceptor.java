@@ -48,7 +48,7 @@ public class AbortInterceptor extends AbstractFlowWithChildrenInterceptor {
                 log.debug("Invoking handleResponse() on {}", interceptor);
                 try {
                     interceptor.handleResponse(exchange);
-                } catch (Exception e) {
+                } catch (Throwable e) {
                     createProblemDetails(ABORT, interceptor, exchange, e);
                 }
             }

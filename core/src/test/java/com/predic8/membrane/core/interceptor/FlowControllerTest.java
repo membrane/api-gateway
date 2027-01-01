@@ -14,8 +14,10 @@
 package com.predic8.membrane.core.interceptor;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
 import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.http.ThrowingInputStream;
 import com.predic8.membrane.core.interceptor.Interceptor.Flow;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
@@ -107,6 +109,54 @@ class FlowControllerTest {
     }
 
     @Test
+    void requestErrorAbortsLikeAnException() {
+        final var failure = new Error("boom");
+        final List<Interceptor> chain = List.of(probe("a"), probe("b"), throwingInRequest("c", failure));
+
+        assertEquals(ABORT, controller().invokeRequestHandlers(exchange, chain));
+
+        assertEquals(List.of("a:request", "b:request", "c:request", "b:abort", "a:abort"), calls);
+        assertEquals(500, exchange.getResponse().getStatusCode());
+        assertSame(failure, reasonSeenByAbortHandler);
+    }
+
+    @Test
+    void responseErrorAbortsLikeAnException() {
+        final var failure = new Error("boom");
+        final List<Interceptor> chain = List.of(probe("a"), probe("b"), throwingInResponse("c", failure));
+
+        assertEquals(ABORT, controller().invokeResponseHandlers(exchange, chain));
+
+        assertEquals(List.of("c:response", "b:abort", "a:abort"), calls);
+        assertEquals(500, exchange.getResponse().getStatusCode());
+        assertSame(failure, reasonSeenByAbortHandler);
+    }
+
+    /**
+     * Setting the error response discards the previous body, which must not be read again.
+     */
+    @Test
+    void errorWhileReadingResponseBodyAbortsLikeAnException() {
+        final var failure = new Error("boom");
+        final var response = Response.ok().build();
+        response.setBody(new Body(new ThrowingInputStream("partial".getBytes(), failure), 100));
+        exchange.setResponse(response);
+        final List<Interceptor> chain = List.of(probe("a"), new AbstractInterceptor() {
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                exc.getResponse().getBody().read();
+                return CONTINUE;
+            }
+        });
+
+        assertEquals(ABORT, controller().invokeResponseHandlers(exchange, chain));
+
+        assertEquals(List.of("a:abort"), calls);
+        assertEquals(500, exchange.getResponse().getStatusCode());
+        assertSame(failure, reasonSeenByAbortHandler);
+    }
+
+    @Test
     void laterExceptionKeepsFirstAbortionReason() {
         final var first = new RuntimeException("first");
         exchange.setProperty(ABORTION_REASON, first);
@@ -155,7 +205,16 @@ class FlowControllerTest {
 
     @Test
     void abortHandlerFailureDoesNotStopUnwinding() {
-        List<Interceptor> chain = List.of(probe("a"), failingInAbort("b"), abortingInResponse("c"));
+        assertAbortHandlerFailureDoesNotStopUnwinding(new RuntimeException("fail in abort"));
+    }
+
+    @Test
+    void abortHandlerErrorDoesNotStopUnwinding() {
+        assertAbortHandlerFailureDoesNotStopUnwinding(new Error("boom"));
+    }
+
+    private void assertAbortHandlerFailureDoesNotStopUnwinding(Throwable failure) {
+        List<Interceptor> chain = List.of(probe("a"), failingInAbort("b", failure), abortingInResponse("c"));
 
         assertEquals(ABORT, controller().invokeResponseHandlers(exchange, chain));
 
@@ -451,12 +510,29 @@ class FlowControllerTest {
         return new Probe(name).responseOutcome(ABORT);
     }
 
-    private Probe throwingInResponse(String name, RuntimeException failure) {
+    private Probe throwingInRequest(String name, Throwable failure) {
+        return new Probe(name).requestFailure(failure);
+    }
+
+    private Probe throwingInResponse(String name, Throwable failure) {
         return new Probe(name).responseFailure(failure);
     }
 
-    private Probe failingInAbort(String name) {
-        return new Probe(name).failInAbort();
+    private Probe failingInAbort(String name, Throwable failure) {
+        return new Probe(name).abortFailure(failure);
+    }
+
+    /**
+     * Throws the given failure, which has to be unchecked.
+     */
+    private static void throwIfSet(Throwable failure) {
+        switch (failure) {
+            case null -> {
+            }
+            case RuntimeException e -> throw e;
+            case Error e -> throw e;
+            default -> throw new IllegalArgumentException(failure);
+        }
     }
 
     /**
@@ -466,8 +542,9 @@ class FlowControllerTest {
 
         private Outcome requestOutcome = CONTINUE;
         private Outcome responseOutcome = CONTINUE;
-        private RuntimeException responseFailure;
-        private boolean failInAbort;
+        private Throwable requestFailure;
+        private Throwable responseFailure;
+        private Throwable abortFailure;
 
         private Probe(String name) {
             setDisplayName(name);
@@ -483,27 +560,32 @@ class FlowControllerTest {
             return this;
         }
 
-        private Probe responseFailure(RuntimeException failure) {
+        private Probe requestFailure(Throwable failure) {
+            requestFailure = failure;
+            return this;
+        }
+
+        private Probe responseFailure(Throwable failure) {
             responseFailure = failure;
             return this;
         }
 
-        private Probe failInAbort() {
-            failInAbort = true;
+        private Probe abortFailure(Throwable failure) {
+            abortFailure = failure;
             return this;
         }
 
         @Override
         public Outcome handleRequest(Exchange exc) {
             calls.add(getDisplayName() + ":request");
+            throwIfSet(requestFailure);
             return requestOutcome;
         }
 
         @Override
         public Outcome handleResponse(Exchange exc) {
             calls.add(getDisplayName() + ":response");
-            if (responseFailure != null)
-                throw responseFailure;
+            throwIfSet(responseFailure);
             return responseOutcome;
         }
 
@@ -511,8 +593,7 @@ class FlowControllerTest {
         public void handleAbort(Exchange exc) {
             calls.add(getDisplayName() + ":abort");
             reasonSeenByAbortHandler = exc.getProperty(ABORTION_REASON);
-            if (failInAbort)
-                throw new RuntimeException("fail in abort");
+            throwIfSet(abortFailure);
         }
     }
 }

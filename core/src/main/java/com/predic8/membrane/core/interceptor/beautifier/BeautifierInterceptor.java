@@ -17,7 +17,7 @@ package com.predic8.membrane.core.interceptor.beautifier;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
-import com.predic8.membrane.core.http.ReadingBodyException;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.prettifier.NullPrettifier;
@@ -31,6 +31,7 @@ import java.io.IOException;
 import java.nio.charset.Charset;
 
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 /**
  * @description Pretty-prints the message body according to its <code>Content-Type</code>. JSON, JSON5,
@@ -69,26 +70,22 @@ public class BeautifierInterceptor extends AbstractInterceptor {
     }
 
     private Outcome handleInternal(Message msg) {
-        try {
-            if (msg.isBodyEmpty())
-                return CONTINUE;
-        } catch (ReadingBodyException e) {
-            log.error("Could not beautify body ({}), but continuing flow.", e.getMessage());
+        final var prettifier = getPrettifier(msg);
+        // Shortcut to avoid reading bytes in NullPrettifier
+        if (prettifier instanceof NullPrettifier)
             return CONTINUE;
-        }
 
         try {
-            Prettifier prettifier = getPrettifier(msg);
-            // Shortcut not to avoid reading bytes in NullPrettifier
-            if (prettifier instanceof NullPrettifier)
+            // Reads the body completely, so a body that breaks off is not replaced with the part that arrived
+            if (msg.isEmptyOnceRead())
                 return CONTINUE;
             try (final var body = msg.getBodyAsStreamDecoded()) {
                 msg.setBodyContent(prettifier.prettify(body, getCharset(msg, prettifier)));
             }
-        } catch (IOException e) {
+        } catch (IOException | MessageException e) {
             // If it is not possible to beautify, to nothing
             // Cause will be often user input => do not log stacktrace
-            log.info("Could not beautify message body: {}", e.getMessage());
+            log.info("Could not beautify message body: {}", escapeControlCharsForLog(e.getMessage()));
         }
 
         return CONTINUE;

@@ -18,6 +18,7 @@ import com.predic8.membrane.annot.MCAttribute;
 import com.predic8.membrane.annot.MCElement;
 import com.predic8.membrane.annot.Required;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
 import static com.predic8.membrane.core.exceptions.ProblemDetails.user;
+import static com.predic8.membrane.core.http.BodyLengthCheck.WITHIN;
 import static com.predic8.membrane.core.http.MimeType.APPLICATION_JSON;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.RESPONSE;
@@ -133,7 +135,7 @@ public class Soap2JsonInterceptor extends AbstractInterceptor {
 
     private Outcome handleInternal(Exchange exc, Flow flow) {
         final var msg = exc.getMessage(flow);
-        if (msg == null || msg.isBodyEmpty()) {
+        if (msg == null || isEmpty(msg, flow)) {
             return CONTINUE;
         }
         if (!msg.isXML()) {
@@ -170,6 +172,20 @@ public class Soap2JsonInterceptor extends AbstractInterceptor {
         } catch (Exception e) {
             return conversionFailed(exc, flow, e);
         }
+    }
+
+    /**
+     * A service may answer with an empty body, e.g. for a one-way operation, whether it declares the length or
+     * not. An empty request is only passed on if it declares its length; otherwise it is rejected as invalid XML.
+     */
+    private static boolean isEmpty(Message msg, Flow flow) {
+        if (flow == REQUEST || msg.isBodyEmpty())
+            return msg.isBodyEmpty();
+        if (msg.isXML())
+            return msg.isEmptyOnceRead();
+        // Not converted, so it is not loaded: it may be an event stream that never ends. Reading stops at the
+        // first content, which closes the connection. A body of declared length is drained when the response is replaced.
+        return msg.getBody().getDeclaredLength() == -1 && msg.getBody().readUpTo(0) == WITHIN;
     }
 
     /** A service answering with a fault failed — see {@link SoapFaultProblemDetails#of}. */
