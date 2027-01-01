@@ -237,6 +237,18 @@ class HttpClientConfigurationTest {
     }
 
     @Test
+    void withReadTimeoutKeepsAllOtherSettings() throws Exception {
+        final var config = new HttpClientConfiguration();
+        fillFields(config);
+
+        final var copy = config.withReadTimeout(1234);
+
+        assertEquals(1234, copy.getConnection().getSoTimeout());
+        assertFieldsEqualExcept(config, copy, Set.of("connection"));
+        assertFieldsEqualExcept(config.getConnection(), copy.getConnection(), Set.of("soTimeout"));
+    }
+
+    @Test
     void withoutIdentityKeepsAllOtherSettings() throws Exception {
         final var tls = new SSLParser();
         fillFields(tls);

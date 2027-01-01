@@ -35,6 +35,11 @@ import static com.predic8.membrane.core.util.BeanDefinitionBasePathUtil.resolveB
 @MCElement(name = "registration")
 public class DynamicRegistration {
 
+    /**
+     * Logins wait for the registration, so it must not wait forever for an authorization server that does not answer.
+     */
+    private static final int DEFAULT_READ_TIMEOUT = 30_000;
+
     private List<Interceptor> interceptors = new ArrayList<>();
     private SSLParser sslParser;
     private SSLContext sslContext;
@@ -48,7 +53,20 @@ public class DynamicRegistration {
             sslContext = new StaticSSLContext(sslParser, router.getResolverMap(), resolveBaseLocation(this, router));
         for (Interceptor i : interceptors)
             i.init(router);
-        client = router.getHttpClientFactory().createClient(httpClientConfiguration);
+        client = router.getHttpClientFactory().createClient(getClientConfigurationWithReadTimeout());
+    }
+
+    private HttpClientConfiguration getClientConfigurationWithReadTimeout() {
+        if (httpClientConfiguration == null)
+            return new HttpClientConfiguration().withReadTimeout(DEFAULT_READ_TIMEOUT);
+        if (httpClientConfiguration.getConnection().getSoTimeout() != 0)
+            return httpClientConfiguration;
+        // The configuration can be shared with other elements, so it is not changed
+        final var copy = httpClientConfiguration.withReadTimeout(DEFAULT_READ_TIMEOUT);
+        // The factory finds the location of the file only for the configured object
+        if (copy.getBaseLocation() == null)
+            copy.setBaseLocation(resolveBaseLocation(httpClientConfiguration, router));
+        return copy;
     }
 
     public InputStream retrieveOpenIDConfiguration(String uri) throws Exception {
@@ -140,6 +158,10 @@ public class DynamicRegistration {
         return httpClientConfiguration;
     }
 
+    /**
+     * @description HTTP client settings for the requests to the OpenID discovery and the registration endpoint.
+     * Without a <code>soTimeout</code>, the read timeout is 30 seconds.
+     */
     @MCChildElement(order = 30)
     public void setHttpClientConfiguration(HttpClientConfiguration httpClientConfiguration) {
         this.httpClientConfiguration = httpClientConfiguration;

@@ -21,16 +21,25 @@ import jakarta.mail.internet.ParseException;
 import org.apache.commons.fileupload.MultipartStream;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.regex.Pattern;
 
 import static com.predic8.membrane.core.multipart.MultipartUtil.boundaryOf;
 import static com.predic8.membrane.core.multipart.MultipartUtil.isMultipart;
+import static java.io.OutputStream.nullOutputStream;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Traverses a multipart message part by part, letting the caller decide from each part's header
  * whether its body is needed at all. Use this over {@link MultipartUtil#split} whenever the parts
  * can be large or only some of them are of interest.
+ *
+ * <p>Skipping a part only avoids a copy of it. The body of the message itself is kept in memory, including the skipped
+ * parts, because it may still have to be forwarded. To bound that, limit the length of the body before, e.g. with the
+ * <code>limit</code> plugin.</p>
  *
  * <p>Example:
  * <pre>{@code
@@ -46,19 +55,30 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  */
 public class PartScanner {
 
+    private static final Pattern BARE_LINE_BREAK = Pattern.compile("(?<!\r)\n|\r(?!\n)");
+
+    /** What is checked in addition to the structure of the body. */
+    private enum Checks {
+        NONE,
+        /** Rejects nested multiparts and transfer encodings that are not supported. */
+        SUPPORTED_PARTS,
+        /** Like SUPPORTED_PARTS, and rejects content after the closing delimiter. */
+        FORM
+    }
+
     /** What {@link PartHandler} wants done with a part, decided from its header alone. */
     public enum PartAction {
         /** Buffer the body (bounded) and pass it to {@link PartHandler#handle}. */
         INSPECT,
-        /** Discard the body without reading it into memory, and continue with the next part. */
+        /** Read over the body without copying it, and continue with the next part. */
         SKIP,
-        /** Stop the traversal immediately; nothing further is read or buffered. */
+        /** Stop the traversal immediately; no further part is passed to the handler or copied. */
         STOP
     }
 
     /**
      * Decides from a part's header alone whether its body is needed, so that unwanted parts are
-     * never buffered.
+     * never copied.
      */
     public interface PartHandler {
         PartAction decide(Header partHeader);
@@ -67,9 +87,9 @@ public class PartScanner {
     }
 
     /**
-     * Streams the parts of a multipart message to a handler, holding at most one part body in memory
-     * at a time. Parts the handler does not want are discarded unread, and a part exceeding
-     * {@code maxPartSize} aborts the traversal instead of being buffered whole.
+     * Passes the parts of a multipart message to a handler, copying at most one part body at a time.
+     * Parts the handler does not want are not copied, and a part exceeding {@code maxPartSize} aborts
+     * the traversal instead of being copied whole. The body of the message itself stays in memory.
      *
      * <p>XOP/MTOM messages are traversed as their raw parts and are deliberately not reassembled:
      * reassembly would have to buffer every attachment and a base64-inflated copy of it before the
@@ -96,37 +116,51 @@ public class PartScanner {
      */
     @SuppressWarnings("deprecation")
     public static void forEachPart(Message message, String boundary, int maxPartSize, PartHandler handler) throws IOException {
-        forEachPart(message, boundary, maxPartSize, handler, true);
+        forEachPart(message, boundary, maxPartSize, handler, Checks.SUPPORTED_PARTS);
+    }
+
+    /**
+     * Like {@link #forEachPart(Message, int, PartHandler)}, but also fails if anything except whitespace follows the
+     * closing delimiter. RFC 2046, 5.1.1 allows it, but forms do not have it, and some recipients read further parts
+     * from it.
+     */
+    static void forEachFormPart(Message message, int maxPartSize, PartHandler handler) throws IOException, ParseException {
+        forEachPart(message, boundaryOf(message), maxPartSize, handler, Checks.FORM);
     }
 
     // Raw traversal for MultipartUtil's recursive transfer-decoding path.
     static void forEachRawPart(Message message, int maxPartSize, PartHandler handler) throws IOException, ParseException {
-        forEachPart(message, boundaryOf(message), maxPartSize, handler, false);
+        forEachPart(message, boundaryOf(message), maxPartSize, handler, Checks.NONE);
     }
 
     @SuppressWarnings("deprecation")
     private static void forEachPart(Message message, String boundary, int maxPartSize, PartHandler handler,
-                                    boolean checkSupported) throws IOException {
+                                    Checks checks) throws IOException {
         if (boundary.isBlank())
             throw new IOException("Empty multipart boundary");
+        // RFC 2046, 5.1.1 allows only ASCII. Recipients encode other characters differently, so each finds other parts.
+        if (!boundary.chars().allMatch(c -> c >= ' ' && c <= '~'))
+            throw new IOException("Multipart boundary contains characters that are not printable ASCII");
         try (var input = MessageUtil.getContentAsStream(message)) {
-            MultipartStream ms = new MultipartStream(input, boundary.getBytes(UTF_8));
+            final var ms = createMultipartStream(input, boundary);
             boolean hasNext = ms.skipPreamble();
             while (hasNext) {
-                Header partHeader = new Header(ms.readHeaders());
+                final var headerBlock = ms.readHeaders();
+                checkLineBreaks(headerBlock);
+                Header partHeader = new Header(headerBlock);
                 // Everything that can reject a part is decided from its header, before any body byte is buffered.
-                if (checkSupported)
+                if (checks != Checks.NONE)
                     checkSupported(partHeader);
 
                 switch (handler.decide(partHeader)) {
                     case STOP -> {
                         return;
                     }
-                    case SKIP -> ms.discardBodyData();
+                    case SKIP -> ms.readBodyData(new DelimiterGuard(nullOutputStream(), boundary));
                     case INSPECT -> {
                         BoundedOutputStream body = new BoundedOutputStream(maxPartSize);
                         try {
-                            ms.readBodyData(body);
+                            ms.readBodyData(new DelimiterGuard(body, boundary));
                         } catch (LimitExceeded e) {
                             throw new PartTooLargeException(partHeader, maxPartSize, e);
                         }
@@ -135,6 +169,43 @@ public class PartScanner {
                 }
                 hasNext = ms.readBoundary();
             }
+            if (checks == Checks.FORM)
+                checkNoEpilogue(ms, input);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static MultipartStream createMultipartStream(InputStream input, String boundary) throws IOException {
+        try {
+            return new MultipartStream(input, boundary.getBytes(UTF_8));
+        } catch (IllegalArgumentException e) {
+            // The boundary does not fit into the buffer of the stream
+            throw new IOException("Multipart boundary is too long", e);
+        }
+    }
+
+    /**
+     * The header of a part ends at the first empty line. Some recipients accept a bare LF or CR as line break, so for
+     * them the header ends earlier, and what is a header field here belongs to the body there.
+     */
+    private static void checkLineBreaks(String headerBlock) throws IOException {
+        if (BARE_LINE_BREAK.matcher(headerBlock).find())
+            throw new IOException("Malformed multipart part header: a line does not end with CRLF.");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void checkNoEpilogue(MultipartStream ms, InputStream input) throws IOException {
+        while (true) {
+            final byte b;
+            try {
+                b = ms.readByte();
+            } catch (IOException e) {
+                if (input.read() == -1)
+                    return; // MultipartStream reports the end of the body as an exception
+                throw e;
+            }
+            if (b != ' ' && b != '\t' && b != '\r' && b != '\n')
+                throw new IOException("Multipart body has content after the closing delimiter");
         }
     }
 
@@ -151,6 +222,52 @@ public class PartScanner {
                 && !cte.equalsIgnoreCase("8bit")
                 && !cte.equalsIgnoreCase("7bit")) {
             throw new IOException("Content-Transfer-Encoding '" + cte + "' is not supported.");
+        }
+    }
+
+    /**
+     * Rejects the body of a part if one of its lines starts with the delimiter. A delimiter follows a CRLF (RFC 2046,
+     * 5.1.1), so {@link MultipartStream} reads any other one as content. Some recipients also accept it after a bare LF
+     * or CR, or as the very first bytes of the body, so for them another part begins there.
+     */
+    private static class DelimiterGuard extends FilterOutputStream {
+        private static final int NOT_AT_LINE_START = -1;
+
+        private final byte[] delimiter;
+        /** Number of delimiter bytes the current line starts with, kept across writes. */
+        private int matched;
+
+        DelimiterGuard(OutputStream out, String boundary) {
+            super(out);
+            delimiter = ("--" + boundary).getBytes(UTF_8);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            check((byte) b);
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            for (var i = off; i < off + len; i++)
+                check(b[i]);
+            out.write(b, off, len);
+        }
+
+        private void check(byte b) throws IOException {
+            if (b == '\r' || b == '\n') {
+                matched = 0;
+                return;
+            }
+            if (matched == NOT_AT_LINE_START)
+                return;
+            if (b != delimiter[matched]) {
+                matched = NOT_AT_LINE_START;
+                return;
+            }
+            if (++matched == delimiter.length)
+                throw new IOException("Malformed multipart body: a delimiter does not follow a CRLF.");
         }
     }
 

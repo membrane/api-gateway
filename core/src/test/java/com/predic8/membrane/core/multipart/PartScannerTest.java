@@ -221,6 +221,63 @@ class PartScannerTest {
     }
 
     @Test
+    void bareLineBreakInPartHeaderIsRejected() {
+        for (final var lineBreak : List.of("\n", "\n\n", "\r", "\r\r")) {
+            final var msg = response(multipartBody(
+                    "Content-Disposition: form-data; name=\"x\"" + CRLF + "X-Test: a" + lineBreak + "b:c" + CRLF + CRLF + "value"));
+
+            final var e = assertThrows(IOException.class, () -> PartScanner.forEachPart(msg, 1024, inspectAll()));
+
+            assertEquals("Malformed multipart part header: a line does not end with CRLF.", e.getMessage());
+        }
+    }
+
+    /**
+     * The last content places the delimiter across the end of the buffer that MultipartStream copies with.
+     */
+    @Test
+    void lineOfAPartBodyThatStartsWithTheDelimiterIsRejected() {
+        for (final var action : List.of(PartAction.INSPECT, PartAction.SKIP)) {
+            for (final var content : List.of("a\n", "a\r", "a\r\n\n", "", "a".repeat(8180) + "\n")) {
+                final var msg = response(multipartBody(
+                        formField("x", content + "--" + BOUNDARY + CRLF + formField("y", "value"))));
+
+                final var e = assertThrows(IOException.class,
+                        () -> PartScanner.forEachPart(msg, Integer.MAX_VALUE, new RecordingHandler(h -> action)));
+
+                assertEquals("Malformed multipart body: a delimiter does not follow a CRLF.", e.getMessage());
+            }
+        }
+    }
+
+    @Test
+    void partBodyWithTextLikeTheDelimiterIsAccepted() throws Exception {
+        for (final var content : List.of("a--" + BOUNDARY, "a\n---" + BOUNDARY, "a\n--test-boundary-12\n3", "a\n\r--\n", "--", "")) {
+            final var handler = inspectAll();
+            PartScanner.forEachPart(response(multipartBody(formField("x", content), formField("y", "value"))), 1024, handler);
+            assertEquals(List.of(content, "value"), handler.handled.stream().map(Part::getBodyAsString).toList());
+        }
+    }
+
+    @Test
+    void nonAsciiBoundaryIsRejected() {
+        final var msg = response("--b\u00e9" + CRLF + formField("x", "value") + CRLF + "--b\u00e9--" + CRLF, "b\u00e9");
+
+        final var e = assertThrows(IOException.class, () -> PartScanner.forEachPart(msg, 1024, inspectAll()));
+
+        assertEquals("Multipart boundary contains characters that are not printable ASCII", e.getMessage());
+    }
+
+    @Test
+    void tooLongBoundaryIsRejected() {
+        final var msg = response("", "b".repeat(5000));
+
+        final var e = assertThrows(IOException.class, () -> PartScanner.forEachPart(msg, 1024, inspectAll()));
+
+        assertEquals("Multipart boundary is too long", e.getMessage());
+    }
+
+    @Test
     void foldedPartHeaderLineIsAccepted() throws IOException, ParseException {
         final var handler = inspectAll();
 
