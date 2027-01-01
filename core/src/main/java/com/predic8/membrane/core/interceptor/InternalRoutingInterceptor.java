@@ -163,7 +163,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
      * @param interceptors
      * @return Outcome
      */
-    private static @NotNull Outcome callInterceptors(Exchange exchange, List<Interceptor> interceptors) {
+    private @NotNull Outcome callInterceptors(Exchange exchange, List<Interceptor> interceptors) {
 
         var backInterceptors = getBackInterceptors(exchange);
 
@@ -181,9 +181,15 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
                     return o;
                 }
                 backInterceptors.add(interceptor);
-            } catch (Throwable t) {
-                log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), t.getMessage());
-                recordAbortionReason(exchange, t);
+            } catch (Exception e) {
+                log.debug("Error from interceptor {}. Aborting. Reason {}.", interceptor.getClass().getSimpleName(), e.getMessage());
+                getFlowController().setErrorResponse(exchange, interceptor.getDisplayName(), Flow.REQUEST, e);
+                recordAbortionReason(exchange, e);
+                return ABORT;
+            } catch (Error e) {
+                // Abort instead of letting it escape, so that the abort handlers release their resources.
+                log.warn("Error from interceptor {}. Aborting.", interceptor.getDisplayName(), e);
+                recordAbortionReason(exchange, e);
                 return ABORT;
             }
         }
