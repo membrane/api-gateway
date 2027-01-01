@@ -38,7 +38,6 @@ import javax.annotation.*;
 import javax.annotation.concurrent.*;
 import java.io.*;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.predic8.membrane.annot.Constants.*;
 import static com.predic8.membrane.core.http.Header.*;
@@ -88,7 +87,6 @@ public abstract class AuthorizationService {
     private SSLParser sslParser;
     private SSLContext sslContext;
     private boolean useJWTForClientAuth;
-    private final AtomicBoolean warnedAboutMissingTls = new AtomicBoolean();
     private final LogHelper logHelper = new LogHelper();
     private ClientAuthorization clientAuthorization = ClientAuthorization.CLIENT_SECRET_BASIC;
 
@@ -228,7 +226,7 @@ public abstract class AuthorizationService {
     public Response doRequest(Exchange e) throws Exception {
         logHelper.handleRequest(e);
         if (sslContext != null) {
-            checkTlsIsUsed(e);
+            rejectAndLogCallWithoutTls(e);
             e.setProperty(Exchange.SSL_CONTEXT, sslContext);
         }
         getHttpClient().call(e);
@@ -239,39 +237,26 @@ public abstract class AuthorizationService {
     /**
      * The endpoints can come from the discovery document, so they are checked when they are called.
      */
-    private void checkTlsIsUsed(Exchange exc) {
-        if (!isUseJWTForClientAuth()) {
-            try {
-                rejectCallWithoutTls(exc);
-            } catch (ConfigurationException e) {
-                log.error(e.getMessage()); // Some callers, e.g. idTokenIsValid(), drop the exception
-                throw e;
-            }
-            return;
+    private void rejectAndLogCallWithoutTls(Exchange exc) {
+        try {
+            rejectCallWithoutTls(exc);
+        } catch (ConfigurationException e) {
+            log.error(e.getMessage()); // Some callers, e.g. idTokenIsValid(), drop the exception
+            throw e;
         }
-        // The key in ssl also signs the JWT, so ssl does not have to mean that the endpoint uses TLS
-        findDestinationWithoutTls(exc).ifPresent(url -> {
-            if (warnedAboutMissingTls.compareAndSet(false, true))
-                log.warn("The authorization service has ssl settings, but its endpoint {} is called without TLS, because it starts with http://.",
-                        withoutQuery(url));
-        });
     }
 
     /**
      * An http:// URL is called without TLS, also if ssl is configured. Credentials must not be sent that way unnoticed.
      */
     static void rejectCallWithoutTls(Exchange exc) {
-        findDestinationWithoutTls(exc).ifPresent(url -> {
+        exc.getDestinations().stream().filter(url -> url.toLowerCase(ROOT).startsWith("http://")).findFirst().ifPresent(url -> {
             throw new ConfigurationException("""
                     The authorization service or its registration has ssl settings, but the endpoint %s starts with http://.
 
                     An http:// URL is called without TLS. Use https:// for the endpoint, or remove ssl. The endpoint can come from the discovery document of the authorization server.
                     """.formatted(withoutQuery(url)));
         });
-    }
-
-    private static Optional<String> findDestinationWithoutTls(Exchange exc) {
-        return exc.getDestinations().stream().filter(url -> url.toLowerCase(ROOT).startsWith("http://")).findFirst();
     }
 
     /**

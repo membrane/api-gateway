@@ -106,15 +106,15 @@ class AuthorizationServiceTest {
     }
 
     /**
-     * The key in ssl signs the JWT, so ssl does not have to mean TLS.
+     * The key in ssl signs the JWT, but a client secret or an access token can be sent as well.
      */
     @Test
-    void anHttpEndpointIsCalledIfTheKeyInSslSignsTheJwt() throws Exception {
+    void anHttpEndpointIsAlsoRejectedIfTheKeyInSslSignsTheJwt() throws Exception {
         final var auth = calling(sslWithKey(), true);
 
-        assertEquals(200, auth.doRequest(get("http://as.example.com/token")).getStatusCode());
+        assertThrows(ConfigurationException.class, () -> auth.doRequest(get("http://as.example.com/token")));
 
-        assertEquals(1, auth.calls.size());
+        assertTrue(auth.calls.isEmpty());
     }
 
     private static Exchange get(String url) throws Exception {
