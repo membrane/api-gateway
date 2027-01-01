@@ -256,10 +256,15 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         return interceptors;
     }
 
+    /**
+     * Takes path and query over as they are. The rule was matched on the encoded path, so it must not be decoded here.
+     */
     private static void updateRequestPath(Exchange exchange) throws URISyntaxException {
-        String path = new URI(exchange.getDestinations().getFirst()).getPath();
+        final var destination = new URI(exchange.getDestinations().getFirst());
+        final var path = destination.getRawPath();
         if (path != null && !path.isEmpty()) {
-            exchange.getRequest().setUri(path);
+            final var query = destination.getRawQuery();
+            exchange.getRequest().setUri(query == null ? path : path + "?" + query);
         }
     }
 
