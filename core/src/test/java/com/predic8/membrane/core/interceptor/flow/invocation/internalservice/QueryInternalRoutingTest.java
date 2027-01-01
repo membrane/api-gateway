@@ -32,7 +32,6 @@ class QueryInternalRoutingTest extends AbstractInternalServiceRoutingInterceptor
             api.getTarget().setUrl("internal://a");
         });
 
-        // The target of an internal API is used as it is, the target of an API is first combined with the request path
         internal(api -> {
             api.setName("a");
             api.getTarget().setUrl("internal://b?x=1");
