@@ -71,6 +71,8 @@ public class ContentTypeDetector {
     private static final XOPReconstitutor xopr = new XOPReconstitutor();
 
     public static EffectiveContentType detectEffectiveContentType(Message m) {
+        if (m.getHeader().isContentTypeAmbiguous())
+            return UNKNOWN;
         try {
             jakarta.mail.internet.ContentType t = m.getHeader().getContentTypeObject();
             if (t == null)

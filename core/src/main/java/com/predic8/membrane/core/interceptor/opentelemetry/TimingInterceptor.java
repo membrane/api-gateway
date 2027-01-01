@@ -73,6 +73,14 @@ public class TimingInterceptor extends AbstractFlowWithChildrenInterceptor {
         return handleInternal(exc, RESPONSE);
     }
 
+    /**
+     * Not measured, so that aborted exchanges do not change the statistics.
+     */
+    @Override
+    public void handleAbort(Exchange exc) {
+        getFlowController().invokeAbortHandlers(exc, getFlow());
+    }
+
     private Outcome handleInternal(Exchange exc, Flow flow) {
         long startNs = System.nanoTime();
 

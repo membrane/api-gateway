@@ -19,6 +19,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Header;
 import com.predic8.membrane.core.http.Response;
+import com.predic8.membrane.core.interceptor.headerfilter.HeaderFilterInterceptor;
+import com.predic8.membrane.core.interceptor.headerfilter.HeaderFilterRule;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.util.CollectionsUtil;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -273,6 +275,218 @@ class CorsInterceptorTest {
     }
 
     /**
+     * The backend or the cors of an internal API has already set CORS headers. For an origin this cors does not
+     * allow, they must not reach the browser.
+     */
+    @Nested
+    class GrantsSetFurtherIn {
+
+        @BeforeEach
+        void restrictOrigins() {
+            i.setOrigins("https://trusted.example.com");
+        }
+
+        @Test
+        void removedForDisallowedOrigin() throws URISyntaxException {
+            checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, "https://untrusted.example.com").buildExchange(),
+                    responseWithGrants()));
+        }
+
+        @Test
+        void removedForNullOrigin() throws URISyntaxException {
+            checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants()));
+        }
+
+        /**
+         * The wildcard, which is the default, does not include null. A preflight is rejected, too.
+         */
+        @Test
+        void removedForNullOriginWithWildcard() throws URISyntaxException {
+            i.setOrigins(WILDCARD);
+            checkNoGrants(callInterceptors(get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants()));
+        }
+
+        @Test
+        void nullOriginAllowedInAdditionToWildcard() throws URISyntaxException {
+            i.setOrigins("* null");
+            assertEquals(WILDCARD, getAllowOrigin(callInterceptors(
+                    get("/foo").header(ORIGIN, NULL_STRING).buildExchange(), responseWithGrants())));
+        }
+
+        @Test
+        void removedFromAbortedResponse() throws URISyntaxException {
+            i.init();
+            final var exc = get("/foo").header(ORIGIN, "https://untrusted.example.com").buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            exc.setResponse(responseWithGrants());
+            i.handleAbort(exc);
+            checkNoGrants(exc);
+        }
+
+        @Test
+        void replacedForAllowedOrigin() throws URISyntaxException {
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(),
+                    responseWithGrants());
+            assertEquals(List.of("https://trusted.example.com"),
+                    exc.getResponse().getHeader().getSingleValues(ACCESS_CONTROL_ALLOW_ORIGIN).toList());
+        }
+
+        @Test
+        void keptWithoutOrigin() throws URISyntaxException {
+            assertEquals(WILDCARD, getAllowOrigin(callInterceptors(get("/foo").buildExchange(), responseWithGrants())));
+        }
+
+        /**
+         * The request may have had credentials that a plugin removed before it went to the backend.
+         */
+        @Test
+        void credentialsRemovedIfNotConfigured() throws URISyntaxException {
+            assertNull(allowCredentialsOf(callInterceptors(
+                    get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(), responseWithGrants())));
+        }
+
+        @Test
+        void credentialsKeptIfConfigured() throws URISyntaxException {
+            i.setCredentials(true);
+            assertEquals("true", allowCredentialsOf(callInterceptors(
+                    get("/foo").header(ORIGIN, "https://trusted.example.com").buildExchange(), responseWithGrants())));
+        }
+
+        private static String allowCredentialsOf(Exchange exc) {
+            return exc.getResponse().getHeader().getFirstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS);
+        }
+
+        private static Response responseWithGrants() {
+            return ok("OK")
+                    .header(ACCESS_CONTROL_ALLOW_ORIGIN, WILDCARD)
+                    .header(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true")
+                    .header(ACCESS_CONTROL_EXPOSE_HEADERS, "X-Request-ID")
+                    .header("X-Request-ID", "99")
+                    .build();
+        }
+
+        private static void checkNoGrants(Exchange exc) {
+            final var h = exc.getResponse().getHeader();
+            checkAllowHeaders(h, emptySet());
+            assertNull(h.getFirstValue(ACCESS_CONTROL_EXPOSE_HEADERS));
+            assertEquals("99", h.getFirstValue("X-Request-ID"));
+            assertEquals(List.of(ORIGIN), h.getSingleValues(VARY).toList());
+        }
+    }
+
+    /**
+     * A plugin after cors changes the Origin of the request, e.g. to hide it from the backend. The browser still
+     * checks the response against the origin it has sent.
+     */
+    @Nested
+    class OriginChangedAfterCors {
+
+        private static final String TRUSTED = "https://trusted.example.com";
+        private static final String UNTRUSTED = "https://untrusted.example.com";
+
+        @BeforeEach
+        void restrictOrigins() {
+            i.setOrigins(TRUSTED);
+            i.init();
+        }
+
+        @Test
+        void removedDisallowedOrigin() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            removeOrigin(exc);
+            GrantsSetFurtherIn.checkNoGrants(respond(exc));
+        }
+
+        @Test
+        void removedAllowedOrigin() throws URISyntaxException {
+            final var exc = requestFrom(TRUSTED);
+            removeOrigin(exc);
+            assertEquals(TRUSTED, getAllowOrigin(respond(exc)));
+        }
+
+        @Test
+        void removedDisallowedOriginAborted() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            removeOrigin(exc);
+            exc.setResponse(GrantsSetFurtherIn.responseWithGrants());
+            i.handleAbort(exc);
+            GrantsSetFurtherIn.checkNoGrants(exc);
+        }
+
+        @Test
+        void disallowedOriginReplacedWithAllowed() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            exc.getRequest().getHeader().setValue(ORIGIN, TRUSTED);
+            GrantsSetFurtherIn.checkNoGrants(respond(exc));
+        }
+
+        @Test
+        void addedOriginIsNotTheClients() throws URISyntaxException {
+            final var exc = get("/foo").buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            exc.getRequest().getHeader().setValue(ORIGIN, UNTRUSTED);
+            assertEquals(WILDCARD, getAllowOrigin(respond(exc)));
+        }
+
+        /**
+         * With internal routing, several cors run on the same exchange. Each one decides on the origin it has seen.
+         */
+        @Test
+        void nestedCorsSeesReplacedOrigin() throws URISyntaxException {
+            final var replaced = "https://gateway.example.com";
+            final var inner = new CorsInterceptor();
+            inner.setOrigins(replaced);
+            inner.init();
+
+            final var exc = requestFrom(TRUSTED);
+            exc.getRequest().getHeader().setValue(ORIGIN, replaced);
+            assertEquals(CONTINUE, inner.handleRequest(exc));
+            removeOrigin(exc);
+
+            exc.setResponse(ok("OK").build());
+            assertEquals(CONTINUE, inner.handleResponse(exc));
+            assertEquals(replaced, getAllowOrigin(exc));
+            assertEquals(CONTINUE, i.handleResponse(exc));
+            assertEquals(TRUSTED, getAllowOrigin(exc));
+        }
+
+        @Test
+        void firstPassCountsIfSameCorsRunsTwice() throws URISyntaxException {
+            final var exc = requestFrom(UNTRUSTED);
+            removeOrigin(exc);
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            GrantsSetFurtherIn.checkNoGrants(respond(exc));
+        }
+
+        /**
+         * E.g. a cors inside of a response element
+         */
+        @Test
+        void corsOnlyInResponseFlow() throws URISyntaxException {
+            GrantsSetFurtherIn.checkNoGrants(respond(get("/foo").header(ORIGIN, UNTRUSTED).buildExchange()));
+        }
+
+        private Exchange requestFrom(String origin) throws URISyntaxException {
+            final var exc = get("/foo").header(ORIGIN, origin).buildExchange();
+            assertEquals(CONTINUE, i.handleRequest(exc));
+            return exc;
+        }
+
+        private static void removeOrigin(Exchange exc) {
+            final var filter = new HeaderFilterInterceptor();
+            filter.setFilterRules(List.of(HeaderFilterRule.remove(ORIGIN)));
+            assertEquals(CONTINUE, filter.handleRequest(exc));
+            assertNull(exc.getRequest().getHeader().getFirstValue(ORIGIN));
+        }
+
+        private Exchange respond(Exchange exc) {
+            exc.setResponse(GrantsSetFurtherIn.responseWithGrants());
+            assertEquals(CONTINUE, i.handleResponse(exc));
+            return exc;
+        }
+    }
+
+    /**
      * The flow is aborted after cors, e.g. with a 502 when the backend is unreachable. The browser can only read
      * the error if it carries the CORS headers.
      */
@@ -365,10 +579,48 @@ class CorsInterceptorTest {
             checkAllowHeaders(h, Set.of(ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_ALLOW_CREDENTIALS));
 
         }
+
+        /**
+         * E.g. a login: the browser has no cookie yet, but only accepts the one from the response with the grant.
+         */
+        @Test
+        void credentialsAllowedWithoutCredentialsInRequest() throws URISyntaxException {
+            i.setOrigins("http://trusted.example.com");
+            i.setCredentials(true);
+
+            final var exc = callInterceptors(get("/foo").header(ORIGIN, "http://trusted.example.com").buildExchange());
+
+            assertEquals("true", exc.getResponse().getHeader().getFirstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        }
+
+        @Test
+        void noCredentialsHeaderIfNotConfigured() throws URISyntaxException {
+            i.setOrigins("http://trusted.example.com");
+
+            final var exc = callInterceptors(get("/foo")
+                    .header(ORIGIN, "http://trusted.example.com")
+                    .header(COOKIE, "sessionid=123")
+                    .buildExchange());
+
+            checkAllowHeaders(exc.getResponse().getHeader(), Set.of(ACCESS_CONTROL_ALLOW_ORIGIN));
+        }
     }
 
     @Nested
     class Preflight {
+
+        /**
+         * Browsers never send credentials with a preflight, but need the grant to send them with the actual request.
+         */
+        @Test
+        void credentialsAllowedPreflight() throws Exception {
+            i.setOrigins("https://trusted.example.com");
+            i.setCredentials(true);
+
+            final var exc = makePreflight(createPreflight("https://trusted.example.com", METHOD_POST));
+
+            assertEquals("true", exc.getResponse().getHeader().getFirstValue(ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        }
 
         @Test
         void allowAllWithHeaderPreflight() throws Exception {

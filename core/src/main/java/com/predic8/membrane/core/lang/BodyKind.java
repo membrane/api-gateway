@@ -79,7 +79,7 @@ public enum BodyKind {
      * @param documentStart the characters a document of the language can start with, after whitespace
      */
     public static BodyKind of(Message msg, Predicate<String> isOwnType, String documentStart) {
-        if (isEmpty(msg))
+        if (msg.isEmptyOnceRead())
             return EMPTY;
         var kind = byContentType(msg.getHeader().getContentType(), isOwnType);
         if ((kind == FORM || kind == FOREIGN) && startsLikeDocument(msg, documentStart))
@@ -112,13 +112,6 @@ public enum BodyKind {
         if (hasMediaType(APPLICATION_X_WWW_FORM_URLENCODED, contentType))
             return FORM;
         return FOREIGN;
-    }
-
-    /**
-     * A chunked body announces no length, so it has to be read to tell. Parsing reads it anyway.
-     */
-    private static boolean isEmpty(Message msg) {
-        return msg.isBodyEmpty() || msg.getBody().getLength() == 0;
     }
 
     /**

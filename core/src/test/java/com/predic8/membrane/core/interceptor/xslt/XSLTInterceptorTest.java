@@ -15,8 +15,14 @@ package com.predic8.membrane.core.interceptor.xslt;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.EmptyGzipBody;
+import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.xml.sax.InputSource;
 
 import javax.xml.xpath.XPath;
@@ -139,6 +145,61 @@ public class XSLTInterceptorTest {
         assertEquals(400, exc.getResponse().getStatusCode());
         assertFalse(exc.getRequest().getBodyAsStringDecoded().contains("TOP-SECRET-1234"));
         assertFalse(exc.getResponse().getBodyAsStringDecoded().contains("TOP-SECRET-1234"));
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+        contentType.assertRequestIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyGzipRequestIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertRequestIsPassedOn(customer2person());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void emptyGzipResponseIsPassedOn(EmptyGzipBody empty) throws Exception {
+        empty.assertResponseIsPassedOn(customer2person());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(customer2person(), "<CUSTOMER/>");
+    }
+
+    private static XSLTInterceptor customer2person() {
+        final var interceptor = new XSLTInterceptor();
+        interceptor.setXslt("classpath:/customer2person.xsl");
+        interceptor.init(new DummyTestRouter());
+        return interceptor;
     }
 
     private void assertXPath(String xpathExpr, String expected)

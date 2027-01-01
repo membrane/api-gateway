@@ -16,6 +16,7 @@ package com.predic8.membrane.core.multipart;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.ChunkedBody;
+import com.predic8.membrane.core.http.DecodingException;
 import com.predic8.membrane.core.http.Message;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.http.Request;
@@ -23,11 +24,15 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.apache.commons.fileupload.MultipartStream;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -224,11 +229,14 @@ class XOPReconstitutorTest {
                 () -> reconstitutor.getReconstitutedMessage(response));
     }
 
-    @Test
-    void unparsableContentTypeFallsBackToOriginalStream() throws IOException {
-        final var response = response("{}", UNPARSABLE_CONTENT_TYPE);
+    @ParameterizedTest
+    @EnumSource
+    void reconstituteIfNecessaryRejectsInvalidContentType(InvalidContentType contentType) {
+        final var response = contentType.applyTo(response("<a/>", "text/xml"));
 
-        assertEquals("{}", IOUtils.toString(reconstitutor.reconstituteIfNecessary(response), UTF_8));
+        final var e = assertThrows(com.predic8.membrane.core.http.InvalidContentTypeException.class,
+                () -> reconstitutor.reconstituteIfNecessary(response));
+        assertTrue(e.belongsTo(response));
     }
 
     /**
@@ -267,7 +275,8 @@ class XOPReconstitutorTest {
     }
 
     // -------------------------------------------------------------------------
-    // Fallback behaviour — reconstituteIfNecessary never throws
+    // Fallback behaviour — reconstituteIfNecessary only throws for an invalid Content-Type or if the
+    // body cannot be read
     // -------------------------------------------------------------------------
 
     @Test
@@ -423,6 +432,19 @@ class XOPReconstitutorTest {
         assertTrue(e.belongsTo(response));
         assertTrue(response.getBody().hasFailed());
         assertNull(ExceptionUtils.throwableOfType(e, XopReassemblyException.class));
+    }
+
+    /**
+     * The fallback is for a package that is broken. Falling back to a body that cannot be read would let
+     * the parser fail on the multipart boundary, and report bad XML instead of the read failure.
+     */
+    @Test
+    void reconstituteIfNecessaryRejectsUndecodablePackage() throws Exception {
+        final var response = UndecodableBody.TRUNCATED_GZIP_XOP.applyTo(Response.ok().build(), "<a/>");
+
+        final var e = assertThrows(ReadingBodyException.class, () -> reconstitutor.reconstituteIfNecessary(response));
+        assertTrue(e.belongsTo(response));
+        assertInstanceOf(DecodingException.class, e.getCause());
     }
 
     @Test

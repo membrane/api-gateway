@@ -23,12 +23,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.security;
-import static com.predic8.membrane.core.http.Header.COOKIE;
 import static com.predic8.membrane.core.http.Header.ORIGIN;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.cors.CorsInterceptor.WILDCARD;
-import static com.predic8.membrane.core.interceptor.cors.CorsUtil.getNormalizedOrigin;
 import static org.springframework.http.HttpHeaders.*;
 
 public abstract class AbstractCORSHandler {
@@ -55,9 +53,10 @@ public abstract class AbstractCORSHandler {
 
     protected abstract String getRequestMethod(Exchange exc);
 
-    public Outcome handle(Exchange exc) {
-        String origin = getNormalizedOrigin(exc);
-
+    /**
+     * @param origin normalized origin the client has sent, or null if it sent none
+     */
+    public Outcome handle(Exchange exc, String origin) {
         // Ordinary none CORS request -> let pass
         if (origin == null)
             return CONTINUE;
@@ -146,8 +145,12 @@ public abstract class AbstractCORSHandler {
         }
 
         ResponseHeaderBuilder allowCredentials(boolean allowCredentials) {
-            if (credentialsNeeded(requestHeader)) {
-                responseHeader.setValue(ACCESS_CONTROL_ALLOW_CREDENTIALS, String.valueOf(allowCredentials));
+            // Not dependent on credentials in the request: a preflight never has any, a login does not have them yet
+            if (allowCredentials) {
+                responseHeader.setValue(ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
+            } else {
+                // The backend may have set it
+                responseHeader.removeFields(ACCESS_CONTROL_ALLOW_CREDENTIALS);
             }
             return this;
         }
@@ -168,16 +171,6 @@ public abstract class AbstractCORSHandler {
         if (header.getSingleValues(VARY).anyMatch(v -> v.equalsIgnoreCase(VARY_VALUE) || v.equals(WILDCARD)))
             return;
         header.add(VARY, VARY_VALUE);
-    }
-
-    private static boolean credentialsNeeded(Header header) {
-        if (header.contains(COOKIE)) {
-            return true;
-        }
-        if (header.contains(Header.AUTHORIZATION)) {
-            return true;
-        }
-        return false;
     }
 
     protected String determineAllowOriginHeader(String requestOrigin) {

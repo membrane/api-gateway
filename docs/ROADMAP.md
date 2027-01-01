@@ -163,6 +163,11 @@
   - Story: nothing in Membrane calls it since #3353 removed the last caller, a test. All stores still implement it: `MemoryExchangeStore`, `LimitedMemoryExchangeStore`, `FileExchangeStore`, `MongoDBExchangeStore`, `ElasticSearchExchangeStore`, `LokiExchangeStore` and `ForgetfulExchangeStore`.
   - Remove it from the interface and from all stores. `removeAllExchanges(Proxy)` stays: `RuleManager.removeRule()` and `replaceRule()` use it.
   - **Breaking** for code outside Membrane that calls it, and for custom stores that implement it with `@Override`.
+- Rename `Message.isBodyEmpty()` to `isKnownToBeEmpty()`
+  - Story: `isBodyEmpty()` never reads the body. For an unread body that is chunked or ends with the connection it returns `false`, even if the body turns out to be empty, so `false` can also mean "not known yet". Code that reads the body anyway has to use `isEmptyOnceRead()`, but the name does not say so. `transform`, `validator` and `analyser` used the wrong one and failed on an empty body labelled as gzip (PR #4071).
+  - Reading the body in `isBodyEmpty()` is not an option: `log` would hang on event streams, `emptyBody()` would load a body into memory only to drop it, and `openapi` and the body protection plugins inspect the body as a stream.
+  - Check each caller for which of the two it needs. `soap2json`, `json2soap`, `xml2json` with a schema, `kubernetesValidation` and `echo` read the body after the check.
+  - **Breaking** for code outside Membrane and for scripts that call `isBodyEmpty()` or use `bodyEmpty`.
 - Remove `maxDays` from `fileExchangeStore`
   - Story: `maxDays` is documented to delete exchange folders older than the given number of days, but it has never worked when set in a configuration:
     - From 4.1.0, where it was added, nothing called `initializeTimer()`, the method that schedules the cleanup.
@@ -208,6 +213,16 @@
 - Remove SOAP2REST XSLT Interceptor (?):
   - rm HTTP2XMLInterceptor
   - rm com.predic8.membrane.core.http.xml
+- Remove `AbstractXmlElement` and `XMLElement` (`com.predic8.membrane.core.config`)
+  - Story: `AbstractXmlElement` is the hand-written StAX parser and writer of the old configuration (`parse`, `write`, `toXml`, `parseAttributes`, `getElementName`). Today the configuration is read with the annotations (`@MCElement`, `@MCAttribute`, ...), for XML and for YAML. 29 classes still extend it, directly or indirectly, 13 of them without using it.
+  - Unused, remove `extends AbstractXmlElement` and the overridden methods. `core` and its tests compile without them:
+    - `interceptor.balancer`: `ByThreadStrategy`, `RoundRobinStrategy`, `PriorityStrategy`, `faultmonitoring.FaultMonitoringStrategy`, `Node`, `JSESSIONIDExtractor`, `XMLElementSessionIdExtractor`, `PolyglotSessionIdExtractor`
+    - `interceptor.authentication.session`: `SessionManager` (with its subclass `JwtSessionManager`), `AccountBlocker`
+    - `interceptor.formvalidation`: `FormValidationInterceptor.Field`
+    - `interceptor.rest`: `REST2SOAPInterceptor.Mapping`
+  - Still used, all in `com.predic8.membrane.core.http.xml`: `Component`, `Exchange`, `Header`, `Headers`, `Host`, `JSONBody`, `Message` (with `Request` and `Response`), `Param`, `Path`, `PlainBody`, `Port`, `Query`, `URI`, `XMLBody`. They describe an HTTP message as XML for `http2xml`, `rest2Soap` and `soap2Rest`.
+  - The two base types can go once the `http.xml` package is removed (see "Remove SOAP2REST XSLT Interceptor") or no longer needs them. Removing `http2xml` and `soap2Rest` is not enough, as `rest2Soap` uses the package too.
+  - **Breaking** only for code outside Membrane that calls these methods or extends the base class. The configuration does not change.
 - Log harmonization:
   - Decide if log message start with uppercase or lowercase.
      - e.g.:  Error loading log configuration., Started 1 API:, Closing server port:, listening at '*:2000'
@@ -296,6 +311,30 @@
   - Story: 7.8 can validate SOAP header blocks (#3582) but leaves it off by default, so an update does not start rejecting messages whose headers passed before. With `bound`, the header blocks the WSDL binds with `soap:header` and `soap:headerfault` are validated against the WSDL's schemas.
   - **Breaking**: a message with an invalid bound header block is rejected. Name `headers: none` in the release notes as the way to keep the old behavior.
   - Change the default of the `headers` field and `@default` of `setHeaders` in `ValidatorInterceptor`, and of the `WSDLValidator` constructors without a `HeaderValidation` parameter.
+- OpenAPI: map the matched base path to the base path of the backend server
+  - Story: the `servers` of an OpenAPI are alternatives for the same API, so with `/public` and `https://backend.example/v1`, `/public/pets` and `https://backend.example/v1/pets` are the same operation. An `api` without a `target` accepts requests under the base path of every server, but `OpenAPIInterceptor.setDestinationsFromOpenAPI` takes only scheme, host and port from the server URL and appends the request URI unchanged. Today, `/public/pets` is forwarded to `https://backend.example/public/pets`. Forwarding is only right if the matched base path is also that of the backend.
+  - Affected:
+    - relative and absolute servers with different paths, as above
+    - several absolute servers with different paths: with `https://a.example/v1` and `https://b.example/v2`, a request to `/v1/pets` can go to `https://b.example/v1/pets`
+    - `rewrite.basePath`: with `/boutique` for `http://localhost:3000/store`, the backend gets `/boutique/products`
+  - The validator knows only one base path, that of the first server or `rewrite.basePath` (`@TODO` in `OpenAPIValidator.init`). With validation, requests under the base path of any other server usually get a 404.
+  - Idea: `handleRequest` already determines the matched base path. Replace it with the path of each absolute server when building the destinations, and match the paths of the OpenAPI relative to the matched base path in the validator.
+  - Security: base paths are matched in routing form (`toRoutingPath`), but the raw URI is forwarded. Cutting the prefix off the raw URI by length is wrong for `//public/pets`, `/public;x=1/pets` or encoded characters. The path that is validated and the path the backend gets must select the same operation. Keep the query string and the encoding of the remaining path.
+  - To decide: whether `rewrite.basePath` maps back to the path of the server URL as well, or keeps forwarding the rewritten path.
+  - Tests: different base paths for relative + absolute and for several absolute servers, in both orders, with and without validation; overlapping base paths; `rewrite.basePath`; the URI forms above.
+  - **Breaking**: backends that expect the incoming base path get the one from the server URL. For `rewrite.basePath`, today's behavior is documented in `tutorials/openapi/40-Explicit-Rewrite.apis.yaml`, which has to change with it.
+  - Related: "Resolve the backend URL (destination) late", #4099 (server URL without a leading slash).
+- OpenAPI: do not take the SNI of backend connections from the OpenAPI
+  - Story: for an `api` without a `target`, `OpenAPIInterceptor` sets the host of the OpenAPI servers as SNI for the TLS handshake (`SNI_SERVER_NAME`) if all `https` servers have the same host and the `target` has no `serverName`. If the flow then chooses another backend, e.g. with `destination` or `balancer`, that name stays: with the server `https://a.example` and a `destination` to `https://c.example`, the handshake with `c.example` asks for `a.example`. The backend may answer with the wrong certificate or refuse the connection.
+  - With `https` servers on different hosts, each connection already sends its own host (#4101). A single host is kept as SNI on purpose until 8.0, see **Breaking**.
+  - Remove `OpenAPIInterceptor.setServerNameForSNI`. Without the property, `StaticSSLContext.applySNI` takes the host of the connection, and sends no SNI for IP addresses.
+  - **Breaking**: a flow that calls the backend by IP address, e.g. `destination` to `https://10.0.0.5`, fails with 500 if the certificate is only valid for the host in the OpenAPI. The same applies to an internal host name that is not in the certificate. Such an `api` has to name the host, which already works in 7.x:
+    ```yaml
+    target:
+      ssl:
+        serverName: api.example.com
+    ```
+  - Test the destination with another host name, with an IP address, and with `serverName`.
 - To discuss: make the regex engine a swappable component, with RE2/J or a comparable linear-time engine as the default
   - Story: configured regular expressions run on `java.util.regex`, which backtracks. Overlapping quantifiers can take quadratic or worse time on crafted requests (ReDoS). Today the operator has to avoid such patterns, see https://www.membrane-api.io/security/membrane-redos-protection.html.
   - A linear-time engine such as RE2/J (`com.google.re2j`, 114 KB, no dependencies) rules this out whatever the pattern.
@@ -491,3 +530,46 @@ Avoid expanding unrelated unsupported WSDL features. Use the repository’s targ
   - Whether `call` in the response flow needs anything special once results no longer merge.
   - Migration: the orchestration tutorials (`distribution/tutorials/orchestration/`) and the `call` reference docs.
 - **Breaking** with C/D, and with A/B for configurations that rely on header fields being sent or merged, and with B for configurations that rely on error statuses passing through.
+
+## Way back through the flow (Membrane 8.0.0)
+
+### `internalRouting` in the flow of an API: take the way back from the configuration, or don't allow it there
+
+- Story: `internalRouting` sends a request through the flow of an internal API and records the plugins it passed in a list on the exchange. The way back runs that list instead of following the configuration. All `internalRouting` instances share the list. The transport's own instance, which sits behind the flow of every API, is called first on the way back and, since #4091, runs all of it (before, the plugins ran twice). With `A, destination internal://x, internalRouting, D` and a plugin `C` in `x`, the request order is A, C, D, but the response order is C, D, A instead of D, C, A.
+- Goal: the way back is the reverse of the configuration, as for every other plugin with children. `if` evaluates its condition again on the way back, and that alone decides whether its children are called. For `A, if { destination x, internalRouting }, D`:
+
+  | Condition on request | Condition on response | Request | Response |
+  |---|---|---|---|
+  | true | true | A, C, D | D, C, A |
+  | true | false | A, C, D | D, A |
+  | false | true | A, D | D, C, A |
+
+  A `chain` in place of `destination` and `internalRouting` already behaves like this.
+- Problem: `internalRouting` has no attribute and takes the API from the destination on the exchange. On the way back that destination is gone, because routing replaced it with the target of `x`. If the condition was false on the request, it was never set.
+- Option 1: name the API in the configuration, and require it when `internalRouting` is used in a flow:
+  ```yaml
+  flow:
+    - internalRouting:
+        api: x
+    - setHeader: ...
+  ```
+  The way back runs the plugins of `x` in reverse, without anything recorded. A `destination` before it is no longer needed.
+  - Pro: plugins can still run between the internal API and the backend.
+  - Con: a second way to do what `chain` does, except that it also takes over the target of `x`.
+- Option 2: don't allow `internalRouting` in a flow (`excludeFromFlow = true`), like `dispatching` and `userFeature`. A `destination` or `target` with `internal://x` still works through the transport's instance, and shared plugins go into a `chain`.
+  - Pro: only one `internalRouting` is left, so the order problem can't occur. No new attribute.
+  - Con: with only `destination: internal://x`, the plugins after it run before those of `x` on the request (A, D, C). To keep the order, the plugins of `x` have to move into a `chain`.
+- Both options: the transport's instance still has to remember which APIs it routed to, because `destination`, `balancer` or `openapi` can choose them per request, e.g. `if { destination x } else { destination y }`. It needs only the APIs, not a list of plugins: those come from the flows of the APIs, in reverse.
+- Suggestion: option 2, unless there is a use case for plugins between the internal API and the backend. No tutorial or example uses `internalRouting` in a flow.
+- To decide:
+  - Option 1 or 2.
+  - With option 1, the plugins of `x` miss `handleAbort` when `internalRouting` is inside an `if`, `choose` or `for`, because these don't pass it on to their children. Today the transport's instance calls them if the backend call aborts. See the next section.
+- Tests: the order on the way back for response and abort, the table above, an internal API that routes to another one, and an internal API that returns early.
+- **Breaking**: option 1 for flows that use `internalRouting` without `api`, option 2 for all flows that use it. They fail at startup; name the replacement in the error message and the migration guide.
+
+### Reject plugins that release something on the way back inside `if`, `choose`, `for` or `request`
+
+- Story: `balancer` and `throttle` count running requests, `openTelemetry` ends its span. They do this in `handleResponse` and `handleAbort`. `if` and `choose` evaluate their condition again in the response flow, so a plugin that ran on the request can miss `handleResponse`. `if`, `choose` and `for` don't pass `handleAbort` on, and the children of `request` are never called on the way back. The request then stays counted as running, and nothing in the log points to it.
+- Idea: fail at startup with a `ConfigurationException` that names the plugin and the alternative: put the plugin into an internal API and only the `destination` into the `if`, e.g. `if { destination internal://x }`. The transport's `internalRouting` then always calls the plugins of `x` on the way back, also on abort.
+- Find nested plugins too, e.g. a `balancer` in a `chain` in an `if`, and with option 1 of the previous section also those of an API named in `internalRouting`.
+- **Breaking**: configurations with one of these plugins inside a conditional or a `request` block fail at startup.

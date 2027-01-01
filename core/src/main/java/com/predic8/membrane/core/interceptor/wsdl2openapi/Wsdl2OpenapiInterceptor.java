@@ -53,12 +53,16 @@ import org.xml.sax.InputSource;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.net.MalformedURLException;
+import java.net.URL;
 import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
+import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.*;
+import static com.predic8.membrane.core.interceptor.FlowController.recordAbortionReason;
 import static com.predic8.membrane.core.interceptor.InterceptorUtil.getInterceptors;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
@@ -68,7 +72,9 @@ import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPIPublisher.PA
 import static com.predic8.membrane.core.util.HttpUtil.getMessageForStatusCode;
 import static com.predic8.membrane.core.util.URLParamUtil.DuplicateKeyOrInvalidFormStrategy.ERROR;
 import static com.predic8.membrane.core.util.URLParamUtil.getParams;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 import static com.predic8.membrane.core.util.wsdl.parser.Operation.Direction.OUTPUT;
+import static java.util.Locale.ROOT;
 import static org.w3c.dom.DOMException.INVALID_CHARACTER_ERR;
 
 /**
@@ -84,6 +90,10 @@ import static org.w3c.dom.DOMException.INVALID_CHARACTER_ERR;
  * <p>
  * An API exposes a single port of a single service of the WSDL. To expose several services of one
  * WSDL, declare one API per service.
+ * </p>
+ * <p>
+ * The service is called at the address in the WSDL, unless the <i>target</i> of the API names another
+ * backend. If the target has a host, only the path is taken from the address in the WSDL.
  * </p>
  * <p>
  * The generated OpenAPI document's title is the enclosing <i>api</i>'s <code>name</code>.
@@ -167,8 +177,13 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
     /** Replaced wholesale by init(), keyed by operation name — one entry per route. */
     private Map<String, OperationRuntime> operationRuntimes = Map.of();
-    /** The WSDL's own soap:address, used when the api has no target url. Set by init(). */
+    /** The WSDL's own soap:address, used when the api has a target with neither url nor host. Set by init(). */
     private String wsdlServiceAddress;
+    /**
+     * Path and query of the WSDL's soap:address, for a target with a host. {@code null} if the target has none, or the
+     * WSDL has no address. Set by init().
+     */
+    private String wsdlServicePath;
     private OpenAPIPublisherInterceptor publisher;
 
     private final String instanceId = UUID.randomUUID().toString();
@@ -202,6 +217,11 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         operationRouter = new OperationRouter(basePath, buildRoutes(selectedPort, operationsByName));
         operationRuntimes = buildOperationRuntimes(selectedPort, operationRouter.getRoutes());
         wsdlServiceAddress = selectedPort.address();
+        checkTargetHostIsNotBlank();
+        checkTargetPortHasHost();
+        wsdlServicePath = getWsdlServicePath();
+        checkSslMatchesWsdlServiceAddress();
+        warnIfTargetIsCalledWithoutTls();
 
         var openApiModel = wsdl2OpenApi.generate();
         queryParamNames = collectQueryParamNames(openApiModel);
@@ -365,24 +385,48 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
         } catch (SoapFaultException fault) {
             log.debug("SOAP fault received for operation {}: [{}] {}", operationName, fault.getFaultCode(), fault.getFaultMessage());
             exc.setResponse(SoapFaultProblemDetails.of(fault, runtime.faultDetailSchema(), router.getConfiguration().isProduction(), getDisplayName()));
-            return ABORT;
+            return abortOperation(exc, operationName, fault);
         } catch (BackendErrorException e) {
             log.error("Operation {} failed: {}", operationName, e.getMessage());
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("The service did not carry out the operation")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         } catch (Exception e) {
             log.error("Failed to transform SOAP to JSON for operation {}", operationName, e);
             internal(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Could not transform SOAP response to JSON")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         }
 
         return CONTINUE;
+    }
+
+    /**
+     * The operation is only set if its flow ran in the request flow.
+     */
+    @Override
+    public void handleAbort(Exchange exc) {
+        final var operationName = exc.getProperty(operationPropertyKey, String.class);
+        if (operationName != null)
+            invokeOperationAbortHandlers(exc, operationName);
+    }
+
+    /**
+     * Aborts because of a failure after the flow of the operation ran. The FlowController does not call
+     * {@link #handleAbort(Exchange)} on the interceptor that aborts, so the flow is unwound here.
+     */
+    private Outcome abortOperation(Exchange exc, String operationName, Exception cause) {
+        recordAbortionReason(exc, cause);
+        invokeOperationAbortHandlers(exc, operationName);
+        return ABORT;
+    }
+
+    private void invokeOperationAbortHandlers(Exchange exc, String operationName) {
+        router.getFlowController().invokeAbortHandlers(exc, operationsByName.getOrDefault(operationName, DEFAULT_SETTINGS).getFlow());
     }
 
     private byte[] getJsonResponse(Exchange exc, String operationName) throws Exception {
@@ -605,7 +649,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
 
             exc.setProperty(operationPropertyKey, operationName);
 
-            String serviceAddress = getServiceAddress();
+            String serviceAddress = getServiceAddress(exc);
             if (serviceAddress != null) {
                 exc.setDestinations(List.of(serviceAddress));
             }
@@ -618,14 +662,14 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
                     .detail("The query string could not be parsed. Check for duplicate or malformed parameters.")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         } catch (JsonProcessingException e) {
             log.debug("The request body of operation {} is not valid JSON", operationName, e);
-            return invalidJson(exc, "The request body is not valid JSON.", e);
+            return invalidJson(exc, operationName, "The request body is not valid JSON.", e);
         } catch (UnmappableJsonException e) {
             log.debug("The request body of operation {} cannot be mapped to XML", operationName, e);
             // Its message is fixed text, written for the client.
-            return invalidJson(exc, e.getMessage(), e);
+            return invalidJson(exc, operationName, e.getMessage(), e);
         } catch (DOMException e) {
             // A field name the JSON body carries is not a legal XML name — a client mistake, so a
             // 400 rather than the 500 any other transformation failure gets. Every other DOM error
@@ -638,7 +682,7 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
                     .detail("A field name in the request body cannot be mapped to XML.")
                     .exception(e)
                     .buildAndSetResponse(exc);
-            return ABORT;
+            return abortOperation(exc, operationName, e);
         } catch (Exception e) {
             return transformationFailed(exc, operationName, e);
         }
@@ -647,14 +691,14 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
     }
 
     /** A request body that is no JSON object or value is the client's mistake: a 400. */
-    private Outcome invalidJson(Exchange exc, String detail, Exception e) {
+    private Outcome invalidJson(Exchange exc, String operationName, String detail, Exception e) {
         user(router.getConfiguration().isProduction(), getDisplayName())
                 .status(400)
                 .title("Invalid JSON")
                 .detail(detail, true)
                 .exception(e)
                 .buildAndSetResponse(exc);
-        return ABORT;
+        return abortOperation(exc, operationName, e);
     }
 
     private Outcome transformationFailed(Exchange exc, String operationName, Exception e) {
@@ -663,15 +707,87 @@ public class Wsdl2OpenapiInterceptor extends AbstractInterceptor {
                 .detail("Could not transform JSON request to SOAP")
                 .exception(e)
                 .buildAndSetResponse(exc);
-        return ABORT;
+        return abortOperation(exc, operationName, e);
     }
 
-    private String getServiceAddress() {
-        String url = apiProxy.getTargetURL();
-        if (url != null && !url.isEmpty()) {
-            return url;
+    private String getServiceAddress(Exchange exc) throws MalformedURLException {
+        if (hasTargetUrl()) {
+            return apiProxy.getTargetURL();
         }
-        return wsdlServiceAddress;
+        if (wsdlServicePath == null) {
+            return wsdlServiceAddress;
+        }
+        // Not the scheme and default port of the target: an api called by another api can use the ssl of its caller
+        final var useTls = exc.getProperty(SSL_CONTEXT) != null;
+        final var defaultPort = useTls ? 443 : 80;
+        return new URL(useTls ? "https" : "http", apiProxy.getTargetHost(),
+                apiProxy.getTarget().hasPort() ? apiProxy.getTargetPort() : defaultPort, wsdlServicePath).toString();
+    }
+
+    private boolean hasTargetUrl() {
+        return apiProxy.getTargetURL() != null && !apiProxy.getTargetURL().isEmpty();
+    }
+
+    private void checkTargetHostIsNotBlank() {
+        if (hasTargetUrl() || apiProxy.getTargetHost() == null || !apiProxy.getTargetHost().isBlank())
+            return;
+        throw new ConfigurationException("""
+                The host of the target of api '%s' is empty.
+
+                Set the host of the target, or remove the target to call the address in the WSDL %s.""".formatted(
+                apiProxy.getName(), wsdl));
+    }
+
+    private void checkTargetPortHasHost() {
+        if (!apiProxy.getTarget().hasPort() || hasTargetUrl() || apiProxy.getTargetHost() != null)
+            return;
+        throw new ConfigurationException("""
+                The target of api '%s' has a port, but no host.
+
+                Set the host of the target, or remove the port to call the address in the WSDL %s.""".formatted(
+                apiProxy.getName(), wsdl));
+    }
+
+    /**
+     * The ssl of the target and the http:// address in the WSDL contradict each other. Reject that instead of guessing
+     * whether to use TLS.
+     */
+    private void checkSslMatchesWsdlServiceAddress() {
+        if (apiProxy.getTargetSSL() == null || hasTargetUrl() || apiProxy.getTargetHost() != null)
+            return;
+        if (wsdlServiceAddress == null || !wsdlServiceAddress.toLowerCase(ROOT).startsWith("http://"))
+            return;
+        throw new ConfigurationException("""
+                The target of api '%s' has ssl settings, but the address in the WSDL %s starts with http://:
+                %s
+
+                Set the url of the target to the https:// address of the service, or remove ssl from the target.""".formatted(
+                apiProxy.getName(), wsdl, wsdlServiceAddress));
+    }
+
+    private void warnIfTargetIsCalledWithoutTls() {
+        if (apiProxy.getTargetSSL() != null || hasTargetUrl() || apiProxy.getTargetHost() == null)
+            return;
+        if (wsdlServiceAddress == null || !wsdlServiceAddress.toLowerCase(ROOT).startsWith("https://"))
+            return;
+        log.warn("wsdl2openapi in api '{}' calls {}:{} without TLS, but the address in the WSDL starts with https://. Add ssl to the target to use TLS.",
+                escapeControlCharsForLog(apiProxy.getName()), apiProxy.getTargetHost(), apiProxy.getTargetPort());
+    }
+
+    /**
+     * The path the client calls is the one of the generated API, so a target with a host needs the path from the WSDL.
+     */
+    private String getWsdlServicePath() {
+        if (hasTargetUrl() || apiProxy.getTargetHost() == null || wsdlServiceAddress == null)
+            return null;
+        try {
+            return new URL(wsdlServiceAddress).getFile();
+        } catch (MalformedURLException e) {
+            throw new ConfigurationException("""
+                    The target of api '%s' has a host, so the path of the service is taken from the WSDL %s.
+                    But its address '%s' is not a URL. Set the url of the target instead of host and port.""".formatted(
+                    apiProxy.getName(), wsdl, wsdlServiceAddress), e);
+        }
     }
 
     public String getWsdl() {

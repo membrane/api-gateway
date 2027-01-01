@@ -82,7 +82,7 @@ import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
  *               orderId: ${json.id}
  *     - template:
  *         contentType: application/json
- *         src: '{"messageId": "${property.jmsSent.messageId}"}'
+ *         src: '{"messageId": ${property.jmsSent.messageId}}'
  *     - return:
  *         status: 202
  * </code></pre>

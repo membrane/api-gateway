@@ -16,6 +16,7 @@ package com.predic8.membrane.core.interceptor.schemavalidation;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
@@ -207,6 +208,9 @@ public abstract class AbstractXMLSchemaValidator extends AbstractMessageValidato
                     if (validateOnce(validator, source.get(), errors)) {
                         return true;
                     }
+                } catch (MessageException e) {
+                    // Not a validation verdict, answered by the ValidatorInterceptor
+                    throw e;
                 } catch (Exception e) {
                     logValidatorFailure(e);
                     if (!errors.contains(e)) {

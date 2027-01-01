@@ -16,16 +16,19 @@ package com.predic8.membrane.core.interceptor.schemavalidation;
 
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.Message;
+import com.predic8.membrane.core.http.MessageException;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.multipart.XOPReconstitutor;
 import com.predic8.membrane.core.resolver.ResolverMap;
+import com.predic8.membrane.core.util.ConfigurationException;
 import com.predic8.membrane.core.util.xml.parser.HardenedSaxParser;
 import org.apache.commons.text.StringEscapeUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.BeanFactory;
+import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
 
 import javax.xml.stream.XMLEventReader;
@@ -47,9 +50,12 @@ import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static javax.xml.stream.XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES;
 import static javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES;
+import static org.apache.commons.lang3.exception.ExceptionUtils.throwableOfType;
 
 public class SchematronValidator extends AbstractMessageValidator {
 	private static final Logger log = LoggerFactory.getLogger(SchematronValidator.class.getName());
+
+	private static final String SCHEMATRON_1_5_NAMESPACE = "http://www.ascc.net/xml/schematron";
 
 	private final ValidatorPool<Transformer> transformers;
 	private final XMLInputFactory xmlInputFactory;
@@ -70,12 +76,13 @@ public class SchematronValidator extends AbstractMessageValidator {
 		this.errorDetailsPolicy = errorDetailsPolicy;
 
 		final var fac = getTransformerFactory(beanFactory);
+		final var schema = readSchema(fac, resolverMap, schematron);
 		fac.setURIResolver((href, base) -> new StreamSource(SchematronValidator.class.getResourceAsStream(href)));
 		Transformer t = fac.newTransformer(new StreamSource(SchematronValidator.class.getResourceAsStream("conformance1-5.xsl")));
 
 		// transform schematron-XML into XSLT
 		DOMResult r = new DOMResult();
-		t.transform(new StreamSource(resolverMap.resolve(schematron)), r);
+		t.transform(new DOMSource(schema), r);
 
 		// compile the XSLT once; Templates is thread-safe, the Transformers created from it are not
 		fac.setURIResolver(null);
@@ -85,6 +92,21 @@ public class SchematronValidator extends AbstractMessageValidator {
 		xmlInputFactory = XMLInputFactory.newInstance();
 		xmlInputFactory.setProperty(IS_REPLACING_ENTITY_REFERENCES, false);
 		xmlInputFactory.setProperty(IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+	}
+
+	/**
+	 * The stylesheets do not match elements of another Schematron version. Without the check, compiling their output
+	 * fails with an error that does not name the cause. They accept a schema without a namespace.
+	 */
+	private static Document readSchema(TransformerFactory factory, ResolverMap resolverMap, String location) throws Exception {
+		final var result = new DOMResult();
+		factory.newTransformer().transform(new StreamSource(resolverMap.resolve(location)), result);
+		final var schema = (Document) result.getNode();
+		final var namespace = schema.getDocumentElement().getNamespaceURI();
+		if (namespace != null && !namespace.equals(SCHEMATRON_1_5_NAMESPACE))
+			throw new ConfigurationException("The Schematron schema %s uses the namespace %s, which is not supported. Supported is Schematron 1.5 with the namespace %s."
+					.formatted(location, namespace, SCHEMATRON_1_5_NAMESPACE));
+		return schema;
 	}
 
 	/**
@@ -140,9 +162,16 @@ public class SchematronValidator extends AbstractMessageValidator {
 			}
 
 		} catch (TransformerException e) {
+			// The transformer wraps a failure to read the body while it is parsed
+			final var bodyFailure = throwableOfType(e, MessageException.class);
+			if (bodyFailure != null)
+				throw bodyFailure;
 			setErrorMessage(exc, e.getMessage(), true, getSourceOfError(msg));
 			invalid.incrementAndGet();
 			return ABORT;
+		} catch (MessageException e) {
+			// Not a validation verdict, answered by the ValidatorInterceptor
+			throw e;
 		} catch (Exception e) {
 			log.error("", e);
 			setErrorMessage(exc, "internal error", true, getSourceOfError(msg));
