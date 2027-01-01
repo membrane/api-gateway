@@ -21,6 +21,7 @@ import com.predic8.membrane.core.interceptor.session.*;
 import java.io.*;
 
 import static com.predic8.membrane.core.http.BodyCollectingMessageObserver.Strategy.*;
+import static com.predic8.membrane.core.http.Header.COOKIE;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.*;
 
 public abstract class OriginalExchangeStore {
@@ -29,7 +30,7 @@ public abstract class OriginalExchangeStore {
     protected AbstractExchangeSnapshot getTrimmedAbstractExchangeSnapshot(Exchange exchangeToStore, int limit) throws IOException {
         AbstractExchangeSnapshot excSnapshot = new AbstractExchangeSnapshot(exchangeToStore, REQUEST, null, ERROR, limit);
         // trim the exchange as far as possible to save space
-        excSnapshot.getRequest().getHeader().remove("Cookie");
+        excSnapshot.getRequest().getHeader().keySet().removeIf(COOKIE::equalsIgnoreCase);
         excSnapshot.setResponse(null);
         FakeProxy p = excSnapshot.getRule();
         return excSnapshot;
@@ -40,4 +41,10 @@ public abstract class OriginalExchangeStore {
     public abstract void remove(Exchange exc, Session session, StateManager state);
 
     public abstract void postProcess(Exchange exc);
+
+    /**
+     * Removes what the store keeps in cookies from a request that goes to the backend.
+     */
+    public void removeCookiesFromRequest(Exchange exc) {
+    }
 }

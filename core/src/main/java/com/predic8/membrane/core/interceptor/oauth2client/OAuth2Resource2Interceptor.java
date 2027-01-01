@@ -190,6 +190,7 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
                 applyBackendAuthorization(exc, session);
                 statistics.successfulRequest();
                 appendAccessTokenToRequest(exc);
+                removeCookiesFromRequest(exc);
                 return CONTINUE;
             }
 
@@ -211,6 +212,15 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
             }
             return RETURN;
         }
+    }
+
+    /**
+     * Removes the cookies of this client from a request that goes to the backend: those of the session and those with
+     * original requests that wait for a login.
+     */
+    void removeCookiesFromRequest(Exchange exc) {
+        originalExchangeStore.removeCookiesFromRequest(exc);
+        getSessionManager().removeCookiesFromRequest(exc);
     }
 
     private @NotNull String getLogoutRedirectUri(Exchange exc, Session session) throws Exception {
@@ -260,6 +270,7 @@ public class OAuth2Resource2Interceptor extends AbstractInterceptorWithSession {
 
         session.clear();
         getSessionManager().removeSession(exc);
+        getSessionManager().forgetRemovedCookies(exc);
         exc.getProperties().remove(SESSION);
         exc.getProperties().remove(SESSION_COOKIE_ORIGINAL);
     }
