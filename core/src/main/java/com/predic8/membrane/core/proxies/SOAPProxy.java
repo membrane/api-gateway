@@ -37,6 +37,8 @@ import com.predic8.membrane.core.util.wsdl.parser.Definitions;
 import com.predic8.membrane.core.util.wsdl.parser.Service;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.MalformedURLException;
 import java.net.URISyntaxException;
@@ -46,6 +48,7 @@ import java.util.regex.Matcher;
 
 import static com.predic8.membrane.core.interceptor.InterceptorUtil.moveToFirstPosition;
 import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
 
 /**
  * @description The <code>soapProxy</code> auto-configures itself from a WSDL:
@@ -96,6 +99,8 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
 @MCElement(name = "soapProxy", topLevel = true, component = false)
 public class SOAPProxy extends AbstractServiceProxy {
 
+    private static final Logger log = LoggerFactory.getLogger(SOAPProxy.class);
+
     // configuration attributes
     protected String wsdl;
     protected String resolvedWsdl;
@@ -116,6 +121,14 @@ public class SOAPProxy extends AbstractServiceProxy {
     private record ConfiguredTarget(String url, String host, boolean hasPort, SSLParser ssl) {
         boolean hasAddress() {
             return url != null || host != null;
+        }
+
+        boolean hasBlankHost() {
+            return url == null && host != null && host.isBlank();
+        }
+
+        boolean isCalledWithoutTls() {
+            return url == null && host != null && ssl == null;
         }
     }
 
@@ -264,8 +277,17 @@ public class SOAPProxy extends AbstractServiceProxy {
     private void setTarget(URL url) {
         if (configuredTarget == null)
             configuredTarget = new ConfiguredTarget(target.getUrl(), target.getHost(), target.hasPort(), target.getSslParser());
-        if (configuredTarget.hasAddress())
+        if (configuredTarget.hasBlankHost())
+            throw new ConfigurationException("""
+                    The host of the target of soapProxy '%s' is empty.
+
+                    Set the host of the target, or remove the target to call the address in the WSDL %s.""".formatted(name, wsdl));
+        if (configuredTarget.hasAddress()) {
+            if ("https".equals(url.getProtocol()) && configuredTarget.isCalledWithoutTls())
+                log.warn("soapProxy '{}' calls {}:{} without TLS, but the address in the WSDL starts with https://. Add ssl to the target to use TLS.",
+                        escapeControlCharsForLog(name), target.getHost(), target.getPort());
             return;
+        }
         if (configuredTarget.hasPort())
             throw new ConfigurationException("""
                     The target of soapProxy '%s' has a port, but no host.

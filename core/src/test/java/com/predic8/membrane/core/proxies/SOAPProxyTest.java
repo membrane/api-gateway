@@ -372,6 +372,22 @@ public class SOAPProxyTest {
         assertTrue(e.getMessage().contains("has a port, but no host"), e.getMessage());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", " "})
+    void aTargetWithAnEmptyHostIsRejected(String host, @TempDir java.nio.file.Path dir) {
+        proxy.setTarget(new Target(host, 8080));
+
+        final var e = assertThrows(ConfigurationException.class, () -> startProxyWithAddress(dir, "http://wsdl/cities"));
+        assertTrue(e.getMessage().contains("host of the target"), e.getMessage());
+    }
+
+    @Test
+    void anEmptyHostIsIgnoredIfTheTargetHasAUrl(@TempDir java.nio.file.Path dir) throws Exception {
+        proxy.setTarget(new Target(""));
+        proxy.getTarget().setUrl("http://localhost:" + backendPort);
+        assertBackendIsCalled("http://localhost:1/services/cities", null, "/services/cities", dir);
+    }
+
     /**
      * init() writes the address into the target. It must not be taken for a configured one in the next init().
      */
