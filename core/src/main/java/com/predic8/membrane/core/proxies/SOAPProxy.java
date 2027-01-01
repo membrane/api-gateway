@@ -53,6 +53,8 @@ import static com.predic8.membrane.core.util.URIUtil.routingPathPrefixRegex;
  * endpoint to point to the gateway, and serves the rewritten WSDL at <code>?wsdl</code>. A built-in
  * service explorer is available at the same address. When a <code>path</code> is configured, request paths
  * are automatically rewritten between the gateway path and the backend path.
+ * A <code>target</code> with a <code>url</code>, or a <code>host</code> and <code>port</code>, replaces the
+ * backend from the WSDL. The path is still taken from the WSDL, unless the <code>url</code> contains one.
  * See tutorials/soap/20-SOAPProxy.yaml.
  * @explanation If the WSDL is unavailable at startup, the proxy becomes inactive. Reinitialization can be
  * triggered via the admin console or automatically by the router, which periodically retries.
@@ -105,6 +107,17 @@ public class SOAPProxy extends AbstractServiceProxy {
     // set during initialization
     protected ResolverMap resolverMap;
     private String selectedServiceName;
+    private ConfiguredTarget configuredTarget;
+
+    /**
+     * The target as configured. init() writes the address from the WSDL into the target, and a later init(), e.g. of a
+     * clone after a failed start, must not take that for the configuration.
+     */
+    private record ConfiguredTarget(String url, String host, boolean hasPort, SSLParser ssl) {
+        boolean hasAddress() {
+            return url != null || host != null;
+        }
+    }
 
     public SOAPProxy() {
         this.key = new ServiceProxyKey(80);
@@ -156,14 +169,7 @@ public class SOAPProxy extends AbstractServiceProxy {
         var service = getService(defs);
         selectedServiceName = service.getName();
         setProxyName(service, defs);
-        var location = getLocation(service);
-
-        // Signal to the later processing that the outgoing connection is using TLS
-        if (location.startsWith("https")) {
-            target.setSslParser(new SSLParser());
-        }
-
-        prepareRouting(location);
+        prepareRouting(getLocation(service));
 
         // Add interceptors (in reverse order) cause each one calls List.addFirst.
         // This is needed because there might be already a validator interceptor that must go last
@@ -216,7 +222,7 @@ public class SOAPProxy extends AbstractServiceProxy {
     private void prepareRouting(String location) {
         try {
             var url = new URL(location);
-            setTarget(url); // Set target URL from WSDL location
+            setTarget(url); // Use the WSDL location, unless the target names another backend
             if (key.getPath() == null) { // If the config does not contain a path, use the path from the WSDL(address/@location) for the proxy key
                 key.setUsePathPattern(true);
                 key.setPathRegExp(false);
@@ -256,6 +262,21 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     private void setTarget(URL url) {
+        if (configuredTarget == null)
+            configuredTarget = new ConfiguredTarget(target.getUrl(), target.getHost(), target.hasPort(), target.getSslParser());
+        if (configuredTarget.hasAddress())
+            return;
+        if (configuredTarget.hasPort())
+            throw new ConfigurationException("""
+                    The target of soapProxy '%s' has a port, but no host.
+
+                    Set the host of the target, or remove the port to call the address in the WSDL %s.""".formatted(name, wsdl));
+
+        final var useTls = "https".equals(url.getProtocol());
+        setSslOutboundContext(null); // Could be from an earlier init(), super.init() sets it only if there is ssl
+        // Signal to the later processing that the outgoing connection is using TLS
+        target.setSslParser(useTls && configuredTarget.ssl() == null ? new SSLParser() : configuredTarget.ssl());
+
         if (wsdl.startsWith("internal:")) {
             try {
                 target.setUrl(UriUtil.getPathFromURL(router.getConfiguration().getUriFactory(), wsdl)); // TODO
@@ -264,6 +285,13 @@ public class SOAPProxy extends AbstractServiceProxy {
             }
             return;
         }
+        if (!useTls && configuredTarget.ssl() != null)
+            throw new ConfigurationException("""
+                    The target of soapProxy '%s' has ssl settings, but the address in the WSDL %s does not start with https://:
+                    %s
+
+                    Set the url of the target to the https:// address of the service, or remove ssl from the target.""".formatted(
+                    name, wsdl, url));
         target.setHost(url.getHost());
         target.setPort(getPort(url));
     }

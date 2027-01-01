@@ -88,6 +88,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -291,6 +292,117 @@ public class SOAPProxyTest {
             assertEquals(200, response.statusCode(), response.body());
         }
         assertEquals(expectedBackendPath, backendUri.get());
+    }
+
+    /**
+     * The address in the WSDL is not reachable
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "http://localhost:1/services/cities,  ,        /services/cities",
+            "https://localhost:1/services/cities, ,        /services/cities",
+            "http://localhost:1/services/cities,  /eu/soap, /eu/soap",
+            "https://localhost:1/services/cities, /eu/soap, /eu/soap"
+    })
+    void hostAndPortOfTheTargetAreCalledWithThePathFromTheWsdl(String address, String configuredPath, String requestPath, @TempDir java.nio.file.Path dir) throws Exception {
+        proxy.setTarget(new Target("localhost", backendPort));
+        assertBackendIsCalled(address, configuredPath, requestPath, dir);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:1/services/cities", "https://localhost:1/services/cities"})
+    void theUrlOfTheTargetIsCalled(String address, @TempDir java.nio.file.Path dir) throws Exception {
+        proxy.getTarget().setUrl("http://localhost:" + backendPort);
+        assertBackendIsCalled(address, null, "/services/cities", dir);
+    }
+
+    private void assertBackendIsCalled(String address, String configuredPath, String requestPath, java.nio.file.Path dir) throws Exception {
+        if (configuredPath != null)
+            proxy.setPath(new Path(false, configuredPath));
+        startProxyWithAddress(dir, address);
+
+        // @formatter: off
+        given()
+                .contentType(TEXT_XML)
+                .body("<foo/>")
+                .post("http://localhost:" + port + requestPath)
+                .then()
+                .log().ifValidationFails(ALL)
+                .statusCode(200);
+        // @formatter: on
+        assertEquals("/services/cities", backendUri.get());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "http://wsdl:81/cities,  ,        -1,   false, http,  wsdl,    81",
+            "https://wsdl/cities,    ,        -1,   false, https, wsdl,    443",
+            "https://wsdl/cities,    ,        -1,   true,  https, wsdl,    443",
+            "http://wsdl:81/cities,  backend, 8443, true,  https, backend, 8443",
+            "http://wsdl:81/cities,  backend, -1,   true,  https, backend, 443",
+            "https://wsdl/cities,    backend, -1,   false, http,  backend, 80"
+    })
+    void theTargetWinsOverTheAddressInTheWsdl(String address, String host, int targetPort, boolean ssl,
+                                              String expectedScheme, String expectedHost, int expectedPort, @TempDir java.nio.file.Path dir) throws Exception {
+        final var sslParser = ssl ? new SSLParser() : null;
+        proxy.setTarget(new Target(host, targetPort));
+        proxy.getTarget().setSslParser(sslParser);
+        startProxyWithAddress(dir, address);
+
+        assertEquals(expectedScheme, proxy.getTargetScheme());
+        assertEquals(expectedHost, proxy.getTargetHost());
+        assertEquals(expectedPort, proxy.getTargetPort());
+        if (ssl)
+            assertSame(sslParser, proxy.getTarget().getSslParser());
+    }
+
+    @Test
+    void sslOfTheTargetIsRejectedIfTheAddressInTheWsdlIsCalledWithoutTls(@TempDir java.nio.file.Path dir) {
+        proxy.getTarget().setSslParser(new SSLParser());
+
+        final var e = assertThrows(ConfigurationException.class, () -> startProxyWithAddress(dir, "HTTP://backend:8443/cities"));
+        assertTrue(e.getMessage().contains("http://backend:8443/cities"), e.getMessage());
+    }
+
+    @Test
+    void aTargetWithAPortButNoHostIsRejected(@TempDir java.nio.file.Path dir) {
+        proxy.getTarget().setPort(8080);
+
+        final var e = assertThrows(ConfigurationException.class, () -> startProxyWithAddress(dir, "http://wsdl/cities"));
+        assertTrue(e.getMessage().contains("has a port, but no host"), e.getMessage());
+    }
+
+    /**
+     * init() writes the address into the target. It must not be taken for a configured one in the next init().
+     */
+    @Test
+    void aChangedAddressInTheWsdlIsUsedAfterAReinit(@TempDir java.nio.file.Path dir) throws Exception {
+        startProxyWithAddress(dir, "https://first:8443/cities");
+        assertEquals("https", proxy.getTargetScheme());
+
+        citiesWsdl(dir, "http://second:8080/cities");
+        final var clone = (SOAPProxy) proxy.clone();
+        assertEquals("http", clone.getTargetScheme());
+        assertEquals("second", clone.getTargetHost());
+        assertEquals(8080, clone.getTargetPort());
+    }
+
+    private void startProxyWithAddress(java.nio.file.Path dir, String address) throws Exception {
+        proxy.setWsdl(citiesWsdl(dir, address));
+        router.add(proxy);
+        router.start();
+    }
+
+    /**
+     * Writes cities.wsdl with another address and returns its location.
+     */
+    private static String citiesWsdl(java.nio.file.Path dir, String address) throws IOException {
+        final var wsdl = dir.resolve("cities.wsdl");
+        try (final var in = SOAPProxyTest.class.getResourceAsStream("/ws/cities.wsdl")) {
+            writeString(wsdl, new String(Objects.requireNonNull(in).readAllBytes(), UTF_8)
+                    .replace("http://localhost:2001/services/cities", address));
+        }
+        return wsdl.toUri().toString();
     }
 
     @Test
