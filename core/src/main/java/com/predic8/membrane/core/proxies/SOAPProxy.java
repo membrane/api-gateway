@@ -116,9 +116,14 @@ public class SOAPProxy extends AbstractServiceProxy {
 
     /**
      * The target as configured. init() writes the address from the WSDL into the target, and a later init(), e.g. of a
-     * clone after a failed start, must not take that for the configuration.
+     * clone after a failed start, must not take that for the configuration. Valid only for the {@code target} it was
+     * read from.
      */
-    private record ConfiguredTarget(String url, String host, boolean hasPort, SSLParser ssl) {
+    private record ConfiguredTarget(Target target, String url, String host, boolean hasPort, SSLParser ssl) {
+        static ConfiguredTarget of(Target target) {
+            return new ConfiguredTarget(target, target.getUrl(), target.getHost(), target.hasPort(), target.getSslParser());
+        }
+
         boolean hasAddress() {
             return url != null || host != null;
         }
@@ -275,31 +280,40 @@ public class SOAPProxy extends AbstractServiceProxy {
     }
 
     private void setTarget(URL url) {
-        if (configuredTarget == null)
-            configuredTarget = new ConfiguredTarget(target.getUrl(), target.getHost(), target.hasPort(), target.getSslParser());
-        if (configuredTarget.hasBlankHost())
+        setSslOutboundContext(null); // Could be from an earlier init(), super.init() sets it only if there is ssl
+        final var configured = getConfiguredTarget();
+        if (configured.hasBlankHost())
             throw new ConfigurationException("""
                     The host of the target of soapProxy '%s' is empty.
 
                     Set the host of the target, or remove the target to call the address in the WSDL %s.""".formatted(name, wsdl));
-        if (configuredTarget.hasAddress()) {
-            if ("https".equals(url.getProtocol()) && configuredTarget.isCalledWithoutTls())
+        if (configured.hasAddress()) {
+            if ("https".equals(url.getProtocol()) && configured.isCalledWithoutTls())
                 log.warn("soapProxy '{}' calls {}:{} without TLS, but the address in the WSDL starts with https://. Add ssl to the target to use TLS.",
                         escapeControlCharsForLog(name), target.getHost(), target.getPort());
             return;
         }
-        if (configuredTarget.hasPort())
+        if (configured.hasPort())
             throw new ConfigurationException("""
                     The target of soapProxy '%s' has a port, but no host.
 
                     Set the host of the target, or remove the port to call the address in the WSDL %s.""".formatted(name, wsdl));
 
         final var useTls = "https".equals(url.getProtocol());
-        setSslOutboundContext(null); // Could be from an earlier init(), super.init() sets it only if there is ssl
-        // Signal to the later processing that the outgoing connection is using TLS
-        target.setSslParser(useTls && configuredTarget.ssl() == null ? new SSLParser() : configuredTarget.ssl());
+        final var isInternal = wsdl.startsWith("internal:");
+        if (!useTls && !isInternal && configured.ssl() != null)
+            throw new ConfigurationException("""
+                    The target of soapProxy '%s' has ssl settings, but the address in the WSDL %s does not start with https://:
+                    %s
 
-        if (wsdl.startsWith("internal:")) {
+                    Set the url of the target to the https:// address of the service, or remove ssl from the target.""".formatted(
+                    name, wsdl, url));
+
+        configuredTarget = configured; // From here on the target is changed. Not before, so a rejected target can be corrected
+        // Signal to the later processing that the outgoing connection is using TLS
+        target.setSslParser(useTls && configured.ssl() == null ? new SSLParser() : configured.ssl());
+
+        if (isInternal) {
             try {
                 target.setUrl(UriUtil.getPathFromURL(router.getConfiguration().getUriFactory(), wsdl)); // TODO
             } catch (URISyntaxException e) {
@@ -307,15 +321,14 @@ public class SOAPProxy extends AbstractServiceProxy {
             }
             return;
         }
-        if (!useTls && configuredTarget.ssl() != null)
-            throw new ConfigurationException("""
-                    The target of soapProxy '%s' has ssl settings, but the address in the WSDL %s does not start with https://:
-                    %s
-
-                    Set the url of the target to the https:// address of the service, or remove ssl from the target.""".formatted(
-                    name, wsdl, url));
         target.setHost(url.getHost());
         target.setPort(getPort(url));
+    }
+
+    private ConfiguredTarget getConfiguredTarget() {
+        if (configuredTarget != null && configuredTarget.target() == target)
+            return configuredTarget;
+        return ConfiguredTarget.of(target);
     }
 
     private int getPort(URL url) {

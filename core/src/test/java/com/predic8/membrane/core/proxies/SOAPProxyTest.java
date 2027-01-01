@@ -403,6 +403,41 @@ public class SOAPProxyTest {
         assertEquals(8080, clone.getTargetPort());
     }
 
+    @Test
+    void aTargetCorrectedAfterAFailedInitIsUsed(@TempDir java.nio.file.Path dir) throws Exception {
+        proxy.getTarget().setPort(8080);
+        assertThrows(ConfigurationException.class, () -> startProxyWithAddress(dir, "http://wsdl/cities"));
+
+        proxy.getTarget().setHost("backend");
+        proxy.init(router);
+        assertEquals("backend", proxy.getTargetHost());
+        assertEquals(8080, proxy.getTargetPort());
+    }
+
+    @Test
+    void aTargetReplacedAfterAnInitIsUsed(@TempDir java.nio.file.Path dir) throws Exception {
+        startProxyWithAddress(dir, "http://wsdl/cities");
+        assertEquals("wsdl", proxy.getTargetHost());
+
+        final var ssl = new SSLParser();
+        proxy.setTarget(new Target("backend", 8443));
+        proxy.getTarget().setSslParser(ssl);
+        proxy.init(router);
+        assertEquals("backend", proxy.getTargetHost());
+        assertEquals(8443, proxy.getTargetPort());
+        assertSame(ssl, proxy.getTargetSSL());
+    }
+
+    @Test
+    void aTargetWithoutSslReplacingATlsAddressIsCalledWithoutTls(@TempDir java.nio.file.Path dir) throws Exception {
+        startProxyWithAddress(dir, "https://wsdl:8443/cities");
+        assertEquals("https", proxy.getTargetScheme());
+
+        proxy.setTarget(new Target("backend", 8080));
+        proxy.init(router);
+        assertEquals("http", proxy.getTargetScheme());
+    }
+
     private void startProxyWithAddress(java.nio.file.Path dir, String address) throws Exception {
         proxy.setWsdl(citiesWsdl(dir, address));
         router.add(proxy);
