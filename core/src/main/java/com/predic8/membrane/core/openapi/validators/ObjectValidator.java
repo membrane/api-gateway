@@ -28,7 +28,9 @@ import java.util.*;
 import java.util.regex.*;
 
 import static com.predic8.membrane.core.openapi.util.Utils.*;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.shorten;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
+import static com.predic8.membrane.core.openapi.validators.ValidationErrors.MAX_ERRORS;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.error;
 import static java.lang.String.*;
 import static java.util.Collections.*;
@@ -163,8 +165,11 @@ public class ObjectValidator implements JsonSchemaValidator {
         ValidationErrors errors = new ValidationErrors();
 
         if (schema.getAdditionalProperties() instanceof Schema) {
-            additionalProperties.forEach((propName, value) ->
-                    errors.add(new SchemaValidator(api, (Schema) schema.getAdditionalProperties()).validate(ctx.addJSONpointerSegment(propName), value)));
+            for (final var property : additionalProperties.entrySet()) {
+                if (errors.isTruncated())
+                    break;
+                errors.add(new SchemaValidator(api, (Schema) schema.getAdditionalProperties()).validate(ctx.addJSONpointerSegment(property.getKey()), property.getValue()));
+            }
             return errors;
         }
         if (schema.getAdditionalProperties() instanceof Boolean b) {
@@ -174,11 +179,19 @@ public class ObjectValidator implements JsonSchemaValidator {
             return errors.add(ctx.statusCode(400),
                     format("Object has the additional %s: %s. But the schema does not allow additional properties.",
                             propertyOrProperties(additionalProperties.keySet()),
-                            joinByComma(additionalProperties.keySet())));
+                            joinNames(additionalProperties.keySet())));
         }
         // Unknown type – be safe and return an error
         return errors.add(ctx.statusCode(400),
-                format("Unsupported additionalProperties: %s", joinByComma(additionalProperties.keySet())));
+                format("Unsupported additionalProperties: %s", joinNames(additionalProperties.keySet())));
+    }
+
+    /**
+     * Lists the first {@link ValidationErrors#MAX_ERRORS} names.
+     */
+    private static String joinNames(Set<String> propertyNames) {
+        final var names = propertyNames.stream().limit(MAX_ERRORS).map(ValidationError::shorten).toList();
+        return joinByComma(names) + (propertyNames.size() > MAX_ERRORS ? ",..." : "");
     }
 
     private String propertyOrProperties(Set<String> additionalProperties) {
@@ -251,7 +264,7 @@ public class ObjectValidator implements JsonSchemaValidator {
             errors.add(new ValidationError(ctx.addJSONpointerSegment(missingProperties.getFirst()), format("Required property %s is missing.", missingProperties.getFirst())));
         } else if (missingProperties.size() > 1) {
             String missing = String.join(",", missingProperties);
-            errors.add(new ValidationError(ctx, format("Required properties %s are missing in object %s.", missing, ctx.getJSONpointer())));
+            errors.add(new ValidationError(ctx, format("Required properties %s are missing in object %s.", missing, shorten(ctx.getJSONpointer()))));
         }
         return errors;
     }
@@ -280,7 +293,7 @@ public class ObjectValidator implements JsonSchemaValidator {
         getPatternPropertiesFromSchema().forEach((regex, propSchema) -> {
             Pattern pattern = Pattern.compile(regex);
 
-            for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
+            for (Iterator<String> it = node.fieldNames(); it.hasNext() && !errors.isTruncated(); ) {
                 String fieldName = it.next();
                 if (pattern.matcher(fieldName).matches()) {
                     JsonNode childNode = node.get(fieldName);

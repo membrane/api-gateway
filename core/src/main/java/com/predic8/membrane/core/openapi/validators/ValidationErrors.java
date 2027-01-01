@@ -22,9 +22,19 @@ import java.util.stream.*;
 import static com.predic8.membrane.core.openapi.util.Utils.*;
 import static com.predic8.membrane.core.openapi.validators.ValidationErrors.Direction.*;
 
+/**
+ * Keeps the first {@link #MAX_ERRORS} errors. Further errors are dropped, see {@link #isTruncated()}.
+ */
 public class ValidationErrors {
 
+    /**
+     * Limits the size of the report for a message with many violations.
+     */
+    static final int MAX_ERRORS = 10;
+
     private final List<ValidationError> errors = new ArrayList<>();
+
+    private boolean truncated;
 
     public enum Direction { REQUEST, RESPONSE }
 
@@ -45,29 +55,41 @@ public class ValidationErrors {
     }
 
     public ValidationErrors add(ValidationError error) {
-        if (error != null)
+        if (error == null)
+            return this;
+        if (errors.size() < MAX_ERRORS)
             errors.add(error);
+        else
+            truncated = true;
         return this;
     }
 
     public void add(List<ValidationError> errors) {
-        this.errors.addAll(errors);
+        errors.forEach(this::add);
     }
 
     public ValidationErrors add(ValidationErrors ve) {
-        if (ve != null)
-            this.errors.addAll(ve.errors);
+        if (ve == null)
+            return this;
+        add(ve.errors);
+        truncated |= ve.truncated;
         return this;
     }
 
     public ValidationErrors add(ValidationContext ctx, String message) {
-        errors.add(new ValidationError(ctx, message));
-        return this;
+        return add(new ValidationError(ctx, message));
     }
 
     public ValidationErrors add(ValidationContext ctx, MaskableMessage message) {
-        errors.add(new ValidationError(ctx, message));
-        return this;
+        return add(new ValidationError(ctx, message));
+    }
+
+    /**
+     * @return whether there were more errors than are kept. Validators can stop then, because further errors would be
+     * dropped.
+     */
+    public boolean isTruncated() {
+        return truncated;
     }
 
     public int size() {
@@ -111,6 +133,8 @@ public class ValidationErrors {
         setFieldIfNotNull(root, "parameter", ctx.getParameter());
         setFieldIfNotNull(root, "schemaType", ctx.getSchemaType());
         root.put("errors", m);
+        if (truncated)
+            root.put("errorsTruncated", true);
         return root;
     }
 
@@ -146,6 +170,6 @@ public class ValidationErrors {
     public String toString(boolean maskValues) {
         StringJoiner joiner = new StringJoiner(", ", "[", "]");
         errors.forEach(ve -> joiner.add(ve.toString(maskValues)));
-        return "ValidationErrors{errors=" + joiner + '}';
+        return "ValidationErrors{errors=" + joiner + (truncated ? ", truncated" : "") + '}';
     }
 }

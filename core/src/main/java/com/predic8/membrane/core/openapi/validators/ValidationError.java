@@ -19,6 +19,7 @@ package com.predic8.membrane.core.openapi.validators;
 import java.util.*;
 
 import static com.predic8.membrane.core.openapi.util.Utils.setFieldIfNotNull;
+import static com.predic8.membrane.core.util.StringUtil.truncateAfter;
 
 public class ValidationError {
 
@@ -27,6 +28,11 @@ public class ValidationError {
      * with masking enabled.
      */
     public static final String MASK = "***";
+
+    /**
+     * Longer submitted values, property names and JSON pointers are shortened in messages.
+     */
+    private static final int MAX_DISPLAYED_LENGTH = 500;
 
     private final MaskableMessage message;
     private final ValidationContext ctx;
@@ -47,10 +53,14 @@ public class ValidationError {
     /**
      * Renders a submitted value for inclusion in a validation message: masked ({@link #MASK}) when
      * {@code maskValues} is set, otherwise shown in clear. Kept out of the message string until
-     * render time so response body and log can be masked independently.
+     * render time so response body and log can be masked independently. Long values are shortened.
      */
     public static String v(Object value, boolean maskValues) {
-        return maskValues ? MASK : String.valueOf(value);
+        return maskValues ? MASK : shorten(String.valueOf(value));
+    }
+
+    static String shorten(String s) {
+        return s.length() <= MAX_DISPLAYED_LENGTH ? s : truncateAfter(s, MAX_DISPLAYED_LENGTH) + "...";
     }
 
     /**
@@ -96,6 +106,6 @@ public class ValidationError {
     public String toString(boolean maskValues) {
         if (ctx == null)
             return getMessage(maskValues);
-        return String.format("%s %s %s: %s",ctx.getMethod(), ctx.getPath(), ctx.getJSONpointer(), getMessage(maskValues));
+        return String.format("%s %s %s: %s",ctx.getMethod(), ctx.getPath(), shorten(ctx.getJSONpointer()), getMessage(maskValues));
     }
 }
