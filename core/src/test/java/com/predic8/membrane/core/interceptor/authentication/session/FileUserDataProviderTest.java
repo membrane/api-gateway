@@ -336,4 +336,12 @@ class FileUserDataProviderTest {
             assertEquals("newhash", user.getPassword());
         }
     }
+
+    @Test
+    void attributeNames() throws IOException {
+        provider.setLocation(createHtpasswdFile("names.htpasswd", Map.of("alice", TEST_PASSWORD_ALICE)).toString());
+        provider.init(router);
+
+        assertEquals(provider.getUsersByName().get("alice").getAttributes().keySet(), provider.getAttributeNames());
+    }
 }

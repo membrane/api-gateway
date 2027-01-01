@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 import static com.predic8.membrane.core.util.SecurityUtils.AlgoSalt;
 import static com.predic8.membrane.core.util.SecurityUtils.isHashedPassword;
@@ -296,5 +297,19 @@ public class StaticUserDataProviderTest {
     void test() {
         assertTrue(isHashedPassword("$5$9d3c06e19528aebb$cZBA3E3SdoUvk865.WyPA5iNUEA7uwDlDX7D5Npkh8/"));
         assertTrue(isHashedPassword("$5$99a6391616158b48$PqFPn9f/ojYdRcu.TVsdKeeRHKwbWApdEypn6wlUQn5"));
+    }
+
+    @Test
+    void attributeNamesOfAllUsers() {
+        final var john = new UserConfig("john", "password");
+        john.setAttributes(Map.of("headerX-Role", "admin"));
+        provider.setUsers(List.of(john, new UserConfig("bob", "bobpass")));
+        provider.init(router);
+
+        assertEquals(Set.of("username", "password", "headerX-Role"), provider.getAttributeNames());
+
+        provider.setUsers(List.of(new UserConfig("bob", "bobpass")));
+
+        assertEquals(Set.of("username", "password"), provider.getAttributeNames());
     }
 }

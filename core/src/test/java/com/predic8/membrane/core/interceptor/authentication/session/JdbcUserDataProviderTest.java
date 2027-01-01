@@ -26,13 +26,16 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 import static com.predic8.membrane.core.util.SecurityUtils.AlgoSalt;
 import static com.predic8.membrane.core.util.SecurityUtils.createPasswdCompatibleHash;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.startsWith;
@@ -494,5 +497,88 @@ class JdbcUserDataProviderTest {
             ps.setString(2, password);
             ps.executeUpdate();
         }
+    }
+
+    @Test
+    void attributeNamesAreTheColumnsAlsoWithoutUsers() {
+        provider.setDatasource(dataSource);
+        provider.init(router);
+
+        assertEquals(Set.of(USER_COLUMN, PASSWORD_COLUMN), provider.getAttributeNames());
+    }
+
+    /**
+     * The login asks for the names on every request.
+     */
+    @Test
+    void failsImmediatelyUntilTheNextAttemptIsDue() throws SQLException {
+        final var unavailable = mock(DataSource.class);
+        when(unavailable.getConnection()).thenThrow(new SQLException("database is down"));
+        provider.setDatasource(unavailable);
+
+        for (int i = 0; i < 3; i++)
+            assertThrows(IllegalStateException.class, provider::getAttributeNames);
+
+        verify(unavailable, times(1)).getConnection();
+    }
+
+    /**
+     * It can take longer than the pause until a connection attempt fails.
+     */
+    @Test
+    void pauseStartsAfterTheFailure() throws SQLException {
+        final var unavailable = mock(DataSource.class);
+        when(unavailable.getConnection()).thenAnswer(invocation -> {
+            Thread.sleep(600);
+            throw new SQLException("host unreachable");
+        });
+        provider.setDatasource(unavailable);
+        provider.retryDelay = Duration.ofMillis(500);
+
+        for (int i = 0; i < 2; i++)
+            assertThrows(IllegalStateException.class, provider::getAttributeNames);
+
+        verify(unavailable, times(1)).getConnection();
+    }
+
+    @Test
+    void onlyOneThreadTriesAtATime() throws Exception {
+        final var started = new CountDownLatch(1);
+        final var finish = new CountDownLatch(1);
+        final var unavailable = mock(DataSource.class);
+        when(unavailable.getConnection()).thenAnswer(invocation -> {
+            started.countDown();
+            finish.await(2, SECONDS);
+            throw new SQLException("host unreachable");
+        });
+        provider.setDatasource(unavailable);
+        provider.retryDelay = Duration.ZERO;
+        final var first = new Thread(() -> assertThrows(IllegalStateException.class, provider::getAttributeNames));
+        first.start();
+        try {
+            assertTrue(started.await(10, SECONDS));
+
+            assertThrows(IllegalStateException.class, provider::getAttributeNames);
+
+            verify(unavailable, times(1)).getConnection();
+        } finally {
+            finish.countDown();
+            first.join();
+        }
+    }
+
+    @Test
+    void attributeNamesContainColumnsAddedLater() throws SQLException {
+        provider.setDatasource(dataSource);
+        provider.init(router);
+        provider.getAttributeNames();
+        try (var con = dataSource.getConnection(); var stmt = con.createStatement()) {
+            stmt.execute("ALTER TABLE %s ADD \"headerX-Role\" VARCHAR(50)".formatted(TABLE_NAME));
+            stmt.execute("INSERT INTO %s (username, password) VALUES ('bob', 'bobpass')".formatted(TABLE_NAME));
+        }
+
+        provider.verify(Map.of("username", "bob", "password", "bobpass"));
+
+        assertEquals(Set.of(USER_COLUMN, PASSWORD_COLUMN, "headerx-role"), provider.getAttributeNames());
     }
 }

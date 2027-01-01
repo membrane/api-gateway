@@ -74,4 +74,11 @@ class LDAPUserDataProviderTest {
     void missingPasswordIsRejected() {
         assertThrows(NoSuchElementException.class, () -> provider.verify(Map.of("username", "alice")));
     }
+
+    @Test
+    void attributeNamesAreTheTargetsOfTheMapping() {
+        provider.setAttributeMap(new HashMap<>(Map.of("employeeType", "headerX-Role", "mobile", "sms")));
+
+        assertEquals(Set.of("headerX-Role", "sms"), provider.getAttributeNames());
+    }
 }
