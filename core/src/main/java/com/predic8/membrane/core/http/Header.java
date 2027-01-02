@@ -465,9 +465,10 @@ public class Header {
 	 * unchanged. A field that holds no cookie afterwards is removed. So is a field that cannot be split reliably.
 	 */
 	public void removeCookies(Set<String> cookieNames) {
+		final var names = CookieNames.of(cookieNames);
 		for (final var field : getValues(new HeaderName(COOKIE))) {
-			final var value = withoutCookies(field.getValue(), cookieNames);
-			if (value.isEmpty() || holdsCookieIgnoringQuotes(value, cookieNames))
+			final var value = withoutCookies(field.getValue(), names);
+			if (value.isEmpty() || holdsCookieIgnoringQuotes(value, names))
 				remove(field);
 			else if (!value.equals(field.getValue()))
 				field.setValue(value);
@@ -479,7 +480,7 @@ public class Header {
 	 *
 	 * @return the rest, or an empty string if it holds no cookie
 	 */
-	private static String withoutCookies(String cookieFieldValue, Set<String> cookieNames) {
+	private static String withoutCookies(String cookieFieldValue, CookieNames names) {
 		final var rest = new StringBuilder();
 		var holdsPair = false;
 		var removed = false;
@@ -489,7 +490,7 @@ public class Header {
 		for (final var pair : splitCookiePairs(cookieFieldValue)) {
 			if (pair.separatorBefore() == ';')
 				separator = ';';
-			if (isNamed(pair.text(), cookieNames)) {
+			if (names.matches(pair.text())) {
 				removed = true;
 				continue;
 			}
@@ -509,8 +510,8 @@ public class Header {
 	 * Does not use the parser of {@link #getFirstCookie}, which throws an exception for characters outside of printable
 	 * ASCII. They are common in cookies of other applications.
 	 */
-	private static boolean holdsCookieIgnoringQuotes(String cookieFieldValue, Set<String> cookieNames) {
-		return Arrays.stream(cookieFieldValue.split("[;,]")).anyMatch(pair -> isNamed(pair, cookieNames));
+	private static boolean holdsCookieIgnoringQuotes(String cookieFieldValue, CookieNames names) {
+		return Arrays.stream(cookieFieldValue.split("[;,]")).anyMatch(names::matches);
 	}
 
 	/**
@@ -544,17 +545,38 @@ public class Header {
 	}
 
 	/**
-	 * Whether a cookie pair has one of the names. Characters before the name that cannot start one, also "=", are
-	 * skipped, unless the name itself starts with them, e.g. <i>/SESSIONID</i>.
+	 * @param startingWithSeparator those of the names that start with a character that cannot start a name, e.g.
+	 *                              <i>/SESSIONID</i>. Usually there are none.
 	 */
-	private static boolean isNamed(String pair, Set<String> cookieNames) {
-		for (int start = 0; start < pair.length(); start++) {
-			if (cookieNames.contains(pair.substring(start).split("=", 2)[0].trim()))
-				return true;
-			if (isTchar(pair.charAt(start)))
-				return false;
+	private record CookieNames(Set<String> all, List<String> startingWithSeparator) {
+
+		static CookieNames of(Set<String> names) {
+			return new CookieNames(names, names.stream().filter(name -> !name.isEmpty() && !isTchar(name.charAt(0))).toList());
 		}
-		return false;
+
+		/**
+		 * Whether a cookie pair has one of the names. Characters before the name that cannot start one, also "=", are
+		 * skipped. Does not copy the pair at each of them, as there can be thousands.
+		 */
+		boolean matches(String pair) {
+			var start = 0;
+			while (start < pair.length() && !isTchar(pair.charAt(start))) {
+				for (final var name : startingWithSeparator)
+					if (isNameAt(pair, start, name))
+						return true;
+				start++;
+			}
+			return all.contains(pair.substring(start).split("=", 2)[0].trim());
+		}
+
+		private static boolean isNameAt(String pair, int start, String name) {
+			if (!pair.startsWith(name, start))
+				return false;
+			var end = start + name.length();
+			while (end < pair.length() && pair.charAt(end) <= ' ')
+				end++;
+			return end == pair.length() || pair.charAt(end) == '=';
+		}
 	}
 
 	public int estimateHeapSize() {
