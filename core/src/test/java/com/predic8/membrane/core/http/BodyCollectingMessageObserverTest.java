@@ -294,6 +294,82 @@ class BodyCollectingMessageObserverTest {
         assertFalse(chunkedObserver.failed);
     }
 
+    @Test
+    void notifyBodyFailedPreservesOriginalExceptionWhenObserverThrowsError() {
+        final var body = new Body(new ByteArrayInputStream("0123456789".getBytes(UTF_8)), 10);
+        final var original = new IllegalStateException("chunk failed");
+        final var secondary = new AssertionError("bodyFailed failed");
+        final var thirdNotified = new boolean[1];
+        body.addObserver(new MessageObserver() {
+            @Override
+            public void bodyRequested(AbstractBody b) {
+            }
+
+            @Override
+            public void bodyChunk(byte[] buffer, int offset, int length) {
+                throw original;
+            }
+
+            @Override
+            public void bodyChunk(Chunk chunk) {
+                throw original;
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody b) {
+            }
+        });
+        body.addObserver(new MessageObserver() {
+            @Override
+            public void bodyRequested(AbstractBody b) {
+            }
+
+            @Override
+            public void bodyChunk(byte[] buffer, int offset, int length) {
+            }
+
+            @Override
+            public void bodyChunk(Chunk chunk) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody b) {
+            }
+
+            @Override
+            public void bodyFailed(ReadingBodyException e) {
+                throw secondary;
+            }
+        });
+        body.addObserver(new MessageObserver() {
+            @Override
+            public void bodyRequested(AbstractBody b) {
+            }
+
+            @Override
+            public void bodyChunk(byte[] buffer, int offset, int length) {
+            }
+
+            @Override
+            public void bodyChunk(Chunk chunk) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody b) {
+            }
+
+            @Override
+            public void bodyFailed(ReadingBodyException e) {
+                thirdNotified[0] = true;
+            }
+        });
+
+        final var thrown = assertThrows(IllegalStateException.class, () -> body.write(new PlainBodyTransferer(new ByteArrayOutputStream()), false));
+        assertSame(original, thrown);
+        assertTrue(thirdNotified[0]);
+        assertTrue(body.hasFailed());
+    }
+
     private static Body body() {
         return new Body(new ByteArrayInputStream(CONTENT.getBytes(UTF_8)), CONTENT.length());
     }

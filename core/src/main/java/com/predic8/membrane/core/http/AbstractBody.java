@@ -359,7 +359,7 @@ public abstract class AbstractBody {
 		for (MessageObserver observer : os) {
 			try {
 				observer.bodyFailed(e);
-			} catch (Exception ex) {
+			} catch (Error | Exception ex) {
 				// must not mask the original exception: Connection.bodyFailed() may throw
 				e.addSuppressed(ex);
 				log.warn("Observer {} failed while handling a body read error.", observer, ex);
