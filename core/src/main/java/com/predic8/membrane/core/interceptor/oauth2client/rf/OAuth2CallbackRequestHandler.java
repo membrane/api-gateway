@@ -33,6 +33,7 @@ import static com.predic8.membrane.core.interceptor.oauth2.OAuth2AnswerParameter
 import static com.predic8.membrane.core.interceptor.oauth2.authorizationservice.FlowContext.applyToSession;
 import static com.predic8.membrane.core.interceptor.oauth2client.rf.StateManager.*;
 import static com.predic8.membrane.core.interceptor.oauth2client.temp.OAuth2Constants.*;
+import static com.predic8.membrane.core.util.HttpUtil.isToken;
 
 public class OAuth2CallbackRequestHandler {
     private static final Logger log = LoggerFactory.getLogger(OAuth2CallbackRequestHandler.class);
@@ -92,12 +93,14 @@ public class OAuth2CallbackRequestHandler {
             AbstractExchangeSnapshot originalRequest;
             try {
                 originalRequest = originalExchangeStore.reconstruct(exc, session, stateFromUri);
+                verifyMethodAndHeaderNames(originalRequest.getRequest());
             } catch (Exception e) {
                 if (e.getCause() instanceof JsonProcessingException) {
                     log.warn("OAuth2 flow failed to reconstruct original exchange from data found in '{}'", originalExchangeStore.getClass().getSimpleName());
                 } else {
                     log.warn("OAuth2 flow could not find original exchange data in '{}'. This is likely caused by either an illegal state (e.g. the user pressing 'back' inside the OAuth2 flow) or an operational issue with the exchange store.", originalExchangeStore.getClass().getSimpleName());
                 }
+                log.debug("", e);
                 throw new OAuth2Exception(
                         MEMBRANE_EXCHANGE_NOT_FOUND,
                         MEMBRANE_EXCHANGE_NOT_FOUND_DESCRIPTION,
@@ -142,6 +145,14 @@ public class OAuth2CallbackRequestHandler {
             exc.setResponse(badRequest().body(e.getMessage()).build());
             originalExchangeStore.postProcess(exc);
         }
+    }
+
+    /**
+     * The method and the header names have to be tokens (RFC 9110 5.6.2), as in any other request.
+     */
+    private static void verifyMethodAndHeaderNames(RequestSnapshot request) {
+        if (!isToken(request.getMethod()) || !request.getHeader().keySet().stream().allMatch(HttpUtil::isToken))
+            throw new IllegalArgumentException("The original request has an invalid method or header name.");
     }
 
     private static void continueOriginalExchange(Exchange exc, AbstractExchangeSnapshot originalRequest, Session session) throws Exception {

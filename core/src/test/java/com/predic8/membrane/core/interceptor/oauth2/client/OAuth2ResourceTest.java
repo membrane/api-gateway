@@ -28,6 +28,8 @@ import com.predic8.membrane.core.proxies.*;
 import com.predic8.membrane.core.util.*;
 import org.jetbrains.annotations.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 import org.slf4j.*;
 
 import java.io.*;
@@ -42,7 +44,9 @@ import java.util.stream.IntStream;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.http.Request.post;
+import static com.predic8.membrane.core.interceptor.oauth2client.rf.OAuth2CallbackRequestHandler.MEMBRANE_EXCHANGE_NOT_FOUND_DESCRIPTION;
 import static com.predic8.membrane.core.interceptor.oauth2client.rf.OAuth2CallbackRequestHandler.MEMBRANE_MISSING_SESSION_DESCRIPTION;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 public abstract class OAuth2ResourceTest {
@@ -110,6 +114,44 @@ public abstract class OAuth2ResourceTest {
         assertEquals("/init", body.get("path"));
         assertEquals("demobody", body.get("body"));
         assertEquals("POST", body.get("method"));
+    }
+
+    /**
+     * The original request is only continued exactly as it was stored.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            "body":"ZGVtb2JvZHk="       | "body":"ZWRpdGVk"
+            "method":"POST"             | "method":"PUT"
+            """)
+    void changedOriginalRequestIsRejected(String target, String replacement) throws Exception {
+        // the bodies are Base64 for "demobody" and "edited"
+        changeOriginalRequestDuringLogin(target, replacement);
+
+        final var response = browser.apply(post(getClientAddress() + "/init").body("demobody")).getResponse();
+
+        assertEquals(400, response.getStatusCode());
+        assertEquals(MEMBRANE_EXCHANGE_NOT_FOUND_DESCRIPTION, response.getBodyAsStringDecoded());
+    }
+
+    private void changeOriginalRequestDuringLogin(String target, String replacement) {
+        mockAuthServer.getTransport().getFlow().add(2, new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                if (!exc.getOriginalRequestUri().startsWith("/auth?"))
+                    return Outcome.CONTINUE;
+                synchronized (browser.cookie) {
+                    browser.cookie.values().forEach(cookies -> cookies.replaceAll((name, value) -> {
+                        if (!name.startsWith(CookieOriginialExchangeStore.ORIGINAL_REQUEST_PREFIX))
+                            return value;
+                        final var original = URLDecoder.decode(value, UTF_8);
+                        assertTrue(original.contains(target), original);
+                        return URLEncoder.encode(original.replace(target, replacement), UTF_8);
+                    }));
+                }
+                return Outcome.CONTINUE;
+            }
+        });
     }
 
     // this test also implicitly tests concurrency on oauth2resource
