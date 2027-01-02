@@ -255,10 +255,14 @@ public class B2CMembrane {
                 if (accessToken != null)
                     body.put("accessToken", accessToken);
                 body.put("path", exc.getRequestURI());
+                body.put("cookie", exc.getRequest().getHeader().getNormalizedValue(Header.COOKIE));
                 body.put("method", exc.getRequest().getMethod());
                 body.put("body", exc.getRequest().getBodyAsStringDecoded());
 
-                body.put("name", ((Session)exc.getProperty("SESSION")).get("idToken.name"));
+                // a request with a bearer token has no session
+                final var session = exc.getProperty("SESSION", Session.class);
+                if (session != null)
+                    body.put("name", session.get("idToken.name"));
 
                 exc.setResponse(ok(om.writeValueAsString(body)).build());
                 return RETURN;

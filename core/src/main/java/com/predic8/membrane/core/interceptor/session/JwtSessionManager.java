@@ -154,7 +154,8 @@ public class JwtSessionManager extends SessionManager {
                 .map(this::getCookieKey)
                 .filter(cookie -> {
                     try {
-                        checkJwtWithoutVerifyingSignature(cookie);
+                        // Also an expired one: the browser may keep it longer
+                        checkJwtWithoutVerifyingSignature(cookie, Integer.MAX_VALUE);
                         return true;
                     } catch (InvalidJwtException e) {
                         // this should only happen if the issuer doesn't add up
@@ -173,7 +174,7 @@ public class JwtSessionManager extends SessionManager {
     protected boolean isValidCookieForThisSessionManager(String cookie) {
         try {
             cookie = getCookieKey(cookie);
-            checkJwtWithoutVerifyingSignature(cookie);
+            checkJwtWithoutVerifyingSignature(cookie, 0);
             validateSignatureOfJwt(cookie);
             return true;
         } catch (InvalidJwtException e) {
@@ -203,8 +204,9 @@ public class JwtSessionManager extends SessionManager {
                 .processToClaims(cookie);
     }
 
-    private void checkJwtWithoutVerifyingSignature(String cookie) throws InvalidJwtException {
+    private void checkJwtWithoutVerifyingSignature(String cookie, int allowedClockSkewInSeconds) throws InvalidJwtException {
         new JwtConsumerBuilder()
+                .setAllowedClockSkewInSeconds(allowedClockSkewInSeconds)
                 .setSkipSignatureVerification()
                 .setExpectedIssuer(issuer)
                 .setRequireExpirationTime()

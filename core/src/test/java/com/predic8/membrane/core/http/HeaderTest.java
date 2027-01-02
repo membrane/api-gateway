@@ -19,6 +19,8 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.*;
 import org.junit.jupiter.params.provider.*;
 
+import java.util.*;
+
 import static com.predic8.membrane.core.http.Header.*;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static java.nio.charset.StandardCharsets.*;
@@ -234,5 +236,17 @@ class HeaderTest {
         h.add(COOKIE, "TOKEN=xyz; PATH=/");
         assertEquals("xyz", h.getFirstCookie("TOKEN"));
         assertEquals("/", h.getFirstCookie("PATH"));
+    }
+
+    @Test
+    void removeCookies() {
+        final var header = new Header();
+        header.add(COOKIE, "a=1; SESSIONID=abc; b=2; c=3");
+        header.add(COOKIE, "a=4");
+
+        header.removeCookies(Set.of("SESSIONID", "a", "missing"));
+
+        assertEquals(1, header.getNumberOf(COOKIE));
+        assertEquals("b=2; c=3", header.getFirstValue(COOKIE));
     }
 }
