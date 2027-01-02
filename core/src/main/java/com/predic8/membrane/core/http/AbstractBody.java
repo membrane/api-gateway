@@ -337,11 +337,12 @@ public abstract class AbstractBody {
 	}
 
 	/**
-	 * Like {@link #fail(IOException)}, for an {@link Error} thrown while the body was consumed: the position in the
-	 * stream is unknown then, so the body must not be read on. If the body is read already, an observer threw the
-	 * error when it was told so. The stream is then positioned after the body, and the body stays read.
+	 * Like {@link #fail(IOException)}, for an {@link Error} or {@link RuntimeException} thrown while the body was
+	 * consumed, e.g. by an observer that rejects a chunk: the position in the stream is unknown then, so the body must
+	 * not be read on. If the body is read already, an observer threw it when it was told so. The stream is then
+	 * positioned after the body, and the body stays read.
 	 *
-	 * @return the given error, so callers can write {@code throw failUnlessRead(e);}
+	 * @return the given throwable, so callers that catch a single type can write {@code throw failUnlessRead(e);}
 	 */
 	protected <T extends Throwable> T failUnlessRead(T e) {
 		if (!isRead())

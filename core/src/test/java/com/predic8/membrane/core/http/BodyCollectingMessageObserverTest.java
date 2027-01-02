@@ -15,6 +15,8 @@
 package com.predic8.membrane.core.http;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.io.*;
 
@@ -200,6 +202,35 @@ class BodyCollectingMessageObserverTest {
         assertEquals(readsAtFailure, readCalls[0]);
     }
 
+    @Test
+    void errorStrategyRejectionDuringDiscardMarksBodyFailedSoDiscardReadsNothingMore() {
+        final var in = new ByteArrayInputStream("a\r\n0123456789\r\n0\r\n\r\n".getBytes(UTF_8));
+        final var body = new ChunkedBody(in);
+        body.addObserver(new CollectingObserver(ERROR, 5));
+
+        assertThrows(RuntimeException.class, body::discard);
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        final var unreadAtFailure = in.available();
+        assertTrue(unreadAtFailure > 0);
+
+        assertDoesNotThrow(body::discard);
+        assertEquals(unreadAtFailure, in.available());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void bodyOfExactlyTheLimitIsCollectedCompletely(BodyCollectingMessageObserver.Strategy strategy) {
+        final var body = body();
+        final var observer = new CollectingObserver(strategy, CONTENT.length());
+        body.addObserver(observer);
+
+        body.discard();
+
+        assertEquals(CONTENT, observer.collected);
+        assertFalse(observer.isTruncated());
+    }
+
     private static Body body() {
         return new Body(new ByteArrayInputStream(CONTENT.getBytes(UTF_8)), CONTENT.length());
     }
@@ -215,7 +246,11 @@ class BodyCollectingMessageObserverTest {
         String collected;
 
         CollectingObserver() {
-            super(ERROR, -1);
+            this(ERROR, -1);
+        }
+
+        CollectingObserver(Strategy strategy, long limit) {
+            super(strategy, limit);
         }
 
         @Override
