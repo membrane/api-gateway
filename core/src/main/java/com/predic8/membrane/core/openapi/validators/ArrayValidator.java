@@ -16,20 +16,38 @@
 
 package com.predic8.membrane.core.openapi.validators;
 
+import com.fasterxml.jackson.core.*;
+import com.fasterxml.jackson.core.json.*;
 import com.fasterxml.jackson.databind.*;
+import com.fasterxml.jackson.databind.json.*;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.predic8.membrane.core.openapi.util.*;
 import io.swagger.v3.oas.models.*;
 import io.swagger.v3.oas.models.media.*;
 
+import java.io.*;
 import java.util.*;
 
+import static com.fasterxml.jackson.databind.cfg.JsonNodeFeature.WRITE_PROPERTIES_SORTED;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.shorten;
 import static com.predic8.membrane.core.openapi.validators.ValidationError.v;
+import static com.predic8.membrane.core.openapi.validators.ValidationErrors.MAX_ERRORS;
 import static java.lang.String.*;
 
 
 @SuppressWarnings("rawtypes")
 public class ArrayValidator implements JsonSchemaValidator {
+
+    /**
+     * The nesting depth is already limited when the body is read. Numbers that are too large for a double are infinite.
+     * They are written without quotes, so that they differ from the string "Infinity".
+     */
+    private static final ObjectWriter CANONICAL_WRITER = JsonMapper.builder(JsonFactory.builder()
+                    .disable(JsonWriteFeature.WRITE_NAN_AS_STRINGS)
+                    .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(Integer.MAX_VALUE).build())
+                    .build())
+            .enable(WRITE_PROPERTIES_SORTED)
+            .build().writer();
 
     private final Schema schema;
     private final OpenAPI api;
@@ -55,8 +73,12 @@ public class ArrayValidator implements JsonSchemaValidator {
 
         JsonNode node = (JsonNode) value;
 
+        // First, so that the items of an array that is too long are not validated
+        if (schema.getMaxItems() != null && node.size() > schema.getMaxItems())
+            return errors.add(ctx, format("Array has %d items. This is more than maxItems of %d.", node.size(), schema.getMaxItems()));
+
         if (itemsSchema != null) {
-            for (int i = 0; i < node.size(); i++) {
+            for (int i = 0; i < node.size() && !errors.isTruncated(); i++) {
                 errors.add(new SchemaValidator(api, itemsSchema).validate(ctx.addJSONpointerSegment(Integer.toString(i)), node.get(i)));
             }
         }
@@ -65,31 +87,43 @@ public class ArrayValidator implements JsonSchemaValidator {
             errors.add(ctx, format("Array has %d items. This is less than minItems of %d.", node.size(), schema.getMinItems()));
         }
 
-        if (schema.getMaxItems() != null && node.size() > schema.getMaxItems()) {
-            errors.add(ctx, format("Array has %d items. This is more than maxItems of %d.", node.size(), schema.getMaxItems()));
-        }
+        // The error would be dropped
+        if (errors.isTruncated())
+            return errors;
 
-        errors.add(validateUniqueItems(ctx, node));
-
-        return errors;
+        return errors.add(validateUniqueItems(ctx, node));
     }
 
     private ValidationErrors validateUniqueItems(ValidationContext ctx, JsonNode node) {
         if (schema.getUniqueItems() == null || !schema.getUniqueItems())
             return null;
 
-        Set<JsonNode> itemValues = new HashSet<>();
+        final var itemValues = new HashSet<String>();
         List<String> moreThanOnce = new ArrayList<>();
         for (int i = 0; i < node.size(); i++) {
-            if (itemValues.contains(node.get(i))) {
-                moreThanOnce.add(node.get(i).toString());
+            if (!itemValues.add(canonicalForm(node.get(i)))) {
+                if (moreThanOnce.size() == MAX_ERRORS) {
+                    moreThanOnce.add("...");
+                    break;
+                }
+                moreThanOnce.add(shorten(node.get(i).toString()));
             }
-            itemValues.add(node.get(i));
         }
         if (!moreThanOnce.isEmpty()) {
             return ValidationErrors.error(ctx, mask -> format("Array with restriction uniqueItems contains non-unique values: %s.", v(Utils.joinByComma(moreThanOnce), mask)));
         }
 
         return null;
+    }
+
+    /**
+     * Equal items have the same canonical form, regardless of the order of their properties.
+     */
+    private static String canonicalForm(JsonNode item) {
+        try {
+            return CANONICAL_WRITER.writeValueAsString(item);
+        } catch (JsonProcessingException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 }

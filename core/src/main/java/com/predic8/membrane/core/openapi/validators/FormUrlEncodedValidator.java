@@ -35,6 +35,7 @@ import java.util.Map;
 
 import static com.predic8.membrane.core.openapi.util.SchemaUtil.isObjectOrArray;
 import static com.predic8.membrane.core.openapi.validators.ValidationContext.ValidatedEntityType.BODY;
+import static com.predic8.membrane.core.openapi.validators.ValidationError.shorten;
 import static java.lang.Boolean.FALSE;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -129,13 +130,15 @@ public class FormUrlEncodedValidator {
         Map<String, Schema> properties = schema.getProperties();
 
         for (var entry : form.entrySet()) {
+            if (errors.isTruncated())
+                break;
             var name = entry.getKey();
             var values = entry.getValue();
 
             Schema propertySchema = properties != null ? properties.get(name) : null;
             if (propertySchema == null) {
                 if (FALSE.equals(schema.getAdditionalProperties()))
-                    errors.add(ctx, "The application/x-www-form-urlencoded body contains an unexpected property '%s'.".formatted(name));
+                    errors.add(ctx, "The application/x-www-form-urlencoded body contains an unexpected property '%s'.".formatted(shorten(name)));
                 continue;
             }
 
