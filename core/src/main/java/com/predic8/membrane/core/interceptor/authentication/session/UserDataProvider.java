@@ -17,6 +17,7 @@ import com.predic8.membrane.core.router.Router;
 
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 public interface UserDataProvider {
 
@@ -29,4 +30,17 @@ public interface UserDataProvider {
 	 *         generator or to pass on HTTP headers)
 	 */
 	Map<String, String> verify(Map<String, String> postData);
+
+	/**
+	 * The <i>login</i> plugin calls this for every request, to remove the backend headers of all users from the
+	 * request of the client. So it has to be fast and thread safe.
+	 *
+	 * @return the names of all attributes that {@link #verify(Map)} can return for any user
+	 * @throws RuntimeException
+	 *             if the names are not known, e.g. because a database is not available. The request is then rejected.
+	 */
+	default Set<String> getAttributeNames() {
+		UnknownAttributeNames.warnOnce(getClass());
+		return Set.of();
+	}
 }

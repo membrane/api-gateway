@@ -15,6 +15,8 @@
 package com.predic8.membrane.core.schedule;
 
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Body;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ServerSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,7 +44,9 @@ import java.util.function.IntSupplier;
 
 import static com.predic8.membrane.core.exchange.ExchangeState.COMPLETED;
 import static com.predic8.membrane.core.exchange.ExchangeState.FAILED;
+import static com.predic8.membrane.core.http.Header.AUTHORIZATION;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static java.nio.charset.StandardCharsets.US_ASCII;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.util.ExceptionUtil.getRootCause;
@@ -284,6 +289,95 @@ class ScheduleTest {
         }
     }
 
+    /**
+     * The body is read after the flow, so the flow controller does not handle this error.
+     */
+    @Test
+    void errorWhileReadingResponseBodyDoesNotStopLaterCalls() throws Exception {
+        assertFailsCallAndDoesNotStopLaterCalls(new Error("boom"));
+    }
+
+    @Test
+    void runtimeExceptionWhileReadingResponseBodyDoesNotStopLaterCalls() throws Exception {
+        assertFailsCallAndDoesNotStopLaterCalls(new RuntimeException("boom"));
+    }
+
+    private static void assertFailsCallAndDoesNotStopLaterCalls(final Throwable failure) throws Exception {
+        final var router = new TestRouter();
+        final var api = scheduledApi("PT0.1S");
+        final var runs = new AtomicInteger();
+        final var exchange = new AtomicReference<Exchange>();
+        api.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(final Exchange exc) {
+                exchange.compareAndSet(null, exc);
+                runs.incrementAndGet();
+                final var response = Response.ok().build();
+                response.setBody(new Body(failingStream(failure), 10)); // Without a length it would not be read
+                exc.setResponse(response);
+                return RETURN;
+            }
+        });
+        router.add(api);
+        try {
+            router.start();
+            await(runs::get, 2);
+            assertEquals(FAILED, exchange.get().getStatus());
+            assertEquals("boom", exchange.get().getErrorMessage());
+        } finally {
+            api.destroy();
+            router.stop();
+        }
+    }
+
+    /**
+     * @param failure an {@link Error} or a {@link RuntimeException}
+     */
+    private static InputStream failingStream(final Throwable failure) {
+        return new InputStream() {
+            @Override
+            public int read() {
+                if (failure instanceof Error e)
+                    throw e;
+                throw (RuntimeException) failure;
+            }
+        };
+    }
+
+    /**
+     * NTLM authenticates a connection, so it stays attached to the exchange for the next request of the client. A
+     * scheduled call has no next request.
+     */
+    @Test
+    void closesConnectionThatStaysAttachedToTheExchange() throws Exception {
+        final var router = new TestRouter();
+        final var api = scheduledApi("PT1S");
+        api.getFlow().add(new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(final Exchange exc) {
+                exc.getRequest().getHeader().setValue(AUTHORIZATION, "NTLM dGVzdA==");
+                return CONTINUE;
+            }
+        });
+        try (final var server = new ServerSocket(0)) {
+            server.setSoTimeout(10_000);
+            api.setTarget(new Target("localhost", server.getLocalPort()));
+            router.add(api);
+            router.start();
+            try (final var socket = server.accept()) {
+                socket.setSoTimeout(5000);
+                assertTrue(readRequestHeader(socket.getInputStream()));
+                socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".getBytes(US_ASCII));
+                socket.getOutputStream().flush();
+
+                assertEquals(-1, socket.getInputStream().read());
+            }
+        } finally {
+            api.destroy();
+            router.stop();
+        }
+    }
+
     private static boolean isFinished(final Exchange exc) {
         return exc != null && (exc.getStatus() == COMPLETED || exc.getStatus() == FAILED);
     }
@@ -302,20 +396,29 @@ class ScheduleTest {
      */
     private static void answerWithTruncatedBody(final ServerSocket server) {
         try (final var socket = server.accept()) {
-            final var in = socket.getInputStream();
-            // Read the request header up to the empty line.
-            var matched = 0;
-            while (matched < 4) {
-                final var b = in.read();
-                if (b < 0)
-                    return;
-                matched = b == "\r\n\r\n".charAt(matched) ? matched + 1 : (b == '\r' ? 1 : 0);
-            }
+            if (!readRequestHeader(socket.getInputStream()))
+                return;
             socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789".getBytes(US_ASCII));
             socket.getOutputStream().flush();
         } catch (IOException ignored) {
             // The test fails on its own when the call does not get this answer.
         }
+    }
+
+    /**
+     * Reads the request header up to the empty line.
+     *
+     * @return false if the connection was closed before
+     */
+    private static boolean readRequestHeader(final InputStream in) throws IOException {
+        var matched = 0;
+        while (matched < 4) {
+            final var b = in.read();
+            if (b < 0)
+                return false;
+            matched = b == "\r\n\r\n".charAt(matched) ? matched + 1 : (b == '\r' ? 1 : 0);
+        }
+        return true;
     }
 
     @Test

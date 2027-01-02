@@ -311,9 +311,13 @@ class RuleMatchingInterceptorTest {
      * Adds an API in front of the catch-all API, so a request that doesn't match it goes to the catch-all API.
      */
     private APIProxy addApi(String path) {
+        return addApi(path, false);
+    }
+
+    private APIProxy addApi(String path, boolean regExp) {
         final var api = new APIProxy();
         api.setName(path);
-        api.setPath(new Path(false, path));
+        api.setPath(new Path(regExp, path));
         api.init(router);
         final var ruleManager = router.getRuleManager();
         ruleManager.removeRule(catchAll);
@@ -612,6 +616,89 @@ class RuleMatchingInterceptorTest {
         assertNull(exc.getProxy());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/admin#x",
+            "/admin#",
+            "/admin?q=1#x",
+            "/admin#?q=1",
+            "/#/admin",
+            "//admin#x",
+    })
+    @DisplayName("A request target with a fragment is rejected, since RFC 9112 3.2 does not allow one")
+    void fragmentIsRejected(String uri) {
+        // The HTTP parser keeps the target as sent, so set it unparsed
+        final var exc = new Request.Builder().method("GET").uri(uri).buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/orders/{id},         false, /orders/5#x",
+            "/orders/{id}/items,   false, /orders/5/items#x",
+            "/orders/\\d+,         true,  /orders/5#x",
+            "/orders/\\d+,         true,  /orders/5?q=1#x",
+    })
+    @DisplayName("A fragment is rejected for an API with a template or a regular expression as path, which has to match the whole path")
+    void fragmentIsRejectedForTemplateAndRegExp(String path, boolean regExp, String uri) {
+        addApi(path, regExp);
+        final var exc = new Request.Builder().method("GET").uri(uri).buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/api/admin/..#x",
+            "/api/admin/%2e%2e#x",
+            "/api/admin/x/../..#x",
+            "/api/admin/.#x",
+    })
+    @DisplayName("A fragment after a dot-segment is rejected, since the dot-segment would not be resolved before routing")
+    void fragmentAfterDotSegmentIsRejected(String uri) {
+        final var exc = new Request.Builder().method("GET").uri(uri).buildExchange();
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://localhost/admin#x",
+            "http://localhost/admin?q=1#x",
+            "http://localhost#x",
+    })
+    @DisplayName("A fragment in an absolute-form target is rejected, too")
+    void fragmentInAbsoluteFormIsRejected(String uri) throws Exception {
+        final var exc = assembleExchange("localhost", "GET", uri, "1.1", 80, "127.0.0.1");
+
+        assertEquals(ABORT, interceptor.handleRequest(exc));
+
+        assertEquals(400, exc.getResponse().getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/orders/a%23b",
+            "/orders/5?q=a%23b",
+    })
+    @DisplayName("A percent-encoded # is data and is accepted in the path and the query")
+    void encodedNumberSignIsAccepted(String uri) {
+        final var api = addApi("/orders/{id}");
+        final var exc = new Request.Builder().method("GET").uri(uri).buildExchange();
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        assertSame(api, exc.getProxy());
+        assertEquals(uri, exc.getRequest().getUri());
+    }
+
     @Test
     @DisplayName("The asterisk-form is accepted for OPTIONS")
     void asteriskFormIsAcceptedForOptions() {
@@ -709,6 +796,20 @@ class RuleMatchingInterceptorTest {
 
         assertSame(proxyRule, exc.getProxy());
         assertEquals(uri, exc.getRequest().getUri());
+    }
+
+    @Test
+    @DisplayName("A forward proxy passes on an absolute URI with a fragment as it is, since it does not route by path")
+    void proxyRuleAcceptsFragmentInAbsoluteUri() throws Exception {
+        final var proxyRule = new ProxyRule(new ProxyRuleKey(3013));
+        proxyRule.init(router);
+        router.getRuleManager().addProxy(proxyRule, MANUAL);
+        final var exc = assembleExchange("example.com", "GET", "http://example.com/a#x", "1.1", 3013, "127.0.0.1");
+
+        assertEquals(CONTINUE, interceptor.handleRequest(exc));
+
+        assertSame(proxyRule, exc.getProxy());
+        assertEquals("http://example.com/a#x", exc.getRequest().getUri());
     }
 
     @Test

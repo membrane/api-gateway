@@ -127,10 +127,23 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         exchange.setDestinations(new ArrayList<>(exchange.getDestinations()));
         addRequestPathToDestination(exchange, serviceName);
         Outcome outcome = callInterceptors(exchange, service.getFlow());
-        if (!hasFlowChosenBackend(exchange, service, serviceName))
-            exchange.setDestinations(new ArrayList<>(List.of(getTargetAsUri(exchange, service))));
+        final var useTarget = !hasFlowChosenBackend(exchange, service, serviceName);
         if (outcome == ABORT || outcome == RETURN) {
+            // Not called, but ReverseProxyingInterceptor needs it to recognize a redirect to the target
+            if (useTarget)
+                setDestination(exchange, getTargetWithoutRequestPath(service));
             return outcome;
+        }
+        if (useTarget) {
+            try {
+                setDestination(exchange, getTargetAddress(exchange, service));
+            } catch (IllegalArgumentException | URISyntaxException e) {
+                // The flow may have set an invalid request URI, e.g. from a value of the client
+                log.debug("Invalid request URI for the target of {}.", service.getName(), e);
+                recordAbortionReason(exchange, e);
+                DispatchingInterceptor.setInvalidPathResponse(exchange, e, router);
+                return ABORT;
+            }
         }
         if (isTargetInternal(exchange)) {
             if (hasOwnTargetSettings(service)) {
@@ -216,7 +229,11 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
     }
 
     private boolean isTargetInternal(Exchange exc) {
-        return exc.getDestinations().getFirst().startsWith("internal:");
+        return isInternal(exc.getDestinations().getFirst());
+    }
+
+    private static boolean isInternal(String url) {
+        return url.startsWith("internal:");
     }
 
     private AbstractServiceProxy getRuleByDest(Exchange exchange) {
@@ -256,16 +273,21 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         return interceptors;
     }
 
+    /**
+     * Takes path and query over as they are. The rule was matched on the encoded path, so it must not be decoded here.
+     */
     private static void updateRequestPath(Exchange exchange) throws URISyntaxException {
-        String path = new URI(exchange.getDestinations().getFirst()).getPath();
+        final var destination = new URI(exchange.getDestinations().getFirst());
+        final var path = destination.getRawPath();
         if (path != null && !path.isEmpty()) {
-            exchange.getRequest().setUri(path);
+            final var query = destination.getRawQuery();
+            exchange.getRequest().setUri(query == null ? path : path + "?" + query);
         }
     }
 
     /**
-     * The target of an internal API is used as configured, so it may have no path. Plugins such as the rewriter take
-     * the request path from the destination.
+     * If an internal API calls another one, the destination may have no path, see getTargetAddress(). Plugins such as
+     * the rewriter take the request path from the destination.
      */
     private static void addRequestPathToDestination(Exchange exchange, String serviceName) throws URISyntaxException {
         final var destinations = exchange.getDestinations();
@@ -276,14 +298,30 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
             destinations.set(0, "internal://" + serviceName + requestUri);
     }
 
-    private static @NotNull String getTargetAsUri(Exchange exchange, AbstractServiceProxy service) {
-        if (service.getTargetURL() != null) {
+    private static void setDestination(Exchange exchange, String destination) {
+        // The flow may have set an unmodifiable list
+        exchange.setDestinations(new ArrayList<>(List.of(destination)));
+    }
+
+    /**
+     * Does not read the request URI, which may be invalid if the flow did not continue.
+     */
+    private static String getTargetWithoutRequestPath(AbstractServiceProxy service) {
+        if (service.getTargetURL() != null)
             return service.getTargetURL();
-        }
-        if (service.getTarget().getHost() != null) {
-            return service.getTargetScheme() + "://" + service.getTarget().getHost() + ":" + service.getTarget().getPort() + exchange.getRequest().getUri();
-        }
+        if (service.getTargetHost() != null)
+            return "%s://%s:%d".formatted(service.getTargetScheme(), service.getTargetHost(), service.getTargetPort());
         return "/";
+    }
+
+    private String getTargetAddress(Exchange exchange, AbstractServiceProxy service) throws MalformedURLException, URISyntaxException {
+        final var url = service.getTargetURL();
+        // Without a path in the destination, the next API gets the request URI unchanged, see updateRequestPath()
+        if (url != null && isInternal(url) && !service.getTarget().isUrlUsedAsIs())
+            return "internal://" + getAuthority(url);
+
+        final var address = DispatchingInterceptor.getTargetAddress(exchange, service, router);
+        return address != null ? address : "/";
     }
 
     @Override

@@ -17,8 +17,10 @@ package com.predic8.membrane.core.interceptor.authentication.session;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
 
 import static com.predic8.membrane.core.interceptor.authentication.SecurityUtils.verifyLoginOrThrow;
+import static java.util.stream.Collectors.toUnmodifiableSet;
 
 public abstract class AbstractUserDataProvider implements UserDataProvider {
 
@@ -34,6 +36,13 @@ public abstract class AbstractUserDataProvider implements UserDataProvider {
 
         verifyLoginOrThrow(postData, userAttributes.getPassword());
         return userAttributes.getAttributes();
+    }
+
+    @Override
+    public Set<String> getAttributeNames() {
+        return getUsersByName().values().stream()
+                .flatMap(user -> user.getAttributes().keySet().stream())
+                .collect(toUnmodifiableSet());
     }
 
     public Map<String, User> getUsersByName() {

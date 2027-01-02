@@ -20,6 +20,7 @@ import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.http.ReadingBodyException;
 import com.predic8.membrane.core.interceptor.AbstractInterceptor;
 import com.predic8.membrane.core.interceptor.FlowAbortedException;
+import com.predic8.membrane.core.interceptor.Interceptor;
 import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.log.LogInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxy;
@@ -34,11 +35,13 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.predic8.membrane.core.exceptions.ProblemDetails.*;
 import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.FlowController.ABORTION_REASON;
 import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static com.predic8.membrane.core.router.DummyTestRouter.productionRouter;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -108,6 +111,76 @@ class AbstractFlowInterceptorTest {
     }
 
     @Test
+    void errorInRequestBlockNamesPluginAndFlow() throws Exception {
+        final var exc = get("/foo").buildExchange();
+        final var failure = new Error("boom");
+
+        assertEquals(ABORT, withPlugins(new RequestInterceptor(), throwingError(failure)).handleRequest(exc));
+
+        assertErrorResponse(exc, failure, "REQUEST");
+    }
+
+    @Test
+    void errorInResponseBlockNamesPluginAndFlow() throws Exception {
+        final var exc = get("/foo").buildExchange();
+        final var failure = new Error("boom");
+
+        assertEquals(ABORT, withPlugins(new ResponseInterceptor(), throwingError(failure)).handleResponse(exc));
+
+        assertErrorResponse(exc, failure, "RESPONSE");
+    }
+
+    /**
+     * The plugins of an abort block run from the last to the first.
+     */
+    @Test
+    void errorInAbortBlockDoesNotSkipTheRemainingPlugins() throws Exception {
+        final var exc = get("/foo").buildExchange();
+        final var failure = new Error("boom");
+        final var called = new AtomicBoolean();
+        final var remaining = new AbstractInterceptor() {
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                called.set(true);
+                return CONTINUE;
+            }
+        };
+
+        withPlugins(new AbortInterceptor(), remaining, throwingError(failure)).handleAbort(exc);
+
+        assertTrue(called.get());
+        assertErrorResponse(exc, failure, "ABORT");
+    }
+
+    private static void assertErrorResponse(Exchange exc, Error failure, String flow) throws IOException {
+        assertEquals(500, exc.getResponse().getStatusCode());
+        assertEquals("Aborting! Exception caused in thrower during %s flow.".formatted(flow), parse(exc).get(DETAIL).asText());
+        assertSame(failure, exc.getProperty(ABORTION_REASON));
+    }
+
+    private static AbstractInterceptor throwingError(Error failure) {
+        final var thrower = new AbstractInterceptor() {
+            @Override
+            public Outcome handleRequest(Exchange exc) {
+                throw failure;
+            }
+
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                throw failure;
+            }
+        };
+        thrower.setDisplayName("thrower");
+        return thrower;
+    }
+
+    private static AbstractFlowInterceptor withPlugins(AbstractFlowInterceptor block, Interceptor... plugins) {
+        block.setFlow(List.of(plugins));
+        block.init(new DummyTestRouter(), new ServiceProxy());
+        return block;
+    }
+
+    @Test
     void nestedExceptionDoesNotLogRequestUriInProduction() throws Exception {
         final var exc = get("/foo?api_key=secret").buildExchange();
 
@@ -155,9 +228,7 @@ class AbstractFlowInterceptorTest {
             }
         };
         aborter.setDisplayName("aborter");
-        block.setFlow(List.of(aborter));
-        block.init(new DummyTestRouter(), new ServiceProxy());
-        return block;
+        return withPlugins(block, aborter);
     }
 
     private static RequestInterceptor requestFlowThrowing(Router router, RuntimeException e) {

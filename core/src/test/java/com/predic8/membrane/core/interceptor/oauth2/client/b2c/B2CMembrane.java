@@ -30,6 +30,7 @@ import java.io.*;
 import java.util.*;
 import java.util.function.*;
 
+import static com.predic8.membrane.core.http.Header.COOKIE;
 import static com.predic8.membrane.core.http.MimeType.*;
 import static com.predic8.membrane.core.http.Response.*;
 import static com.predic8.membrane.core.interceptor.Outcome.*;
@@ -235,6 +236,7 @@ public class B2CMembrane {
                 body.put("path", exc.getOriginalRelativeURI());
                 body.put("method", exc.getRequest().getMethod());
                 body.put("body", exc.getRequest().getBodyAsStringDecoded());
+                body.put("cookie", exc.getRequest().getHeader().getValuesAsString(COOKIE));
 
                 exc.setResponse(ok(om.writeValueAsString(body)).build());
                 return RETURN;

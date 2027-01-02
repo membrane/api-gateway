@@ -24,10 +24,15 @@ import org.slf4j.LoggerFactory;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static com.predic8.membrane.core.interceptor.authentication.SecurityUtils.verifyPassword;
 
@@ -41,6 +46,19 @@ public class JdbcUserDataProvider implements UserDataProvider {
     private String userColumnName;
     private String passwordColumnName;
     private Router router;
+
+    /**
+     * The attributes are the columns of the user table. verify() adds columns that were created later.
+     */
+    private final Set<String> columnNames = ConcurrentHashMap.newKeySet();
+    private volatile boolean columnNamesRead;
+
+    /**
+     * Pause after a failed attempt to read the columns, so that not every request waits for a database that is down.
+     */
+    Duration retryDelay = Duration.ofSeconds(5);
+    private volatile long nextAttempt = System.nanoTime();
+    private final ReentrantLock attemptLock = new ReentrantLock();
 
     @Override
     public void init(Router router) {
@@ -152,9 +170,10 @@ public class JdbcUserDataProvider implements UserDataProvider {
                 while (rs.next()) {
                     result.clear();
                     for (int i = 1; i <= rsmd.getColumnCount(); i++) {
+                        columnNames.add(toAttributeName(rsmd, i));
                         var value = rs.getObject(i);
                         if (value != null) {
-                            result.put(rsmd.getColumnName(i).toLowerCase(), value.toString());
+                            result.put(toAttributeName(rsmd, i), value.toString());
                         }
                     }
                     // Exit with first matching user. There might the two users with the same name.
@@ -168,6 +187,59 @@ public class JdbcUserDataProvider implements UserDataProvider {
             log.error(e.getMessage(), e);
         }
         throw new NoSuchElementException();
+    }
+
+    /**
+     * Reads the columns on the first call. If that fails, calls fail immediately until the next attempt is due.
+     */
+    @Override
+    public Set<String> getAttributeNames() {
+        if (!columnNamesRead)
+            attemptToReadColumnNames();
+        return columnNames;
+    }
+
+    /**
+     * Only one thread tries at a time. The others fail immediately instead of waiting for it.
+     */
+    private void attemptToReadColumnNames() {
+        if (!attemptLock.tryLock())
+            throw columnsNotKnownYet();
+        try {
+            if (columnNamesRead)
+                return;
+            if (System.nanoTime() - nextAttempt < 0)
+                throw columnsNotKnownYet();
+            try {
+                readColumnNames();
+                columnNamesRead = true;
+            } catch (SQLException | RuntimeException e) {
+                // After the failure, because it can take long until a connection attempt fails
+                nextAttempt = System.nanoTime() + retryDelay.toNanos();
+                log.warn("Cannot read the columns of the user table {}.", getTableName(), e);
+                throw new IllegalStateException("Cannot read the columns of the user table %s.".formatted(getTableName()), e);
+            }
+        } finally {
+            attemptLock.unlock();
+        }
+    }
+
+    private IllegalStateException columnsNotKnownYet() {
+        return new IllegalStateException("The columns of the user table %s are not known yet.".formatted(getTableName()));
+    }
+
+    private void readColumnNames() throws SQLException {
+        try (final var con = datasource.getConnection();
+             final var statement = con.createStatement();
+             final var rs = statement.executeQuery("SELECT * FROM %s WHERE 1=0".formatted(getTableName()))) {
+            final var rsmd = rs.getMetaData();
+            for (int i = 1; i <= rsmd.getColumnCount(); i++)
+                columnNames.add(toAttributeName(rsmd, i));
+        }
+    }
+
+    private static String toAttributeName(ResultSetMetaData rsmd, int column) throws SQLException {
+        return rsmd.getColumnName(column).toLowerCase();
     }
 
     private String createGetUsersSql() {

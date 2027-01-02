@@ -180,6 +180,8 @@ public class ChunkedBody extends AbstractBody {
                     // callers of read() expect an IOException, not a ReadingBodyException.
                     fail(e);
                     throw e;
+                } catch (Error e) {
+                    throw failUnlessRead(e);
                 }
             }
         };

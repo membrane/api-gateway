@@ -82,4 +82,9 @@ class CustomStatementJdbcUserDataProviderTest {
         assertEquals(1, connections.size());
         verify(connections.getFirst()).close();
     }
+
+    @Test
+    void attributeNames() {
+        assertEquals(Set.of("role", "username"), provider.getAttributeNames());
+    }
 }

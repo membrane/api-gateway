@@ -207,10 +207,27 @@ public class HttpClientConfiguration implements ApplicationContextAware {
      * certificates and the proxy with its credentials, are shared with this configuration.
      */
     public HttpClientConfiguration withoutCredentials() {
+        final var copy = copy();
+        copy.authentication = null;
+        copy.sslParser = sslParser != null ? sslParser.withoutIdentity() : null;
+        return copy;
+    }
+
+    /**
+     * Copy with the given read timeout. All other settings are shared with this configuration.
+     */
+    public HttpClientConfiguration withReadTimeout(int milliseconds) {
+        final var copy = copy();
+        copy.connection = connection.withSoTimeout(milliseconds);
+        return copy;
+    }
+
+    private HttpClientConfiguration copy() {
         final var copy = new HttpClientConfiguration();
         copy.connection = connection;
         copy.proxy = proxy;
-        copy.sslParser = sslParser != null ? sslParser.withoutIdentity() : null;
+        copy.authentication = authentication;
+        copy.sslParser = sslParser;
         copy.baseLocation = baseLocation;
         copy.adjustHostHeader = adjustHostHeader;
         copy.useExperimentalHttp2 = useExperimentalHttp2;

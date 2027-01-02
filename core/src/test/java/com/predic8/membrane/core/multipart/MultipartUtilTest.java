@@ -21,6 +21,8 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -30,6 +32,17 @@ class MultipartUtilTest {
 
     private static final String BOUNDARY = "test-boundary-123";
     private static final String CRLF = "\r\n";
+
+    @Test
+    void formFieldsReturnsAllValuesOfTheWantedFields() throws Exception {
+        final var message = Response.ok().contentType("multipart/form-data; boundary=b").body(
+                formPart("a", "1") + formPart("b", "2") + formPart("a", "\u00fc") + "--b--" + CRLF).build();
+        assertEquals(Map.of("a", List.of("1", "\u00fc")), MultipartUtil.getFormFields(message, "a"::equals));
+    }
+
+    private static String formPart(String name, String content) {
+        return "--b" + CRLF + "Content-Disposition: form-data; name=\"" + name + "\"" + CRLF + CRLF + content + CRLF;
+    }
 
     @Test
     void decodedTraversalPreservesRawBinaryParts() throws Exception {

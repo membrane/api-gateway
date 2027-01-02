@@ -16,7 +16,9 @@ package com.predic8.membrane.core.interceptor.oauth2client;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.exchange.snapshots.AbstractExchangeSnapshot;
+import com.predic8.membrane.core.http.HeaderName;
 import com.predic8.membrane.core.http.Request;
+import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.oauth2.authorizationservice.AuthorizationService;
 import com.predic8.membrane.core.interceptor.session.Session;
 import com.predic8.membrane.core.interceptor.session.SessionManager;
@@ -26,19 +28,29 @@ import com.predic8.membrane.core.router.TestRouter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.URLDecoder;
+import java.util.HashMap;
 import java.util.List;
 
+import static com.predic8.membrane.core.http.Header.AUTHORIZATION;
+import static com.predic8.membrane.core.http.Header.COOKIE;
+import static com.predic8.membrane.core.http.Header.SET_COOKIE;
 import static com.predic8.membrane.core.http.Header.X_FORWARDED_FOR;
 import static com.predic8.membrane.core.http.Header.X_FORWARDED_HOST;
 import static com.predic8.membrane.core.http.Header.X_FORWARDED_PROTO;
 import static com.predic8.membrane.core.interceptor.Interceptor.Flow.REQUEST;
+import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
+import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 import static com.predic8.membrane.core.interceptor.oauth2.authorizationservice.AuthorizationService.communicationError;
+import static com.predic8.membrane.core.interceptor.oauth2client.CookieOriginialExchangeStore.ORIGINAL_REQUEST_PREFIX;
+import static com.predic8.membrane.core.interceptor.oauth2client.OAuth2SessionFixtures.ACCESS_TOKEN;
 import static com.predic8.membrane.core.interceptor.oauth2client.OAuth2SessionFixtures.USERNAME;
 import static com.predic8.membrane.core.interceptor.oauth2client.OAuth2SessionFixtures.expiredSession;
 import static com.predic8.membrane.core.interceptor.oauth2client.OAuth2SessionFixtures.validSession;
 import static com.predic8.membrane.core.interceptor.oauth2client.OAuth2Resource2Interceptor.withoutOA2RedirectParameter;
 import static com.predic8.membrane.core.interceptor.oauth2client.rf.OAuthUtils.oa2redictKeyNameInSession;
 import static com.predic8.membrane.core.http.BodyCollectingMessageObserver.Strategy.ERROR;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -214,6 +226,109 @@ class OAuth2Resource2InterceptorTest {
                         .filter(field -> field.startsWith("X"))
                         .sorted()
                         .toList());
+    }
+
+    @Test
+    void sessionCookieIsNotForwarded() throws Exception {
+        final var exc = requestWith(null);
+        exc.getRequest().getHeader().add(COOKIE, "theme=dark; " + createSessionCookie(validSession()) + "; lang=de");
+
+        assertEquals(CONTINUE, oauth2.handleRequest(exc));
+
+        assertEquals("theme=dark; lang=de", exc.getRequest().getHeader().getValuesAsString(COOKIE));
+        assertEquals("Bearer " + ACCESS_TOKEN, exc.getRequest().getHeader().getFirstValue(AUTHORIZATION));
+    }
+
+    /**
+     * "flowInitiator" with "logoutBeforeFlow" removes the cookies, so that the new flow starts without the old session.
+     */
+    @Test
+    void removedSessionCookieIsForgottenOnLogout() throws Exception {
+        final var exc = requestWith(null);
+        exc.getRequest().getHeader().add(COOKIE, createSessionCookie(validSession()));
+        assertEquals(CONTINUE, oauth2.handleRequest(exc));
+
+        oauth2.logOutSession(exc);
+        exc.setResponse(Response.ok().build());
+        oauth2.getSessionManager().removeSession(exc);
+
+        assertNull(exc.getResponse().getHeader().getFirstValue(SET_COOKIE));
+    }
+
+    /**
+     * HTTP/2 clients send the name of the field in lowercase.
+     */
+    @Test
+    void originalRequestIsStoredWithoutCookies() throws Exception {
+        for (final var name : List.of("Cookie", "cookie", "COOKIE")) {
+            final var session = new Session("username", new HashMap<>());
+            session.put("a", "b");
+            final var sessionCookie = createSessionCookie(session);
+            final var exc = requestWithoutLogin(null);
+            exc.getRequest().getHeader().add(name, sessionCookie);
+            exc.getRequest().getHeader().add("X-Test", "kept");
+
+            assertEquals(RETURN, oauth2.handleRequest(exc));
+
+            final var stored = URLDecoder.decode(getOriginalRequestCookie(exc), UTF_8);
+            assertTrue(stored.contains("X-Test"), stored);
+            assertFalse(stored.contains(sessionCookie.split("=")[0]), stored);
+        }
+    }
+
+    /**
+     * They contain the URL, header fields and body of other requests that wait for the login.
+     */
+    @Test
+    void originalRequestCookiesAreNotForwarded() throws Exception {
+        final var pending = requestWithoutLogin(validSession());
+        oauth2.respondWithRedirect(pending, null);
+        final var original = getOriginalRequestCookie(pending);
+        final var foreign = ORIGINAL_REQUEST_PREFIX + "of-another-session=x";
+        final var exc = requestWith(null);
+        exc.getRequest().getHeader().add(COOKIE, "%s; theme=dark; %s; %s".formatted(
+                createSessionCookie(pending.getProperty(SessionManager.SESSION, Session.class)), original, foreign));
+
+        assertEquals(CONTINUE, oauth2.handleRequest(exc));
+
+        assertEquals("theme=dark", exc.getRequest().getHeader().getValuesAsString(COOKIE));
+        assertEquals(CONTINUE, oauth2.handleRequest(exc));
+        assertTrue(new CookieOriginialExchangeStore().getCookies(exc).anyMatch(cookie -> cookie.trim().equals(original)),
+                "a second OAuth2 client in the flow has to find its original request");
+    }
+
+    /**
+     * An unbalanced quote in another cookie must not hide the cookies after it.
+     */
+    @Test
+    void originalRequestCookieAfterUnbalancedQuoteIsNotForwarded() throws Exception {
+        final var exc = requestWith(null);
+        exc.getRequest().getHeader().add(COOKIE, "%s; q=\"; %sabc=x".formatted(createSessionCookie(validSession()), ORIGINAL_REQUEST_PREFIX));
+        exc.getRequest().getHeader().add(COOKIE, "theme=dark");
+
+        assertEquals(CONTINUE, oauth2.handleRequest(exc));
+
+        assertEquals("theme=dark", exc.getRequest().getHeader().getValuesAsString(COOKIE));
+    }
+
+    private static Exchange requestWithoutLogin(Session session) throws Exception {
+        final var exc = requestWith(session);
+        exc.setProxy(new ServiceProxy(new ServiceProxyKey(2000), "backend.example.com", 80));
+        return exc;
+    }
+
+    private static String getOriginalRequestCookie(Exchange exc) {
+        return exc.getResponse().getHeader().getValues(new HeaderName(SET_COOKIE)).stream()
+                .map(field -> field.getValue().split(";")[0])
+                .filter(cookie -> cookie.startsWith(ORIGINAL_REQUEST_PREFIX))
+                .findFirst().orElseThrow();
+    }
+
+    private String createSessionCookie(Session session) throws Exception {
+        oauth2.getSessionManager().setIssuer("http://localhost/");
+        final var exc = requestWith(session);
+        oauth2.getSessionManager().postProcess(exc);
+        return exc.getResponse().getHeader().getFirstValue(SET_COOKIE).split(";")[0];
     }
 
     private static Exchange requestWith(Session session) throws Exception {

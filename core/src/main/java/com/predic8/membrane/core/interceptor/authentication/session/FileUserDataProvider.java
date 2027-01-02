@@ -58,6 +58,14 @@ public class FileUserDataProvider extends AbstractUserDataProvider {
         addUsersFromLines(readHtAccess());
     }
 
+    /**
+     * A htpasswd file contains nothing else.
+     */
+    @Override
+    public Set<String> getAttributeNames() {
+        return Set.of("username", "password");
+    }
+
     private @NotNull List<String> readHtAccess() {
         List<String> lines;
         try {

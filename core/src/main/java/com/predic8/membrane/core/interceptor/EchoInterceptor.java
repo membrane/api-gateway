@@ -19,8 +19,6 @@ import com.predic8.membrane.core.http.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import static com.predic8.membrane.core.exceptions.ProblemDetails.internal;
-import static com.predic8.membrane.core.interceptor.Outcome.ABORT;
 import static com.predic8.membrane.core.interceptor.Outcome.RETURN;
 
 /**
@@ -41,20 +39,11 @@ public class EchoInterceptor extends AbstractInterceptor {
 	public Outcome handleRequest(Exchange exc) {
 		log.debug("Echoing request: {}", exc.getRequest());
 		Response.ResponseBuilder builder = Response.ok();
-		try {
-			if (!exc.getRequest().isBodyEmpty()) {
-				builder.body(exc.getRequest().getBody().getContent());
-			} else {
-				builder.status(204); // No Content
-			}
-		} catch (Exception e) {
-			log.error("Could not create echo.", e);
-			internal(router.getConfiguration().isProduction(),getDisplayName())
-					.detail("Could not create echo!")
-					.exception(e)
-					.stacktrace(false)
-					.buildAndSetResponse(exc);
-			return ABORT;
+		// FlowController answers a body that could not be read
+		if (!exc.getRequest().isEmptyOnceRead()) {
+			builder.body(exc.getRequest().getBody().getContent());
+		} else {
+			builder.status(204); // No Content
 		}
 		exc.setResponse(builder.header(exc.getRequest().getHeader()).build());
 		return RETURN;

@@ -147,6 +147,17 @@ public class RuleMatchingInterceptor extends AbstractInterceptor {
 			return ABORT;
 		}
 
+		if (!(proxy instanceof ProxyRule) && hasFragment(received)) {
+			log.info("Rejected request with a fragment in the request target.");
+			log.debug("Request target with a fragment: {}", received);
+			user(router.getConfiguration().isProduction(), "invalid-path")
+					.status(400)
+					.title("Invalid request target")
+					.detail("The request target contains a '#'. Send it percent-encoded as %23.")
+					.buildAndSetResponse(exc);
+			return ABORT;
+		}
+
 		if (!(proxy instanceof ProxyRule) && !(proxy instanceof NullProxy) && decodedDelimitersSelectAnotherApi(exc, proxy)) {
 			log.info("Rejected request with an encoded ;, / or \\ that selects another API when decoded.");
 			log.debug("Rejected path: {}", request.getUri());
@@ -289,6 +300,16 @@ public class RuleMatchingInterceptor extends AbstractInterceptor {
 	private static boolean hasBackslashInPath(String target) {
 		final var queryStart = target.indexOf('?');
 		return (queryStart == -1 ? target : target.substring(0, queryStart)).indexOf('\\') != -1;
+	}
+
+	/**
+	 * RFC 9112 3.2 does not allow a fragment in a request target. It is not forwarded, so the backend would get another
+	 * path than the one used for routing. E.g. "/orders/5#x" does not match an API for "/orders/{id}", but the backend
+	 * would get "/orders/5". An encoded "#" like in "/orders/5%23x" is no fragment.
+	 * Checks the target as received, since reducing an absolute-form target removes the fragment.
+	 */
+	private static boolean hasFragment(String target) {
+		return target.indexOf('#') != -1;
 	}
 
 	private Proxy getRule(Exchange exc) {

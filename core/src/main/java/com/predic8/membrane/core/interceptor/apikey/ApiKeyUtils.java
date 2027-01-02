@@ -23,11 +23,13 @@ import java.util.stream.Stream;
 
 public class ApiKeyUtils {
     public static Stream<String> readFile(String location, ResolverMap resolverMap, String baseLocation) throws IOException {
-        return new BufferedReader(
+        try (final var reader = new BufferedReader(
                 new InputStreamReader(
                         resolverMap.resolve(ResolverMap.combine(baseLocation, location)),
                         StandardCharsets.UTF_8
                 )
-        ).lines();
+        )) {
+            return reader.lines().toList().stream(); // read completely before the file is closed
+        }
     }
 }
