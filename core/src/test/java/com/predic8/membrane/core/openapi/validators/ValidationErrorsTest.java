@@ -148,6 +148,14 @@ class ValidationErrorsTest {
     }
 
     @Test
+    void firstAdditionalPropertiesOfTheDocumentAreReported() {
+        final var errors = validate(new ObjectSchema().additionalProperties(false), objectWithStrings(1000));
+
+        assertEquals(List.of("/p0", "/p1", "/p2", "/p3", "/p4", "/p5", "/p6", "/p7", "/p8", "/p9"),
+                errors.stream().map(e -> e.getContext().getJSONpointer()).toList());
+    }
+
+    @Test
     void manyInvalidPatternProperties() {
         final var schema = new ObjectSchema();
         schema.addPatternProperty("^p", new IntegerSchema());
