@@ -231,6 +231,69 @@ class BodyCollectingMessageObserverTest {
         assertFalse(observer.isTruncated());
     }
 
+    @Test
+    void errorStrategyRejectionDuringLazyChunkedReadMarksBodyFailed() throws IOException {
+        final var in = new ByteArrayInputStream("a\r\n0123456789\r\n0\r\n\r\n".getBytes(UTF_8));
+        final var body = new ChunkedBody(in);
+        final var observer = new CollectingObserver(ERROR, 5);
+        body.addObserver(observer);
+
+        final var stream = body.getContentAsStream();
+        assertThrows(RuntimeException.class, stream::read);
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        assertTrue(observer.failed);
+        assertThrows(ReadingBodyException.class, stream::read);
+    }
+
+    @Test
+    void errorStrategyRejectionDuringBodyWriteStreamedMarksBodyFailed() {
+        final var body = new Body(new ByteArrayInputStream("0123456789".getBytes(UTF_8)), 10);
+        final var observer = new CollectingObserver(ERROR, 5);
+        body.addObserver(observer);
+
+        assertThrows(RuntimeException.class, () -> body.write(new PlainBodyTransferer(new ByteArrayOutputStream()), false));
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        assertTrue(observer.failed);
+    }
+
+    @Test
+    void errorStrategyRejectionDuringChunkedWriteStreamedMarksBodyFailed() {
+        final var body = new ChunkedBody(new ByteArrayInputStream("a\r\n0123456789\r\n0\r\n\r\n".getBytes(UTF_8)));
+        final var observer = new CollectingObserver(ERROR, 5);
+        body.addObserver(observer);
+
+        assertThrows(RuntimeException.class, () -> body.write(new PlainBodyTransferer(new ByteArrayOutputStream()), false));
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        assertTrue(observer.failed);
+    }
+
+    @Test
+    void writingBodyExceptionDuringWriteStreamedDoesNotMarkBodyFailed() {
+        final var failingOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("sink closed");
+            }
+        };
+
+        final var plainBody = new Body(new ByteArrayInputStream("0123456789".getBytes(UTF_8)), 10);
+        final var plainObserver = new CollectingObserver(ERROR, 5);
+        plainBody.addObserver(plainObserver);
+        assertThrows(WritingBodyException.class, () -> plainBody.write(new PlainBodyTransferer(failingOut), false));
+        assertFalse(plainBody.hasFailed());
+        assertFalse(plainObserver.failed);
+
+        final var chunkedBody = new ChunkedBody(new ByteArrayInputStream("a\r\n0123456789\r\n0\r\n\r\n".getBytes(UTF_8)));
+        final var chunkedObserver = new CollectingObserver(ERROR, 5);
+        chunkedBody.addObserver(chunkedObserver);
+        assertThrows(WritingBodyException.class, () -> chunkedBody.write(new PlainBodyTransferer(failingOut), false));
+        assertFalse(chunkedBody.hasFailed());
+        assertFalse(chunkedObserver.failed);
+    }
+
     private static Body body() {
         return new Body(new ByteArrayInputStream(CONTENT.getBytes(UTF_8)), CONTENT.length());
     }
@@ -244,6 +307,7 @@ class BodyCollectingMessageObserverTest {
     private static class CollectingObserver extends BodyCollectingMessageObserver {
 
         String collected;
+        boolean failed;
 
         CollectingObserver() {
             this(ERROR, -1);
@@ -260,6 +324,11 @@ class BodyCollectingMessageObserverTest {
         @Override
         public void bodyComplete(AbstractBody body) {
             collected = new String(getBody(body).getContent(), UTF_8);
+        }
+
+        @Override
+        public void bodyFailed(ReadingBodyException e) {
+            failed = true;
         }
     }
 }

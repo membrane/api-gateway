@@ -284,8 +284,13 @@ public class Body extends AbstractBody {
 			} catch (IOException e) {
 				throw new WritingBodyException(e);
 			}
-			for (MessageObserver observer : observers)
-				observer.bodyChunk(buffer, 0, length);
+			try {
+				for (MessageObserver observer : observers)
+					observer.bodyChunk(buffer, 0, length);
+			} catch (Error | RuntimeException e) {
+				failUnlessRead(e);
+				throw e;
+			}
 		}
 		if (this.length != -1 && totalLength < this.length)
 			throw fail(new EOFException("Body ended %d bytes before the declared length of %d while being streamed.".formatted(this.length - totalLength, this.length)));
