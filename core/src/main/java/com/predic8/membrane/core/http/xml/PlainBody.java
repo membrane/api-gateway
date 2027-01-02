@@ -29,7 +29,8 @@ public class PlainBody extends AbstractXmlElement {
 	@Override
 	public void write(XMLStreamWriter out) throws XMLStreamException {
 		out.writeAttribute("type", "plain");
-		writeCData(out, msg.getBodyAsStringDecoded());
+		// An empty body may be labelled with a Content-Encoding, but there is nothing to decode
+		writeCData(out, msg.isEmptyOnceRead() ? "" : msg.getBodyAsStringDecoded());
 	}
 
 	/** Splits the text at "]]>", which would end the CDATA section. The JDK's writer does not do that. */

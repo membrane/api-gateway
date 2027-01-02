@@ -20,10 +20,12 @@ import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.StringWriter;
@@ -50,6 +52,25 @@ class PlainBodyTest {
         response.getHeader().setValue(CONTENT_ENCODING, "gzip");
 
         assertEquals(WRITTEN, write(response));
+    }
+
+    /** There is nothing to decode, whether the length is declared or not. */
+    @ParameterizedTest
+    @CsvSource({
+            "gzip,    Content-Length: 0,          ''",
+            "gzip,    Transfer-Encoding: chunked, 0",
+            "deflate, Content-Length: 0,          ''",
+            "deflate, Transfer-Encoding: chunked, 0",
+            "br,      Content-Length: 0,          ''",
+            "br,      Transfer-Encoding: chunked, 0"
+    })
+    void emptyBodyWithContentEncodingIsWrittenAsEmptyText(String encoding, String framing, String lastChunk) throws Exception {
+        final var body = lastChunk.isEmpty() ? "" : lastChunk + "\r\n\r\n";
+        final var response = new Response();
+        response.read(new ByteArrayInputStream("HTTP/1.1 200 OK\r\nContent-Encoding: %s\r\n%s\r\n\r\n%s"
+                .formatted(encoding, framing, body).getBytes(ISO_8859_1)), true);
+
+        assertEquals("<body type=\"plain\"><![CDATA[]]></body>", write(response));
     }
 
     /** The failure must not end up as content in the document. */
