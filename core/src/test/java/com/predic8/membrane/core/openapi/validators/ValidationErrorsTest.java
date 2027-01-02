@@ -140,8 +140,7 @@ class ValidationErrorsTest {
 
         assertEquals(1, errors.size());
         final var names = errors.get(0).getMessage().split(": ")[1].split("\\. ")[0].split(",");
-        assertEquals(MAX_ERRORS + 1, names.length);
-        assertEquals("...", names[MAX_ERRORS]);
+        assertEquals(List.of("p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "..."), List.of(names));
     }
 
     @Test
