@@ -47,6 +47,7 @@ import static com.predic8.membrane.core.openapi.util.UriUtil.getPathFromURL;
 import static com.predic8.membrane.core.util.URIUtil.toRoutingPath;
 import static com.predic8.membrane.core.util.text.StringUtil.maskNonPrintableCharacters;
 import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
+import static java.util.Locale.ROOT;
 import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toUnmodifiableMap;
@@ -203,6 +204,30 @@ public class APIProxy extends ServiceProxy implements Polyglot, XMLSupport {
 
         if (getId() == null)
             takeIdFromOpenAPI();
+
+        warnAboutServersCalledWithoutTls();
+    }
+
+    /**
+     * @return false if the requests are sent to the servers of the OpenAPI document. The target can still have e.g. ssl.
+     */
+    boolean hasTargetAddress() {
+        return getTarget() != null && (getTarget().getHost() != null || getTarget().getUrl() != null);
+    }
+
+    /**
+     * Only a warning: the flow can choose another backend, and another server of the document can use https.
+     */
+    private void warnAboutServersCalledWithoutTls() {
+        if (getTarget() == null || getTarget().getSslParser() == null || hasTargetAddress())
+            return;
+        apiRecords.values().stream()
+                .flatMap(rec -> rec.getApi().getServers().stream())
+                .map(Server::getUrl)
+                .filter(url -> url.toLowerCase(ROOT).startsWith("http://"))
+                .distinct()
+                .forEach(url -> log.warn("The target of API {} has ssl settings, but the server {} of its OpenAPI document starts with http:// and is called without TLS. Use https:// for the server, or set a url in the target.",
+                        getName(), escapeControlCharsForLog(url)));
     }
 
     /**

@@ -22,6 +22,7 @@ import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.oauth2client.rf.OAuth2Exception;
 import com.predic8.membrane.core.interceptor.session.Session;
+import com.predic8.membrane.core.resolver.ResolverMap;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.transport.http.HttpClient;
 import com.predic8.membrane.core.util.ConfigurationException;
@@ -115,6 +116,36 @@ class AuthorizationServiceTest {
         assertThrows(ConfigurationException.class, () -> auth.doRequest(get("http://as.example.com/token")));
 
         assertTrue(auth.calls.isEmpty());
+    }
+
+    /**
+     * The discovery document and the keys are loaded with resolve().
+     */
+    @Test
+    void anHttpJwksUriIsRejectedIfSslIsConfigured() throws Exception {
+        final var auth = calling(new SSLParser(), false);
+
+        assertThrows(ConfigurationException.class, () -> auth.resolve(new ResolverMap(), null, "http://as.example.com/certs"));
+
+        assertTrue(auth.calls.isEmpty());
+    }
+
+    @Test
+    void anHttpsJwksUriIsCalledWithTheConfiguredSsl() throws Exception {
+        final var auth = calling(new SSLParser(), false);
+
+        auth.resolve(new ResolverMap(), null, "https://as.example.com/certs").close();
+
+        assertNotNull(auth.calls.getFirst().getProperty(SSL_CONTEXT));
+    }
+
+    @Test
+    void anHttpJwksUriIsCalledIfNoSslIsConfigured() throws Exception {
+        final var auth = calling(null, false);
+
+        auth.resolve(new ResolverMap(), null, "http://as.example.com/certs").close();
+
+        assertEquals(1, auth.calls.size());
     }
 
     private static Exchange get(String url) throws Exception {

@@ -240,13 +240,17 @@ public abstract class AuthorizationService {
 
     public Response doRequest(Exchange e) throws Exception {
         logHelper.handleRequest(e);
-        if (sslContext != null) {
-            rejectAndLogCallWithoutTls(e);
-            e.setProperty(Exchange.SSL_CONTEXT, sslContext);
-        }
+        applySsl(e);
         getHttpClient().call(e);
         logHelper.handleResponse(e);
         return e.getResponse();
+    }
+
+    private void applySsl(Exchange exc) {
+        if (sslContext == null)
+            return;
+        rejectAndLogCallWithoutTls(exc);
+        exc.setProperty(Exchange.SSL_CONTEXT, sslContext);
     }
 
     /**
@@ -391,7 +395,8 @@ public abstract class AuthorizationService {
         // ask the internal httpClient (might be proxied/authenticated), if HTTP
         if (url.startsWith("http")) {
             var exc = get(url).buildExchange();
-            httpClient.call(exc);
+            applySsl(exc);
+            getHttpClient().call(exc);
             return exc.getResponse().getBodyAsStreamDecoded();
         }
         return rm.resolve(url);
