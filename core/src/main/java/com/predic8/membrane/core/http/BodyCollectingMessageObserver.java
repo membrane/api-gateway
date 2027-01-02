@@ -16,6 +16,7 @@ package com.predic8.membrane.core.http;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 public abstract class BodyCollectingMessageObserver implements MessageObserver {
@@ -53,32 +54,19 @@ public abstract class BodyCollectingMessageObserver implements MessageObserver {
 
     @Override
     public void bodyChunk(Chunk chunk) {
-        if (chunk == null) {
+        final var remaining = limit - storedSize;
+        if (limit == -1 || chunk.getLength() <= remaining) {
+            chunks.add(chunk);
+            storedSize += chunk.getLength();
             return;
         }
-        if (limit != -1) {
-            long remaining = limit - storedSize;
-            int chunkLength = chunk.getLength();
-            if (remaining <= 0 || (strategy == Strategy.ERROR && chunkLength > remaining)) {
-                if (strategy == Strategy.ERROR)
-                    throw new RuntimeException("Body is too large for buffering.");
-                truncated = true;
-                return;
-            }
-            if (chunkLength > remaining) {
-                int keep = (int) Math.min(remaining, Integer.MAX_VALUE);
-                if (chunk.content() != null) {
-                    byte[] truncatedContent = new byte[keep];
-                    System.arraycopy(chunk.content(), 0, truncatedContent, 0, keep);
-                    chunks.add(new Chunk(truncatedContent));
-                    storedSize += keep;
-                }
-                truncated = true;
-                return;
-            }
+        if (strategy == Strategy.ERROR)
+            throw new RuntimeException("Body is too large for buffering.");
+        truncated = true;
+        if (remaining > 0) {
+            chunks.add(new Chunk(Arrays.copyOf(chunk.content(), (int) remaining)));
+            storedSize = limit;
         }
-        chunks.add(chunk);
-        storedSize += chunk.getLength();
     }
 
     public AbstractBody getBody(AbstractBody body) {
