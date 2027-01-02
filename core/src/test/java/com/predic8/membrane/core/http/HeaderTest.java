@@ -238,6 +238,16 @@ class HeaderTest {
         assertEquals("/", h.getFirstCookie("PATH"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"name=M\u00fcller", "n\u00e4me=1", "name=\"M\u00fcller\"", "name=a\u0001b"})
+    void keepsCookiesWithOtherCharacters(String other) {
+        final var header = new Header();
+        header.add(COOKIE, "SESSIONID=abc; " + other);
+        header.add(COOKIE, other);
+        header.removeCookies(Set.of("SESSIONID"));
+        assertEquals(List.of(other, other), header.getValues(new HeaderName(COOKIE)).stream().map(HeaderField::getValue).toList());
+    }
+
     @Test
     void removeCookies() {
         final var header = new Header();
