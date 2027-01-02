@@ -489,7 +489,7 @@ public class Header {
 		for (final var pair : splitCookiePairs(cookieFieldValue)) {
 			if (pair.separatorBefore() == ';')
 				separator = ';';
-			if (cookieNames.contains(getCookiePairName(pair.text()))) {
+			if (isNamed(pair.text(), cookieNames)) {
 				removed = true;
 				continue;
 			}
@@ -510,7 +510,7 @@ public class Header {
 	 * ASCII. They are common in cookies of other applications.
 	 */
 	private static boolean holdsCookieIgnoringQuotes(String cookieFieldValue, Set<String> cookieNames) {
-		return Arrays.stream(cookieFieldValue.split("[;,]")).map(Header::getCookiePairName).anyMatch(cookieNames::contains);
+		return Arrays.stream(cookieFieldValue.split("[;,]")).anyMatch(pair -> isNamed(pair, cookieNames));
 	}
 
 	/**
@@ -544,13 +544,17 @@ public class Header {
 	}
 
 	/**
-	 * The name of a cookie pair, without the characters before it that cannot start a name, also "=".
+	 * Whether a cookie pair has one of the names. Characters before the name that cannot start one, also "=", are
+	 * skipped, unless the name itself starts with them, e.g. <i>/SESSIONID</i>.
 	 */
-	private static String getCookiePairName(String pair) {
-		var start = 0;
-		while (start < pair.length() && !isTchar(pair.charAt(start)))
-			start++;
-		return pair.substring(start).split("=", 2)[0].trim();
+	private static boolean isNamed(String pair, Set<String> cookieNames) {
+		for (int start = 0; start < pair.length(); start++) {
+			if (cookieNames.contains(pair.substring(start).split("=", 2)[0].trim()))
+				return true;
+			if (isTchar(pair.charAt(start)))
+				return false;
+		}
+		return false;
 	}
 
 	public int estimateHeapSize() {
