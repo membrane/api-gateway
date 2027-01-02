@@ -87,10 +87,14 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
         if (mapping == null)
             return CONTINUE;
 
+        // A parser takes a body that breaks off for a premature end of the document, or does not notice
+        exc.getRequest().getBody().read();
+
         try {
             transformAndReplaceBody(exc.getRequest(), mapping.requestXSLT,
                     getRequestXMLSource(exc), exc.getStringProperties());
         } catch (Exception e) {
+            rethrowMessageFailure(e);
             log.error("", e);
             user(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Could not covert REST to SOAP!")
@@ -110,6 +114,7 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
         try {
             return handleResponseInternal(exc);
         } catch (Exception e) {
+            rethrowMessageFailure(e);
             log.error("", e);
             user(router.getConfiguration().isProduction(), getDisplayName())
                     .detail("Could not covert SOAP to REST!")
@@ -124,6 +129,9 @@ public class REST2SOAPInterceptor extends SOAPRESTHelper {
         log.debug("restURL: {}", mapping);
         if (mapping == null || mapping.getResponseXSLT().isEmpty())
             return CONTINUE;
+
+        // A parser takes a body that breaks off for a premature end of the document, or does not notice
+        exc.getResponse().getBody().read();
 
         if (log.isDebugEnabled()) {
             try (final var body = exc.getResponse().getBodyAsStreamDecoded()) {

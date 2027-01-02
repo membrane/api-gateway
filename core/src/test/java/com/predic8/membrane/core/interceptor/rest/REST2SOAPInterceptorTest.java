@@ -14,15 +14,21 @@
 
 package com.predic8.membrane.core.interceptor.rest;
 
+import com.predic8.membrane.core.exchange.Exchange;
 import com.predic8.membrane.core.interceptor.DispatchingInterceptor;
+import com.predic8.membrane.core.interceptor.Outcome;
 import com.predic8.membrane.core.interceptor.rest.REST2SOAPInterceptor.Mapping;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.InvalidContentType;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.List;
 
@@ -30,7 +36,59 @@ import static com.predic8.membrane.core.http.Request.get;
 import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+/**
+ * @see com.predic8.membrane.integration.withoutinternet.interceptor.REST2SOAPInterceptorIntegrationTest
+ */
 class REST2SOAPInterceptorTest {
+
+    private static final String ENVELOPE = """
+            <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><customer/></s:Body></s:Envelope>""";
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(rest2Soap(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(rest2Soap(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(rest2Soap(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(rest2Soap(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithInvalidContentTypeIsRejected(InvalidContentType contentType) throws Exception {
+        contentType.assertResponseIsRejected(rest2Soap(), ENVELOPE);
+    }
+
+    private static REST2SOAPInterceptor rest2Soap() {
+        final var mapping = new Mapping();
+        mapping.regex = ".*";
+        mapping.responseXSLT = "classpath:/strip-soap-envelope.xsl";
+        final var interceptor = new REST2SOAPInterceptor() {
+            @Override
+            public Outcome handleResponse(Exchange exc) {
+                exc.setProperty("mapping", mapping); // set by handleRequest(), which the response tests skip
+                return super.handleResponse(exc);
+            }
+        };
+        interceptor.setMappings(List.of(mapping));
+        interceptor.init(new DummyTestRouter());
+        return interceptor;
+    }
 
     @ParameterizedTest
     @CsvSource({

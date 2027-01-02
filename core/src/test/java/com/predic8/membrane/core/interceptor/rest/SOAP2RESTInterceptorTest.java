@@ -20,9 +20,12 @@ import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
 import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.util.BrokenOffChunkedBody;
+import com.predic8.membrane.core.util.UndecodableBody;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.List;
 
@@ -34,6 +37,9 @@ import static com.predic8.membrane.core.interceptor.Outcome.CONTINUE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class SOAP2RESTInterceptorTest {
+
+    private static final String ENVELOPE = """
+            <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><customer/></s:Body></s:Envelope>""";
 
     private Exchange exc;
 
@@ -58,6 +64,30 @@ class SOAP2RESTInterceptorTest {
         assertEquals(400, exc.getResponse().getStatusCode());
     }
 
+    @ParameterizedTest
+    @EnumSource
+    void requestWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertRequestIsRejected(soap2Rest(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void requestWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertRequestIsRejected(soap2Rest(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithUndecodableBodyIsRejected(UndecodableBody undecodable) throws Exception {
+        undecodable.assertResponseIsRejected(soap2Rest(), ENVELOPE);
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void responseWithBrokenOffChunkedBodyIsRejected(BrokenOffChunkedBody brokenOff) throws Exception {
+        brokenOff.assertResponseIsRejected(soap2Rest(), ENVELOPE);
+    }
+
     /**
      * Without a stylesheet, the body is used as the description of the REST request.
      */
@@ -72,8 +102,13 @@ class SOAP2RESTInterceptorTest {
                 </request>""".formatted(HTTP_NS, path)).buildExchange();
         exc.setProxy(proxy);
 
-        final var soap2Rest = new SOAP2RESTInterceptor();
-        soap2Rest.init(new DummyTestRouter());
-        return soap2Rest.handleRequest(exc);
+        return soap2Rest().handleRequest(exc);
+    }
+
+    /** Without stylesheets, which copies the documents. */
+    private static SOAP2RESTInterceptor soap2Rest() {
+        final var interceptor = new SOAP2RESTInterceptor();
+        interceptor.init(new DummyTestRouter());
+        return interceptor;
     }
 }

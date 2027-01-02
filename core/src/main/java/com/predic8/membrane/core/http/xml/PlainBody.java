@@ -15,32 +15,22 @@ package com.predic8.membrane.core.http.xml;
 
 import com.predic8.membrane.core.config.*;
 import com.predic8.membrane.core.http.Message;
-import com.predic8.membrane.core.http.*;
 
 import javax.xml.stream.*;
-import java.nio.charset.*;
 
 public class PlainBody extends AbstractXmlElement {
 
-	private final Charset charset;
-	private final AbstractBody body;
+	private final Message msg;
 
 	public PlainBody(Message msg) {
-		charset = msg.getCharsetOrDefault();
-		body = msg.getBody();
+		this.msg = msg;
 	}
 
 	@Override
 	public void write(XMLStreamWriter out) throws XMLStreamException {
 		out.writeAttribute("type", "plain");
-
-		try {
-			writeCData(out, new String(body.getContent(), charset));
-		} catch (Exception e) {
-			out.writeStartElement("error");
-			out.writeCharacters(e.getMessage());
-			out.writeEndElement();
-		}
+		// An empty body may be labelled with a Content-Encoding, but there is nothing to decode
+		writeCData(out, msg.isEmptyOnceRead() ? "" : msg.getBodyAsStringDecoded());
 	}
 
 	/** Splits the text at "]]>", which would end the CDATA section. The JDK's writer does not do that. */
