@@ -55,6 +55,30 @@ public class ExchangeTest {
 	}
 
 	@Test
+	void hostHeaderIpv6WithPort() {
+		Exchange exc = new Exchange(null);
+		exc.setOriginalHostHeader("[::1]:8080");
+		assertEquals("[::1]", exc.getOriginalHostHeaderHost());
+		assertEquals("8080", exc.getOriginalHostHeaderPort());
+	}
+
+	@Test
+	void hostHeaderIpv6WithoutPort() {
+		Exchange exc = new Exchange(null);
+		exc.setOriginalHostHeader("[::1]");
+		assertEquals("[::1]", exc.getOriginalHostHeaderHost());
+		assertEquals("", exc.getOriginalHostHeaderPort());
+	}
+
+	@Test
+	void hostHeaderNullPreservesNullHostAndEmptyPort() {
+		Exchange exc = new Exchange(null);
+		exc.setOriginalHostHeader(null);
+		assertNull(exc.getOriginalHostHeaderHost());
+		assertEquals("", exc.getOriginalHostHeaderPort());
+	}
+
+	@Test
 	void getPropertyOrNull() {
 		Exchange exc = new Exchange(null);
 		exc.setProperty("foo", "10");

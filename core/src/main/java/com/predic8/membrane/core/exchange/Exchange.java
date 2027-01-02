@@ -89,10 +89,29 @@ public class Exchange extends AbstractExchange {
     }
 
     public String getOriginalHostHeaderHost() {
+        if (originalHostHeader == null) {
+            return null;
+        }
+        if (originalHostHeader.startsWith("[")) {
+            int close = originalHostHeader.indexOf(']');
+            if (close != -1) {
+                return originalHostHeader.substring(0, close + 1);
+            }
+        }
         return originalHostHeader.replaceFirst(":.*", "");
     }
 
     public String getOriginalHostHeaderPort() {
+        if (originalHostHeader == null) {
+            return "";
+        }
+        if (originalHostHeader.startsWith("[")) {
+            int close = originalHostHeader.indexOf(']');
+            if (close != -1 && close + 1 < originalHostHeader.length() && originalHostHeader.charAt(close + 1) == ':') {
+                return originalHostHeader.substring(close + 2);
+            }
+            return "";
+        }
         int pos = originalHostHeader.indexOf(':');
         if (pos == -1) {
             return "";
