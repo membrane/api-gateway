@@ -163,6 +163,43 @@ class BodyCollectingMessageObserverTest {
         assertEquals("abcde", new String(observer.getBody(discarded).getContent(), UTF_8));
     }
 
+    @Test
+    void errorStrategyRejectionDuringReadMarksBodyFailedSoDiscardReadsNothingMore() {
+        final var delegate = new ByteArrayInputStream("0123456789".getBytes(UTF_8));
+        final var readCalls = new int[1];
+        final var counting = new InputStream() {
+            @Override
+            public int read() {
+                readCalls[0]++;
+                return delegate.read();
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                readCalls[0]++;
+                return delegate.read(b, off, len);
+            }
+        };
+        final var body = new Body(counting, 10);
+        body.addObserver(new BodyCollectingMessageObserver(ERROR, 5) {
+            @Override
+            public void bodyRequested(AbstractBody body) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody body) {
+            }
+        });
+
+        assertThrows(RuntimeException.class, body::read);
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        final int readsAtFailure = readCalls[0];
+
+        assertDoesNotThrow(body::discard);
+        assertEquals(readsAtFailure, readCalls[0]);
+    }
+
     private static Body body() {
         return new Body(new ByteArrayInputStream(CONTENT.getBytes(UTF_8)), CONTENT.length());
     }

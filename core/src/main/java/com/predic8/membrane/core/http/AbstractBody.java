@@ -152,7 +152,7 @@ public abstract class AbstractBody {
 				return abandon(maxLength);
 		} catch (IOException e) {
 			throw fail(e);
-		} catch (Error e) {
+		} catch (Error | RuntimeException e) {
 			throw failUnlessRead(e);
 		}
 		markAsRead();
@@ -236,7 +236,7 @@ public abstract class AbstractBody {
 			}
 		} catch (IOException e) {
 			throw fail(e);
-		} catch (Error e) {
+		} catch (Error | RuntimeException e) {
 			throw failUnlessRead(e);
 		}
 	}
@@ -341,7 +341,7 @@ public abstract class AbstractBody {
 	 *
 	 * @return the given error, so callers can write {@code throw failUnlessRead(e);}
 	 */
-	protected Error failUnlessRead(Error e) {
+	protected <T extends Throwable> T failUnlessRead(T e) {
 		if (!isRead())
 			fail(new IOException(e));
 		return e;
