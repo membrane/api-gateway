@@ -781,8 +781,8 @@ public class Header {
      * Cookies are separated by ";" and by ",", as the parser of {@link #getFirstCookie} does, and characters that
      * cannot start a name are skipped, e.g. in <i>theme=dark, SESSIONID=abc</i>. Every field is filtered, also one in
      * which that parser does not find the cookie (it misses one after a cookie with an empty value): another field may
-     * hold the cookie the gateway reads. If the parser, or a recipient that separates cookies by ";" also inside quotes,
-     * still finds the cookie after the removal, the whole field is removed, so that no spelling they accept reaches the
+     * hold the cookie the gateway reads. If the cookie is still found after the removal when separators inside quotes
+     * count, too, the whole field is removed, as recipients disagree on them. So no spelling they accept reaches the
      * backend.
      */
     public void removeCookie(String cookieName) {
@@ -795,7 +795,7 @@ public class Header {
     public void removeCookies(Set<String> cookieNames) {
         for (final var field : getValues(new HeaderName(COOKIE))) {
             final var value = withoutCookies(field.getValue(), cookieNames);
-            if (value.isEmpty() || holdsCookie(value, cookieNames) || holdsCookieIgnoringQuotes(value, cookieNames))
+            if (value.isEmpty() || holdsCookieIgnoringQuotes(value, cookieNames))
                 remove(field);
             else if (!value.equals(field.getValue()))
                 field.setValue(value);
@@ -833,19 +833,12 @@ public class Header {
         return removed ? rest.toString().trim() : cookieFieldValue;
     }
 
-    private static boolean holdsCookie(String cookieFieldValue, Set<String> cookieNames) {
-        final var header = new Header();
-        header.add(COOKIE, cookieFieldValue);
-        final var cookies = new Cookies(new MimeHeaders(header));
-        for (int i = 0; i < cookies.getCookieCount(); i++) {
-            if (cookieNames.contains(cookies.getCookie(i).getName().toString()))
-                return true;
-        }
-        return false;
-    }
-
+    /**
+     * Does not use the parser of {@link #getFirstCookie}, which throws an exception for characters outside of printable
+     * ASCII. They are common in cookies of other applications.
+     */
     private static boolean holdsCookieIgnoringQuotes(String cookieFieldValue, Set<String> cookieNames) {
-        return Arrays.stream(cookieFieldValue.split(";")).map(Header::getCookiePairName).anyMatch(cookieNames::contains);
+        return Arrays.stream(cookieFieldValue.split("[;,]")).map(Header::getCookiePairName).anyMatch(cookieNames::contains);
     }
 
     /**
@@ -879,14 +872,13 @@ public class Header {
     }
 
     /**
-     * The name of a cookie pair, without the characters before it that cannot start a name.
+     * The name of a cookie pair, without the characters before it that cannot start a name, also "=".
      */
     private static String getCookiePairName(String pair) {
-        final var name = pair.split("=", 2)[0].trim();
         var start = 0;
-        while (start < name.length() && !isTchar(name.charAt(start)))
+        while (start < pair.length() && !isTchar(pair.charAt(start)))
             start++;
-        return name.substring(start);
+        return pair.substring(start).split("=", 2)[0].trim();
     }
 
     public int estimateHeapSize() {
