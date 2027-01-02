@@ -21,90 +21,61 @@ import com.predic8.membrane.core.openapi.validators.*;
 
 import java.util.*;
 
-public class ValidationStatsKey {
+import static com.predic8.membrane.core.http.Request.*;
 
-    private final String method;
-    private final String path;
-    private final String uriTemplate;
-    private final String schemaType;
-    private final String complexType;
-    private final String validatedEntityType;
-    private final String validatedEntity;
-    private final String jsonpointer;
-    private final Map<String, String> labels;
+/**
+ * What a validation error is counted by: values from the OpenAPI document or from a fixed set.
+ */
+public record ValidationStatsKey(String method, String uriTemplate, String schemaType, String complexType,
+                                 String validatedEntityType, String validatedEntity) {
+
+    private static final String OTHER = "other";
+
+    private static final Set<String> KNOWN_METHODS = Set.of(METHOD_GET, METHOD_POST, METHOD_PUT, METHOD_PATCH,
+            METHOD_DELETE, METHOD_HEAD, METHOD_OPTIONS, METHOD_CONNECT, METHOD_TRACE);
+
+    /**
+     * Counts the errors for which there is no room for an entry of their own.
+     */
+    static final ValidationStatsKey OVERFLOW = new ValidationStatsKey(OTHER, OTHER, OTHER, OTHER, OTHER, OTHER);
 
     ValidationStatsKey(ValidationContext vc) {
-        method = vc.getMethod();
-        path = vc.getPath();
-        uriTemplate = valueOrEmptyString(vc.getUriTemplate());
-        schemaType = valueOrEmptyString(vc.getSchemaType());
-        complexType = valueOrEmptyString(vc.getComplexType());
-        validatedEntityType = vc.getValidatedEntityType() != null ? vc.getValidatedEntityType().name() : "";
-        validatedEntity = valueOrEmptyString(vc.getValidatedEntity());
-        jsonpointer = vc.getJSONpointer();
-        labels = new ImmutableMap.Builder<String, String>()
-            .put("method", method)
-            .put("path", path)
-            .put("uritemplate", uriTemplate)
-            .put("schematype", schemaType)
-            .put("complextype", complexType)
-            .put("entitytype", validatedEntityType)
-            .put("entity", validatedEntity)
-            .put("jsonpointer", jsonpointer)
-            .build();
+        this(getMethod(vc),
+                valueOrEmptyString(vc.getUriTemplate()),
+                valueOrEmptyString(vc.getSchemaType()),
+                valueOrEmptyString(vc.getComplexType()),
+                vc.getValidatedEntityType() != null ? vc.getValidatedEntityType().name() : "",
+                getDeclaredEntity(vc));
+    }
+
+    private static String getMethod(ValidationContext vc) {
+        return vc.getMethod() != null && KNOWN_METHODS.contains(vc.getMethod()) ? vc.getMethod() : OTHER;
+    }
+
+    /**
+     * For parameters the entity is the name from the OpenAPI document, for a body it is REQUEST or RESPONSE. For the
+     * other types it is taken from the message, e.g. the value of the Content-Type header.
+     */
+    private static String getDeclaredEntity(ValidationContext vc) {
+        return switch (vc.getValidatedEntityType()) {
+            case PATH_PARAMETER, QUERY_PARAMETER, HEADER_PARAMETER, BODY -> valueOrEmptyString(vc.getValidatedEntity());
+            case PATH, METHOD, MEDIA_TYPE -> "";
+            case null -> "";
+        };
     }
 
     private static String valueOrEmptyString(String v) {
         return v == null ? "" : v;
     }
 
-
     public Map<String,String> getLabels() {
-        return labels;
-    }
-
-    @Override
-    public boolean equals(Object o) {
-        if (this == o) return true;
-        if (o == null || getClass() != o.getClass()) return false;
-
-        ValidationStatsKey that = (ValidationStatsKey) o;
-
-        if (!Objects.equals(method, that.method)) return false;
-        if (!Objects.equals(path, that.path)) return false;
-        if (!Objects.equals(uriTemplate, that.uriTemplate)) return false;
-        if (!Objects.equals(schemaType, that.schemaType)) return false;
-        if (!Objects.equals(complexType, that.complexType)) return false;
-        if (!Objects.equals(validatedEntityType, that.validatedEntityType)) return false;
-        if (!Objects.equals(validatedEntity, that.validatedEntity))
-            return false;
-        return Objects.equals(jsonpointer, that.jsonpointer);
-    }
-
-    @Override
-    public int hashCode() {
-        int result = method != null ? method.hashCode() : 0;
-        result = 31 * result + (path != null ? path.hashCode() : 0);
-        result = 31 * result + (uriTemplate != null ? uriTemplate.hashCode() : 0);
-        result = 31 * result + (schemaType != null ? schemaType.hashCode() : 0);
-        result = 31 * result + (complexType != null ? complexType.hashCode() : 0);
-        result = 31 * result + (validatedEntityType != null ? validatedEntityType.hashCode() : 0);
-        result = 31 * result + (validatedEntity != null ? validatedEntity.hashCode() : 0);
-        result = 31 * result + (jsonpointer != null ? jsonpointer.hashCode() : 0);
-        return result;
-    }
-
-    @Override
-    public String toString() {
-        return "ValidationStatsKey{" +
-                "method='" + method + '\'' +
-                ", path='" + path + '\'' +
-                ", uriTemplate='" + uriTemplate + '\'' +
-                ", schemaType='" + schemaType + '\'' +
-                ", complexType='" + complexType + '\'' +
-                ", validatedEntityType='" + validatedEntityType + '\'' +
-                ", validatedEntity='" + validatedEntity + '\'' +
-                ", jsonpointer='" + jsonpointer + '\'' +
-                '}';
+        return new ImmutableMap.Builder<String, String>()
+            .put("method", method)
+            .put("uritemplate", uriTemplate)
+            .put("schematype", schemaType)
+            .put("complextype", complexType)
+            .put("entitytype", validatedEntityType)
+            .put("entity", validatedEntity)
+            .build();
     }
 }

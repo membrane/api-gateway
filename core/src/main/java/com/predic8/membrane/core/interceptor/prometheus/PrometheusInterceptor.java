@@ -180,7 +180,7 @@ public class PrometheusInterceptor extends AbstractInterceptor {
     }
 
     private void buildOpenAPIValidatorLines(Context ctx, APIProxy proxy) {
-        for (Map.Entry<ValidationStatsKey, Integer> e : proxy.getValidationStatisticCollector().getStats().entrySet()) {
+        for (Map.Entry<ValidationStatsKey, Long> e : proxy.getValidationStatisticCollector().getStats().entrySet()) {
             buildLine(ctx.s10, proxy.getName(), e.getValue(), e.getKey().getLabels(), "openapi_validation");
         }
     }
