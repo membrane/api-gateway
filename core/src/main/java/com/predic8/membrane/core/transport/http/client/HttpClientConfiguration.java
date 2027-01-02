@@ -214,6 +214,22 @@ public class HttpClientConfiguration implements ApplicationContextAware {
         this.adjustHostHeader = adjustHostHeader;
     }
 
+    /**
+     * Copy with the given read timeout. All other settings are shared with this configuration.
+     */
+    public HttpClientConfiguration withReadTimeout(int milliseconds) {
+        final var copy = new HttpClientConfiguration();
+        copy.connection = connection.withSoTimeout(milliseconds);
+        copy.proxy = proxy;
+        copy.authentication = authentication;
+        copy.sslParser = sslParser;
+        copy.baseLocation = baseLocation;
+        copy.adjustHostHeader = adjustHostHeader;
+        copy.useExperimentalHttp2 = useExperimentalHttp2;
+        copy.retryHandler = retryHandler;
+        return copy;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
