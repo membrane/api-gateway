@@ -16,6 +16,7 @@ package com.predic8.membrane.core.http;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 public abstract class BodyCollectingMessageObserver implements MessageObserver {
@@ -53,14 +54,19 @@ public abstract class BodyCollectingMessageObserver implements MessageObserver {
 
     @Override
     public void bodyChunk(Chunk chunk) {
-        if (limit != -1 && storedSize >= limit) {
-            if (strategy == Strategy.ERROR)
-                throw new RuntimeException("Body is too large for buffering.");
-            truncated = true;
+        final var remaining = limit - storedSize;
+        if (limit == -1 || chunk.getLength() <= remaining) {
+            chunks.add(chunk);
+            storedSize += chunk.getLength();
             return;
         }
-        chunks.add(chunk);
-        storedSize += chunk.getLength();
+        if (strategy == Strategy.ERROR)
+            throw new RuntimeException("Body is too large for buffering.");
+        truncated = true;
+        if (remaining > 0) {
+            chunks.add(new Chunk(Arrays.copyOf(chunk.content(), (int) remaining)));
+            storedSize = limit;
+        }
     }
 
     public AbstractBody getBody(AbstractBody body) {

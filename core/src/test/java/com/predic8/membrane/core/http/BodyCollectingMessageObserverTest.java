@@ -15,6 +15,8 @@
 package com.predic8.membrane.core.http;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.*;
+import org.junit.jupiter.params.provider.*;
 
 import java.io.*;
 
@@ -126,6 +128,109 @@ class BodyCollectingMessageObserverTest {
         assertEquals(CONTENT, new String(collected.getContent(), UTF_8));
     }
 
+    @Test
+    void errorStrategyThrowsWhenSingleChunkExceedsLimit() {
+        final var observer = new BodyCollectingMessageObserver(ERROR, 5) {
+            @Override
+            public void bodyRequested(AbstractBody body) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody body) {
+            }
+        };
+
+        assertThrows(RuntimeException.class, () -> observer.bodyChunk(new Chunk("0123456789".getBytes(UTF_8))));
+    }
+
+    @Test
+    void truncateStrategyCapsCollectedBodyAtLimitAcrossChunkBoundary() {
+        final var discarded = body();
+        discarded.discard();
+        final var observer = new BodyCollectingMessageObserver(TRUNCATE, 5) {
+            @Override
+            public void bodyRequested(AbstractBody body) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody body) {
+            }
+        };
+
+        observer.bodyChunk(new Chunk("ab".getBytes(UTF_8)));
+        observer.bodyChunk(new Chunk("cdefgh".getBytes(UTF_8)));
+        observer.bodyChunk(new Chunk("ijk".getBytes(UTF_8)));
+
+        assertTrue(observer.isTruncated());
+        assertEquals("abcde", new String(observer.getBody(discarded).getContent(), UTF_8));
+    }
+
+    @Test
+    void errorStrategyRejectionDuringReadMarksBodyFailedSoDiscardReadsNothingMore() {
+        final var delegate = new ByteArrayInputStream("0123456789".getBytes(UTF_8));
+        final var readCalls = new int[1];
+        final var counting = new InputStream() {
+            @Override
+            public int read() {
+                readCalls[0]++;
+                return delegate.read();
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) {
+                readCalls[0]++;
+                return delegate.read(b, off, len);
+            }
+        };
+        final var body = new Body(counting, 10);
+        body.addObserver(new BodyCollectingMessageObserver(ERROR, 5) {
+            @Override
+            public void bodyRequested(AbstractBody body) {
+            }
+
+            @Override
+            public void bodyComplete(AbstractBody body) {
+            }
+        });
+
+        assertThrows(RuntimeException.class, body::read);
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        final int readsAtFailure = readCalls[0];
+
+        assertDoesNotThrow(body::discard);
+        assertEquals(readsAtFailure, readCalls[0]);
+    }
+
+    @Test
+    void errorStrategyRejectionDuringDiscardMarksBodyFailedSoDiscardReadsNothingMore() {
+        final var in = new ByteArrayInputStream("a\r\n0123456789\r\n0\r\n\r\n".getBytes(UTF_8));
+        final var body = new ChunkedBody(in);
+        body.addObserver(new CollectingObserver(ERROR, 5));
+
+        assertThrows(RuntimeException.class, body::discard);
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        final var unreadAtFailure = in.available();
+        assertTrue(unreadAtFailure > 0);
+
+        assertDoesNotThrow(body::discard);
+        assertEquals(unreadAtFailure, in.available());
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    void bodyOfExactlyTheLimitIsCollectedCompletely(BodyCollectingMessageObserver.Strategy strategy) {
+        final var body = body();
+        final var observer = new CollectingObserver(strategy, CONTENT.length());
+        body.addObserver(observer);
+
+        body.discard();
+
+        assertEquals(CONTENT, observer.collected);
+        assertFalse(observer.isTruncated());
+    }
+
     private static Body body() {
         return new Body(new ByteArrayInputStream(CONTENT.getBytes(UTF_8)), CONTENT.length());
     }
@@ -141,7 +246,11 @@ class BodyCollectingMessageObserverTest {
         String collected;
 
         CollectingObserver() {
-            super(ERROR, -1);
+            this(ERROR, -1);
+        }
+
+        CollectingObserver(Strategy strategy, long limit) {
+            super(strategy, limit);
         }
 
         @Override
