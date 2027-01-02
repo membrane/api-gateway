@@ -326,7 +326,7 @@ public class ObjectValidator implements JsonSchemaValidator {
     }
 
     private Map<String, JsonNode> getAdditionalProperties(JsonNode node) {
-        Map<String, JsonNode> props = new HashMap<>();
+        Map<String, JsonNode> props = new LinkedHashMap<>();
         final var patterns = getPatternPropertyPatterns(schema);
         for (Iterator<String> it = node.fieldNames(); it.hasNext(); ) {
             String propName = it.next();
