@@ -57,7 +57,8 @@ import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsFor
  * A <code>target</code> with a <code>url</code> or a <code>host</code> replaces the backend from the WSDL.
  * The path is still taken from the WSDL, unless the <code>url</code> contains one.
  * With an <code>internal://</code> WSDL and no such <code>target</code>, SOAP requests go to the internal API of the
- * WSDL, at the path of the WSDL URL. If that URL has no path, the path of the <code>soap:address</code> is used.
+ * WSDL, at the path of the WSDL URL. If that URL has no path or only <code>/</code>, the path of the
+ * <code>soap:address</code> is used.
  * See tutorials/soap/20-SOAPProxy.yaml.
  * @explanation If the WSDL is unavailable at startup, the proxy becomes inactive. Reinitialization can be
  * triggered via the admin console or automatically by the router, which periodically retries.
@@ -383,8 +384,9 @@ public class SOAPProxy extends AbstractServiceProxy {
     /**
      * @description URL or file path of the WSDL document. HTTP/HTTPS URLs, <code>file:</code> paths and
      * <code>internal://</code> URLs of an internal API are supported. With <code>internal://</code>, SOAP requests go to
-     * the same internal API at the path of the WSDL URL. The host and port of the <code>soap:address</code> in the WSDL
-     * are not used. A <code>target</code> with a <code>url</code> or a <code>host</code> takes precedence.
+     * the same internal API at the path of the WSDL URL, or at the path of the <code>soap:address</code> if that URL has
+     * no path or only <code>/</code>. The host and port of the <code>soap:address</code> in the WSDL are not used.
+     * A <code>target</code> with a <code>url</code> or a <code>host</code> takes precedence.
      * @example https://www.predic8.de/city-service?wsdl
      */
     @Required
