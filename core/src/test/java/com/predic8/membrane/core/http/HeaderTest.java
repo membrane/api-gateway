@@ -1298,6 +1298,13 @@ class HeaderTest {
             assertNull(header.getFirstCookie("SESSIONID"));
         }
 
+        @Test
+        void nameStartingWithASeparator() {
+            header.add(COOKIE, "theme=dark; /SESSIONID=abc");
+            header.removeCookie("/SESSIONID");
+            assertEquals("theme=dark", header.getFirstValue(COOKIE));
+        }
+
         @ParameterizedTest
         @ValueSource(strings = {"name=M\u00fcller", "n\u00e4me=1", "name=\"M\u00fcller\"", "name=a\u0001b"})
         void keepsCookiesWithOtherCharacters(String other) {
