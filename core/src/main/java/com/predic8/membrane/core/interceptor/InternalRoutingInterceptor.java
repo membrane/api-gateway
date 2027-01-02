@@ -131,7 +131,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (outcome == ABORT || outcome == RETURN) {
             // Not called, but ReverseProxyingInterceptor needs it to recognize a redirect to the target
             if (useTarget)
-                setDestination(exchange, getTargetWithoutRequestPath(service));
+                setDestination(exchange, getTargetWithoutRequestPath(exchange, service));
             return outcome;
         }
         if (useTarget) {
@@ -306,12 +306,19 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
     /**
      * Does not read the request URI, which may be invalid if the flow did not continue.
      */
-    private static String getTargetWithoutRequestPath(AbstractServiceProxy service) {
+    private static String getTargetWithoutRequestPath(Exchange exchange, AbstractServiceProxy service) {
         if (service.getTargetURL() != null)
             return service.getTargetURL();
         if (service.getTargetHost() != null)
-            return "%s://%s:%d".formatted(service.getTargetScheme(), service.getTargetHost(), service.getTargetPort());
+            return "%s://%s:%d".formatted(getScheme(exchange), service.getTargetHost(), service.getTargetPort());
         return "/";
+    }
+
+    /**
+     * For a target with host and port. Without own ssl, the one of the calling API is used.
+     */
+    private static String getScheme(Exchange exchange) {
+        return exchange.getProperty(SSL_CONTEXT) != null ? "https" : "http";
     }
 
     private String getTargetAddress(Exchange exchange, AbstractServiceProxy service) throws MalformedURLException, URISyntaxException {
@@ -320,7 +327,7 @@ public class InternalRoutingInterceptor extends AbstractInterceptor {
         if (url != null && isInternal(url) && !service.getTarget().isUrlUsedAsIs())
             return "internal://" + getAuthority(url);
 
-        final var address = DispatchingInterceptor.getTargetAddress(exchange, service, router);
+        final var address = DispatchingInterceptor.getTargetAddress(exchange, service, getScheme(exchange), router);
         return address != null ? address : "/";
     }
 

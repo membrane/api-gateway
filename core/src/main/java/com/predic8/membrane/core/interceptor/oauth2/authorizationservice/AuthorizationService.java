@@ -28,6 +28,7 @@ import com.predic8.membrane.core.transport.http.*;
 import com.predic8.membrane.core.transport.http.client.*;
 import com.predic8.membrane.core.transport.ssl.*;
 import com.predic8.membrane.core.util.BeanDefinitionBasePathUtil;
+import com.predic8.membrane.core.util.ConfigurationException;
 import jakarta.mail.internet.*;
 import org.jose4j.jwt.*;
 import org.jose4j.lang.*;
@@ -45,6 +46,8 @@ import static com.predic8.membrane.core.http.Request.*;
 import static com.predic8.membrane.core.http.Response.*;
 import static com.predic8.membrane.core.interceptor.oauth2.OAuth2TokenBody.*;
 import static com.predic8.membrane.core.interceptor.oauth2client.rf.JsonUtils.isJson;
+import static com.predic8.membrane.core.util.text.TextUtil.escapeControlCharsForLog;
+import static java.util.Locale.ROOT;
 import static org.apache.commons.codec.binary.Base64.*;
 
 public abstract class AuthorizationService {
@@ -237,11 +240,49 @@ public abstract class AuthorizationService {
 
     public Response doRequest(Exchange e) throws Exception {
         logHelper.handleRequest(e);
-        if (sslContext != null)
-            e.setProperty(Exchange.SSL_CONTEXT, sslContext);
+        applySsl(e);
         getHttpClient().call(e);
         logHelper.handleResponse(e);
         return e.getResponse();
+    }
+
+    private void applySsl(Exchange exc) {
+        if (sslContext == null)
+            return;
+        rejectAndLogCallWithoutTls(exc);
+        exc.setProperty(Exchange.SSL_CONTEXT, sslContext);
+    }
+
+    /**
+     * The endpoints can come from the discovery document, so they are checked when they are called.
+     */
+    private void rejectAndLogCallWithoutTls(Exchange exc) {
+        try {
+            rejectCallWithoutTls(exc);
+        } catch (ConfigurationException e) {
+            log.error(e.getMessage()); // Some callers, e.g. idTokenIsValid(), drop the exception
+            throw e;
+        }
+    }
+
+    /**
+     * An http:// URL is called without TLS, also if ssl is configured. Credentials must not be sent that way unnoticed.
+     */
+    static void rejectCallWithoutTls(Exchange exc) {
+        exc.getDestinations().stream().filter(url -> url.toLowerCase(ROOT).startsWith("http://")).findFirst().ifPresent(url -> {
+            throw new ConfigurationException("""
+                    The authorization service or its registration has ssl settings, but the endpoint %s starts with http://.
+
+                    An http:// URL is called without TLS. Use https:// for the endpoint, or remove ssl. The endpoint can come from the discovery document of the authorization server.
+                    """.formatted(withoutQuery(url)));
+        });
+    }
+
+    /**
+     * For messages: the query can contain secrets.
+     */
+    private static String withoutQuery(String url) {
+        return escapeControlCharsForLog(url.split("\\?", 2)[0]);
     }
 
     public SSLParser getSslParser() {
@@ -354,7 +395,8 @@ public abstract class AuthorizationService {
         // ask the internal httpClient (might be proxied/authenticated), if HTTP
         if (url.startsWith("http")) {
             var exc = get(url).buildExchange();
-            httpClient.call(exc);
+            applySsl(exc);
+            getHttpClient().call(exc);
             return exc.getResponse().getBodyAsStreamDecoded();
         }
         return rm.resolve(url);

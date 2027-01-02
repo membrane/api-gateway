@@ -133,7 +133,7 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
 
         // If OpenAPIProxy has a <target> Element use this for routing otherwise
         // take the urls from the info.servers field in the OpenAPI document.
-        if (!hasProxyATargetElement())
+        if (!apiProxy.hasTargetAddress())
             setDestinationsFromOpenAPI(rec, exc);
 
         try {
@@ -180,10 +180,6 @@ public class OpenAPIInterceptor extends AbstractInterceptor {
         exc.setProperty(OPENAPI_RECORD, rec);
 
         return CONTINUE;
-    }
-
-    private boolean hasProxyATargetElement() {
-        return apiProxy.getTarget() != null && (apiProxy.getTarget().getHost() != null || apiProxy.getTarget().getUrl() != null);
     }
 
     @Override

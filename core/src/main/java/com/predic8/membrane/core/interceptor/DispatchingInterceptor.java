@@ -128,15 +128,16 @@ public class DispatchingInterceptor extends AbstractInterceptor {
     protected String getAddressFromTargetElement(Exchange exc) throws MalformedURLException, URISyntaxException {
         if (!(exc.getProxy() instanceof AbstractServiceProxy asp))
             return null;
-        return getTargetAddress(exc, asp, router);
+        return getTargetAddress(exc, asp, asp.getTargetScheme(), router);
     }
 
     /**
      * The address of the target for the current request URI.
      *
+     * @param scheme used for a target with host and port, a URL has its own
      * @return null if the proxy has no target
      */
-    static @Nullable String getTargetAddress(Exchange exc, AbstractServiceProxy asp, Router router) throws MalformedURLException, URISyntaxException {
+    static @Nullable String getTargetAddress(Exchange exc, AbstractServiceProxy asp, String scheme, Router router) throws MalformedURLException, URISyntaxException {
         if (asp.getTargetURL() != null) {
             var targetURL = asp.getTargetURL();
             if (asp.getTarget().isUrlUsedAsIs())
@@ -144,7 +145,7 @@ public class DispatchingInterceptor extends AbstractInterceptor {
             return combine(router.getConfiguration().getUriFactory(),targetURL,asPathReference(getUri(exc, router)));
         }
         if (asp.getTargetHost() != null) {
-            return new URL(asp.getTargetScheme(), asp.getTargetHost(), asp.getTargetPort(), getUri(exc, router)).toString();
+            return new URL(scheme, asp.getTargetHost(), asp.getTargetPort(), getUri(exc, router)).toString();
         }
 
         // That's fine. Maybe it is a <soapProxy> without a target

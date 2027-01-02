@@ -14,16 +14,30 @@
 
 package com.predic8.membrane.core.interceptor.oauth2.authorizationservice;
 
+import com.predic8.membrane.core.config.security.Certificate;
+import com.predic8.membrane.core.config.security.Key;
+import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.exchange.Exchange;
+import com.predic8.membrane.core.http.Request;
 import com.predic8.membrane.core.http.Response;
 import com.predic8.membrane.core.interceptor.oauth2client.rf.OAuth2Exception;
 import com.predic8.membrane.core.interceptor.session.Session;
+import com.predic8.membrane.core.resolver.ResolverMap;
+import com.predic8.membrane.core.router.DummyTestRouter;
+import com.predic8.membrane.core.transport.http.HttpClient;
+import com.predic8.membrane.core.util.ConfigurationException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 
+import static com.predic8.membrane.core.exchange.Exchange.SSL_CONTEXT;
 import static com.predic8.membrane.core.http.Response.badRequest;
+import static com.predic8.membrane.core.http.Response.ok;
 import static com.predic8.membrane.core.http.Response.serviceUnavailable;
 import static com.predic8.membrane.core.interceptor.oauth2.authorizationservice.AuthorizationService.MEMBRANE_OAUTH2_SERVER_COMMUNICATION_ERROR;
 import static org.junit.jupiter.api.Assertions.*;
@@ -59,12 +73,137 @@ class AuthorizationServiceTest {
         assertFalse(e instanceof OAuth2Exception, "a rejected refresh token must not look like an outage");
     }
 
+    /**
+     * An http:// URL is called without TLS, so the client secret would be sent in clear text.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"http://as.example.com/token", "HTTP://as.example.com/token"})
+    void anHttpEndpointIsRejectedIfSslIsConfigured(String endpoint) throws Exception {
+        final var auth = calling(new SSLParser(), false);
+
+        final var e = assertThrows(ConfigurationException.class, () -> auth.doRequest(get(endpoint + "?secret=abc")));
+
+        assertTrue(e.getMessage().contains(endpoint), e.getMessage());
+        assertFalse(e.getMessage().contains("abc"), e.getMessage());
+        assertTrue(auth.calls.isEmpty());
+    }
+
+    @Test
+    void anHttpsEndpointIsCalledWithTheConfiguredSsl() throws Exception {
+        final var auth = calling(new SSLParser(), false);
+
+        assertEquals(200, auth.doRequest(get("https://as.example.com/token")).getStatusCode());
+
+        assertNotNull(auth.calls.getFirst().getProperty(SSL_CONTEXT));
+    }
+
+    @Test
+    void anHttpEndpointIsCalledIfNoSslIsConfigured() throws Exception {
+        final var auth = calling(null, false);
+
+        assertEquals(200, auth.doRequest(get("http://as.example.com/token")).getStatusCode());
+
+        assertEquals(1, auth.calls.size());
+    }
+
+    /**
+     * The key in ssl signs the JWT, but a client secret or an access token can be sent as well.
+     */
+    @Test
+    void anHttpEndpointIsAlsoRejectedIfTheKeyInSslSignsTheJwt() throws Exception {
+        final var auth = calling(sslWithKey(), true);
+
+        assertThrows(ConfigurationException.class, () -> auth.doRequest(get("http://as.example.com/token")));
+
+        assertTrue(auth.calls.isEmpty());
+    }
+
+    /**
+     * The discovery document and the keys are loaded with resolve().
+     */
+    @Test
+    void anHttpJwksUriIsRejectedIfSslIsConfigured() throws Exception {
+        final var auth = calling(new SSLParser(), false);
+
+        assertThrows(ConfigurationException.class, () -> auth.resolve(new ResolverMap(), null, "http://as.example.com/certs"));
+
+        assertTrue(auth.calls.isEmpty());
+    }
+
+    @Test
+    void anHttpsJwksUriIsCalledWithTheConfiguredSsl() throws Exception {
+        final var auth = calling(new SSLParser(), false);
+
+        auth.resolve(new ResolverMap(), null, "https://as.example.com/certs").close();
+
+        assertNotNull(auth.calls.getFirst().getProperty(SSL_CONTEXT));
+    }
+
+    @Test
+    void anHttpJwksUriIsCalledIfNoSslIsConfigured() throws Exception {
+        final var auth = calling(null, false);
+
+        auth.resolve(new ResolverMap(), null, "http://as.example.com/certs").close();
+
+        assertEquals(1, auth.calls.size());
+    }
+
+    private static Exchange get(String url) throws Exception {
+        return Request.get(url).buildExchange();
+    }
+
+    private static SSLParser sslWithKey() {
+        final var privateKey = new Key.Private();
+        privateKey.setLocation("classpath:/ca/client-key.pem");
+        final var certificate = new Certificate();
+        certificate.setLocation("classpath:/ca/client.pem");
+        final var key = new Key();
+        key.setPrivate(privateKey);
+        key.setCertificates(List.of(certificate));
+        final var ssl = new SSLParser();
+        ssl.setKey(key);
+        return ssl;
+    }
+
+    private static CallingAuthorizationService calling(SSLParser ssl, boolean useJwtForClientAuth) throws Exception {
+        final var auth = new CallingAuthorizationService();
+        auth.setSslParser(ssl);
+        auth.setUseJWTForClientAuth(useJwtForClientAuth);
+        auth.setClientId("client");
+        auth.setClientSecret("secret");
+        auth.init(new DummyTestRouter());
+        return auth;
+    }
+
     private static Session session() {
         return new Session("username", new HashMap<>());
     }
 
     private static AuthorizationService answering(Response response) {
         return new StubAuthorizationService(response);
+    }
+
+    /**
+     * Uses the real doRequest(), and records the calls instead of sending them.
+     */
+    private static class CallingAuthorizationService extends StubAuthorizationService {
+
+        private final List<Exchange> calls = new ArrayList<>();
+
+        CallingAuthorizationService() {
+            super(null);
+        }
+
+        @Override
+        public HttpClient getHttpClient() {
+            return new HttpClient() {
+                @Override
+                public void call(Exchange exchange) {
+                    calls.add(exchange);
+                    exchange.setResponse(ok().build());
+                }
+            };
+        }
     }
 
     /**
@@ -81,8 +220,8 @@ class AuthorizationServiceTest {
         }
 
         @Override
-        public Response doRequest(Exchange exchange) {
-            return response;
+        public Response doRequest(Exchange exchange) throws Exception {
+            return response != null ? response : super.doRequest(exchange);
         }
 
         @Override

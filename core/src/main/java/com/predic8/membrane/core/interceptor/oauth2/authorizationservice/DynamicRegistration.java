@@ -95,6 +95,9 @@ public class DynamicRegistration {
         if (router.getFlowController().invokeRequestHandlers(exc, interceptors) != CONTINUE)
             throw new RuntimeException("Registration interceptorchain (request) had a problem");
 
+        if (sslContext != null)
+            AuthorizationService.rejectCallWithoutTls(exc); // After the flow, which can change the destination
+
         client.call(exc);
 
         if (router.getFlowController().invokeResponseHandlers(exc, interceptors) != CONTINUE) {

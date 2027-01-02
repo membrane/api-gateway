@@ -43,6 +43,7 @@ import static com.predic8.membrane.core.util.URIFactory.ALLOW_ILLEGAL_CHARACTERS
 import static com.predic8.membrane.core.util.TemplateUtil.containsTemplateMarker;
 import static com.predic8.membrane.core.util.text.SerializationUtil.getSerialization;
 import static com.predic8.membrane.core.util.text.TerminalColors.RESET;
+import static java.util.Locale.ROOT;
 
 /**
  * @description Defines the backend a proxy forwards messages to, given either as a <code>host</code>
@@ -102,6 +103,8 @@ public class Target implements XMLSupport {
     }
 
     public void init(Router router) {
+        checkSslMatchesUrl();
+
         // URL Template evaluation is only activated when there are template markers ${ in the URL
         if (!containsTemplateMarker(url))
             return;
@@ -124,6 +127,19 @@ public class Target implements XMLSupport {
             urlIsTemplate = true;
         }
         escapingFunction = getSerialization(escaping);
+    }
+
+    /**
+     * The scheme of a URL like ${property.backend} is only known at runtime.
+     */
+    private void checkSslMatchesUrl() {
+        if (sslParser == null || url == null || !url.toLowerCase(ROOT).startsWith("http://"))
+            return;
+        throw new ConfigurationException("""
+                The target has ssl settings, but its url %s starts with http://.
+
+                An http:// URL is called without TLS. Use https:// in the url, or remove ssl from the target.
+                """.formatted(url));
     }
 
     public void applyModifications(Exchange exc) {
@@ -238,7 +254,10 @@ public class Target implements XMLSupport {
     }
 
     /**
-     * @description Configures outbound TLS for the connection to the target (HTTPS).
+     * @description Configures outbound TLS for the connection to the target (HTTPS). A <code>url</code> has to start
+     *              with <code>https://</code> then. If the flow chooses another backend, e.g. with
+     *              <code>destination</code>, these settings are used for an <code>https://</code> URL. An
+     *              <code>http://</code> URL is called without TLS.
      */
     @MCChildElement(allowForeign = true)
     public void setSslParser(SSLParser sslParser) {

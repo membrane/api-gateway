@@ -13,9 +13,11 @@
    limitations under the License. */
 package com.predic8.membrane.core.openapi.serviceproxy;
 
+import com.predic8.membrane.core.config.security.SSLParser;
 import com.predic8.membrane.core.interceptor.flow.ReturnInterceptor;
 import com.predic8.membrane.core.proxies.ServiceProxy;
 import com.predic8.membrane.core.proxies.ServiceProxyKey;
+import com.predic8.membrane.core.proxies.Target;
 import com.predic8.membrane.core.router.DefaultRouter;
 import com.predic8.membrane.core.router.DummyTestRouter;
 import com.predic8.membrane.core.router.TestRouter;
@@ -39,6 +41,7 @@ import static com.predic8.membrane.core.openapi.serviceproxy.OpenAPISpec.YesNoOp
 import static com.predic8.membrane.core.proxies.RuleManager.RuleDefinitionSource.MANUAL;
 import static com.predic8.membrane.core.router.YamlRouterBootstrap.loadIntoRouter;
 import static com.predic8.membrane.core.openapi.util.OpenAPITestUtils.createProxy;
+import static com.predic8.membrane.test.TestAppender.captureLog;
 import static com.predic8.membrane.test.TestUtil.getPathFromResource;
 import static com.predic8.membrane.core.util.NetworkTestUtil.freePort;
 import static io.restassured.RestAssured.given;
@@ -366,6 +369,34 @@ class APIProxyTest {
         proxy.setKey(new APIProxyKey(2000));
         final var e = assertThrows(ConfigurationException.class, () -> proxy.init(new DummyTestRouter()));
         assertTrue(e.getMessage().contains("Several OpenAPI Documents share the same path"));
+    }
+
+    /**
+     * Without an address in the target, the server of the document is called, and its http:// means without TLS.
+     */
+    @ParameterizedTest
+    @CsvSource({
+            "customers.yml,    true,  ,                         true",
+            "customers.yml,    false, ,                         false",
+            "customers.yml,    true,  https://backend.example/, false",
+            "info-servers.yml, true,  ,                         false"
+    })
+    void anHttpServerIsReportedIfTheTargetHasSsl(String fixture, boolean ssl, String targetUrl, boolean warned) throws Exception {
+        final var target = new Target();
+        target.setUrl(targetUrl);
+        if (ssl)
+            target.setSslParser(new SSLParser());
+        final var proxy = new APIProxy();
+        proxy.setOpenapi(List.of(openApiSpec(fixture)));
+        proxy.setKey(new APIProxyKey(2000));
+        proxy.setTarget(target);
+
+        final var log = captureLog(() -> {
+            proxy.init(new DummyTestRouter());
+            return null;
+        });
+
+        assertEquals(warned ? 1 : 0, log.eventsContaining("is called without TLS").size(), log.getMessages().toString());
     }
 
     private static OpenAPISpec openApiSpecWithRewriteBasePath(String fixture, String basePath) {
