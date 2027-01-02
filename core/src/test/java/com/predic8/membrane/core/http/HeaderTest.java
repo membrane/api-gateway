@@ -1290,12 +1290,28 @@ class HeaderTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"theme=dark,SESSIONID=abc", "theme=dark; @SESSIONID=abc", "theme=dark;,SESSIONID=abc", "$Version=1; SESSIONID=abc"})
+        @ValueSource(strings = {"theme=dark,SESSIONID=abc", "theme=dark; @SESSIONID=abc", "theme=dark;,SESSIONID=abc", "theme=dark; =SESSIONID=abc", "$Version=1; SESSIONID=abc"})
         void noSpellingTheParserAcceptsIsKept(String cookie) {
             header.add(COOKIE, cookie);
             assertEquals("abc", header.getFirstCookie("SESSIONID"));
             header.removeCookie("SESSIONID");
             assertNull(header.getFirstCookie("SESSIONID"));
+        }
+
+        @Test
+        void nameStartingWithASeparator() {
+            header.add(COOKIE, "theme=dark; /SESSIONID=abc");
+            header.removeCookie("/SESSIONID");
+            assertEquals("theme=dark", header.getFirstValue(COOKIE));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"name=M\u00fcller", "n\u00e4me=1", "name=\"M\u00fcller\"", "name=a\u0001b"})
+        void keepsCookiesWithOtherCharacters(String other) {
+            header.add(COOKIE, "SESSIONID=abc; " + other);
+            header.add(COOKIE, other);
+            header.removeCookies(Set.of("SESSIONID"));
+            assertEquals(List.of(other, other), header.getValues(new HeaderName(COOKIE)).stream().map(HeaderField::getValue).toList());
         }
 
         /**
