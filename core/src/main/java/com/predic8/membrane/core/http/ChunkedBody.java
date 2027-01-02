@@ -180,8 +180,9 @@ public class ChunkedBody extends AbstractBody {
                     // callers of read() expect an IOException, not a ReadingBodyException.
                     fail(e);
                     throw e;
-                } catch (Error e) {
-                    throw failUnlessRead(e);
+                } catch (Error | RuntimeException e) {
+                    failUnlessRead(e);
+                    throw e;
                 }
             }
         };
@@ -198,7 +199,12 @@ public class ChunkedBody extends AbstractBody {
                 } catch (IOException e) {
                     throw new WritingBodyException(e);
                 }
-                notifyChunk(chunk);
+                try {
+                    notifyChunk(chunk);
+                } catch (Error | RuntimeException e) {
+                    failUnlessRead(e);
+                    throw e;
+                }
                 lengthStreamed += chunk.getLength();
             }
             trailer = decodedTrailer();

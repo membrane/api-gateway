@@ -503,8 +503,13 @@ public class StreamInfo {
                     } catch (IOException e) {
                         throw new WritingBodyException(e);
                     }
-                    for (MessageObserver observer : observers)
-                        observer.bodyChunk(df.getContent(), df.getDataStartIndex(), len);
+                    try {
+                        for (MessageObserver observer : observers)
+                            observer.bodyChunk(df.getContent(), df.getDataStartIndex(), len);
+                    } catch (Error | RuntimeException e) {
+                        failUnlessRead(e);
+                        throw e;
+                    }
                     streamedLength += len;
                 }
 

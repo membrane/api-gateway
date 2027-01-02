@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.io.OutputStream;
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -343,6 +344,37 @@ class StreamInfoTest {
         assertThrows(FatalConnectionException.class, stream::receivedHeaders);
     }
 
+    @Test
+    void errorStrategyRejectionDuringWriteStreamedMarksBodyFailed() throws Exception {
+        final var body = streamInfo.createBody();
+        final var observer = new CollectingObserver(ERROR, 5);
+        body.addObserver(observer);
+        receiveData("012345", true);
+
+        assertThrows(RuntimeException.class, () -> body.write(new PlainBodyTransferer(new ByteArrayOutputStream()), false));
+        assertTrue(body.hasFailed());
+        assertFalse(body.isRead());
+        assertTrue(observer.failed);
+    }
+
+    @Test
+    void writingBodyExceptionDuringWriteStreamedDoesNotMarkBodyFailed() throws Exception {
+        final var body = streamInfo.createBody();
+        final var observer = new CollectingObserver(ERROR, 5);
+        body.addObserver(observer);
+        receiveData("012345", true);
+        final var failingOut = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("sink closed");
+            }
+        };
+
+        assertThrows(WritingBodyException.class, () -> body.write(new PlainBodyTransferer(failingOut), false));
+        assertFalse(body.hasFailed());
+        assertFalse(observer.failed);
+    }
+
     /** A stream that received request HEADERS without END_STREAM. */
     private static StreamInfo openStreamWithSender() throws IOException {
         final var settings = new Settings();
@@ -365,9 +397,14 @@ class StreamInfoTest {
     private static class CollectingObserver extends BodyCollectingMessageObserver {
 
         String collected;
+        boolean failed;
 
         CollectingObserver() {
-            super(ERROR, -1);
+            this(ERROR, -1);
+        }
+
+        CollectingObserver(Strategy strategy, long limit) {
+            super(strategy, limit);
         }
 
         @Override
@@ -377,6 +414,11 @@ class StreamInfoTest {
         @Override
         public void bodyComplete(AbstractBody body) {
             collected = new String(getBody(body).getContent(), UTF_8);
+        }
+
+        @Override
+        public void bodyFailed(ReadingBodyException e) {
+            failed = true;
         }
     }
 }
