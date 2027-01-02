@@ -153,7 +153,8 @@ public abstract class AbstractBody {
 		} catch (IOException e) {
 			throw fail(e);
 		} catch (Error | RuntimeException e) {
-			throw failUnlessRead(e);
+			failUnlessRead(e);
+			throw e;
 		}
 		markAsRead();
 		return WITHIN;
@@ -237,7 +238,8 @@ public abstract class AbstractBody {
 		} catch (IOException e) {
 			throw fail(e);
 		} catch (Error | RuntimeException e) {
-			throw failUnlessRead(e);
+			failUnlessRead(e);
+			throw e;
 		}
 	}
 
